@@ -44,7 +44,7 @@
 		"lint": "vp lint"
 	},
 	"dependencies": {
-		"@hono/node-server": "2.1.9",
+		"@hono/node-server": "2.1.11",
 		"@routa-ts/core": "workspace:*",
 		"tsx": "4.23.15",
 		"typescript": "7.0.2",
