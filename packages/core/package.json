@@ -62,7 +62,7 @@
 	},
 	"devDependencies": {
 		"@routa-ts/contract-rules": "workspace:*",
-		"hono": "^4.13.19",
+		"hono": "^4.13.23",
 		"zod": "^4.6.7"
 	}
 }
