@@ -142,6 +142,8 @@ for (const [zodVersion, label] of zodVersions) {
 		throw new Error(`Expected zod ${zodVersion} (${label}), but installed ${installedZod}.`);
 	}
 
+	// The untouched starter passes its own lint and format check.
+	run("vp", ["run", "lint"], appDir);
 	const scaffoldedTesting = readFileSync(join(appDir, ".routa/testing.gen.ts"), "utf8");
 	// A consumer test of the generated test application module, and one of the packed public
 	// logger: a sink receives redacted events, the default sink writes JSON lines, and TypeScript
@@ -173,6 +175,7 @@ for (const [zodVersion, label] of zodVersions) {
 }
 
 const noOpenApiDir = scaffoldConsumer("app-no-openapi", ["--no-openapi"]);
+run("vp", ["run", "lint"], noOpenApiDir);
 run("vp", ["exec", "routa", "check"], noOpenApiDir);
 run("vp", ["exec", "routa", "build"], noOpenApiDir);
 run("vp", ["run", "test"], noOpenApiDir);

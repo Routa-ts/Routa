@@ -7,7 +7,7 @@ import { Aside, CardGrid, FileTree, LinkCard, Steps } from "@astrojs/starlight/c
 import PackageManagers from "@components/PackageManagers.astro";
 
 `create-routa-ts` generates a complete TypeScript Routa application: a working route with
-schemas and a test, Biome and TypeScript configuration, an OpenAPI starter document, and
+schemas and a test, Oxlint, Oxfmt, and TypeScript configuration, an OpenAPI starter document, and
 the committed `.routa/` metadata that Routa checks against.
 
 ## Before You Start
@@ -94,7 +94,8 @@ curl http://127.0.0.1:3000/status
 <FileTree>
 - .nvmrc
 - .gitignore
-- biome.json
+- .oxfmtrc.json
+- .oxlintrc.json
 - package.json
 - tsconfig.json
 - openapi.yaml starter document, omitted with `--no-openapi`

@@ -434,7 +434,7 @@ function printSummary(config: CreateConfig, ui: Ui): void {
 	process.stdout.write(`  Project:         ${config.targetDir}\n`);
 	process.stdout.write(`  Location:        ${config.cwd}/${config.targetDir}\n`);
 	process.stdout.write(`  Package manager: ${config.packageManager} (detected)\n`);
-	process.stdout.write("  Toolchain:       TypeScript, Biome\n");
+	process.stdout.write("  Toolchain:       TypeScript, Oxlint, Oxfmt\n");
 	process.stdout.write(`  OpenAPI starter: ${config.openApi ? "yes" : "no"}\n`);
 	process.stdout.write(`  Initialize git:  ${config.git ? "yes" : "no"}\n`);
 	process.stdout.write(`  Install deps:    ${config.install ? "yes" : "no"}\n\n`);
