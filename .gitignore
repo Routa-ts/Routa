@@ -18,3 +18,4 @@ coverage/
 
 # macOS-specific files
 .DS_Store
+.vitest/
