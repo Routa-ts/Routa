@@ -60,7 +60,8 @@ export function createProject(
 		[".nvmrc", "24\n"],
 		[".vscode/settings.json", vscodeSettings()],
 		["README.md", readme(projectName, options.openApi ?? true)],
-		["biome.json", biomeJson()],
+		[".oxfmtrc.json", oxfmtConfig()],
+		[".oxlintrc.json", oxlintConfig()],
 		[
 			"package.json",
 			packageJson(projectName, options.routaVersion ?? "latest", options.openApi ?? true),
@@ -344,9 +345,6 @@ function packageJson(name: string, routaVersion: string, openApi: boolean): stri
 			version: "0.0.0",
 			private: true,
 			type: "module",
-			engines: {
-				node: ">=24",
-			},
 			scripts: {
 				dev: "routa dev",
 				start: "routa start",
@@ -354,8 +352,8 @@ function packageJson(name: string, routaVersion: string, openApi: boolean): stri
 				generate: "routa generate",
 				build: "routa build",
 				test: "vitest run",
-				lint: "biome check .",
-				format: "biome check --write .",
+				lint: "oxlint && oxfmt --check",
+				format: "oxfmt",
 				...(openApi
 					? {
 							scaffold: "routa scaffold openapi.yaml",
@@ -370,11 +368,16 @@ function packageJson(name: string, routaVersion: string, openApi: boolean): stri
 				zod: "^4.6.7",
 			},
 			devDependencies: {
-				"@biomejs/biome": "^2.5.2",
 				"@types/node": "^26.1.0",
-				typescript: "^7.0.2",
+				oxfmt: "^0.73.0",
+				oxlint: "^1.88.0",
+				"oxlint-tsgolint": "^7.0.2004",
 				tsx: "^4.23.0",
+				typescript: "^7.0.2",
 				vitest: "^4.1.9",
+			},
+			engines: {
+				node: ">=24",
 			},
 		},
 		null,
@@ -396,6 +399,7 @@ function tsconfigJson(): string {
 \t\t"strict": true,
 \t\t"skipLibCheck": true,
 \t\t"noEmitOnError": true,
+\t\t"rootDir": ".",
 \t\t"outDir": "dist",
 \t\t"types": ["node"]
 \t},
@@ -436,16 +440,13 @@ function vscodeSettings(): string {
 				"**/.routa/routes.gen.ts": true,
 			},
 			"[typescript]": {
-				"editor.defaultFormatter": "biomejs.biome",
+				"editor.defaultFormatter": "oxc.oxc-vscode",
 			},
 			"[json]": {
-				"editor.defaultFormatter": "biomejs.biome",
+				"editor.defaultFormatter": "oxc.oxc-vscode",
 			},
 			"[jsonc]": {
-				"editor.defaultFormatter": "biomejs.biome",
-			},
-			"editor.codeActionsOnSave": {
-				"source.organizeImports.biome": "explicit",
+				"editor.defaultFormatter": "oxc.oxc-vscode",
 			},
 		},
 		null,
@@ -507,54 +508,44 @@ ${openApi ? "Run `<package-manager> run generate` after changing route structure
 }
 
 /**
- * Returns the Biome configuration.
+ * Returns the Oxlint configuration.
  *
- * @returns A formatted JSON string for `biome.json`.
+ * Type-aware rules catch unawaited and misused promises in async handlers and middleware.
+ * Generated Routa metadata in `.routa/` is left to `routa check`.
+ *
+ * @returns The contents of `.oxlintrc.json`.
  */
-function biomeJson(): string {
-	return `${JSON.stringify(
-		{
-			$schema: "./node_modules/@biomejs/biome/configuration_schema.json",
-			root: false,
-			vcs: {
-				enabled: true,
-				clientKind: "git",
-				useIgnoreFile: true,
-			},
-			files: {
-				ignoreUnknown: true,
-				includes: ["**", "!node_modules", "!dist", "!coverage", "!.routa"],
-			},
-			formatter: {
-				enabled: true,
-				indentStyle: "tab",
-				lineWidth: 100,
-			},
-			linter: {
-				enabled: true,
-				rules: {
-					preset: "recommended",
-					correctness: {
-						useImportExtensions: "off",
-					},
-					suspicious: {
-						noConsole: "off",
-						noExplicitAny: "off",
-					},
-				},
-			},
-			assist: {
-				enabled: true,
-				actions: {
-					source: {
-						recommended: true,
-					},
-				},
-			},
-		},
-		null,
-		"\t",
-	)}\n`;
+function oxlintConfig(): string {
+	return `{
+\t"$schema": "./node_modules/oxlint/configuration_schema.json",
+\t"ignorePatterns": [".routa/**"],
+\t"options": {
+\t\t"typeAware": true
+\t},
+\t"categories": {
+\t\t"correctness": "error"
+\t},
+\t"rules": {
+\t\t"typescript/no-floating-promises": "error",
+\t\t"typescript/no-misused-promises": "error"
+\t}
+}
+`;
+}
+
+/**
+ * Returns the Oxfmt configuration.
+ *
+ * @returns The contents of `.oxfmtrc.json`.
+ */
+function oxfmtConfig(): string {
+	return `{
+\t"$schema": "./node_modules/oxfmt/configuration_schema.json",
+\t"ignorePatterns": [".routa/**"],
+\t"useTabs": true,
+\t"printWidth": 100
+}
+`;
 }
 
 /**

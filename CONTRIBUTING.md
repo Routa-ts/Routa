@@ -86,8 +86,8 @@ declares the files Routa loads by convention. Run them locally with `vp exec fal
 and `vp exec fallow mutation --root packages/core`. The measurements behind these checks
 are in [Code-quality tooling for Routa](docs/quality-tooling-research.md).
 
-This tooling is for developing Routa itself. Generated projects keep their existing
-TypeScript, Biome, and Vitest scripts and dependency ranges. Astro keeps its own Vite
+This tooling is for developing Routa itself. Generated projects run Oxlint, Oxfmt,
+TypeScript, and Vitest directly, without Vite Plus. Astro keeps its own Vite
 dependency to avoid mixing plugin types from two Vite distributions.
 
 The [tooling comparison](docs/vite-plus-migration-results.html) records repeated timings,

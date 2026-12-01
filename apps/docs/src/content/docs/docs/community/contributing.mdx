@@ -46,8 +46,8 @@ lab. Framework checks, tests, and package builds use the locally pinned Vite Plu
    runs all framework tests with Vite Plus's bundled Vitest.
 
    Only package compilation is cached. Tests and type checks execute on every run.
-   Install Vite Plus before running repository commands. Generated applications retain their
-   existing TypeScript, Biome, and Vitest tooling.
+   Install Vite Plus before running repository commands. Generated applications run Oxlint,
+   Oxfmt, TypeScript, and Vitest directly, without Vite Plus.
 
 3. Make the change in the package that owns the behavior.
 

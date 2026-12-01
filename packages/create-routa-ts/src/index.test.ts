@@ -38,7 +38,9 @@ describe("create-routa-ts", () => {
 		expect(result.files).toContain(".nvmrc");
 		expect(result.files).toContain(".vscode/settings.json");
 		expect(result.files).toContain("README.md");
-		expect(result.files).toContain("biome.json");
+		expect(result.files).toContain(".oxlintrc.json");
+		expect(result.files).toContain(".oxfmtrc.json");
+		expect(result.files).not.toContain("biome.json");
 		expect(result.files).toContain("package.json");
 		expect(result.files).toContain("src/routa.ts");
 		expect(result.files).toContain("src/routes/status/route.test.ts");
@@ -81,7 +83,9 @@ describe("create-routa-ts", () => {
 		expect(packageJson).not.toContain('"packageManager"');
 		expect(packageJson).toContain('"vitest"');
 		expect(packageJson).toContain('"typescript": "^7.0.2"');
-		expect(packageJson).toContain("@biomejs/biome");
+		expect(packageJson).toContain('"lint": "oxlint && oxfmt --check"');
+		expect(packageJson).toContain('"oxlint-tsgolint"');
+		expect(packageJson).not.toContain("biome");
 		// hono and zod are peer dependencies of @routa-ts/core, so the app declares them.
 		expect(packageJson).toContain('"hono"');
 		expect(packageJson).toContain('"zod"');

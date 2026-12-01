@@ -2,7 +2,7 @@
 
 Project scaffolder for Routa, a schema-first, OpenAPI-aware REST framework for new TypeScript APIs.
 
-Use this package through your package manager's create command to generate a Routa starter project with TypeScript, Biome, route contracts, and optional OpenAPI scaffolding.
+Use this package through your package manager's create command to generate a Routa starter project with TypeScript, Oxlint, Oxfmt, route contracts, and optional OpenAPI scaffolding.
 
 ## Usage
 
@@ -23,7 +23,7 @@ compatible package manager. The scaffold does not lock the project to one packag
 
 - TypeScript Routa app structure
 - Route contract examples
-- Biome configuration
+- Oxlint and Oxfmt configuration
 - Scripts for checking, building, and running the API
 
 ## Links

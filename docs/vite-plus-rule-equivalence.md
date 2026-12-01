@@ -2,7 +2,7 @@
 
 This maps every explicitly configured rule in the former root `biome.json` at
 `6bc9772` to the framework-development configuration in `vite.config.ts`.
-Generated projects retain their own Biome configuration. Recommended presets are
+Generated projects use their own, smaller Oxc configuration (ADR-0017). Recommended presets are
 different; this is an explicit-rule audit, not a claim that all preset rules or
 diagnostic semantics are equivalent.
 
