@@ -202,7 +202,9 @@ onRequestError?: (error: unknown, diagnostic: RequestErrorDiagnostic) => void | 
 
 Receives each request that fails unexpectedly or breaks its response contract: the value that
 was thrown, unchanged, and frozen metadata about the request. Use it to send the error to an
-error tracker, which needs the error's message and stack that Routa's logs leave out. Omitted,
+error tracker, which needs the error's message and stack that Routa's logs leave out. Routa does
+not redact this error, and it can hold a credential or other request data. Send it only to a
+tracker approved to hold that data, or remove those values first. Omitted,
 nothing is reported. Routa reads the option once at startup and throws a `TypeError` when it is
 not a function:
 

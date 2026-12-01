@@ -229,7 +229,9 @@ as the response's `x-request-id`, and Routa follows it with its own
 	error text. `http.error` records a failure's code and stage, not the error. To send the
 	original error to an error tracker, configure
 	[`onRequestError`](/docs/reference/configuration/#onrequesterror) rather than logging the
-	error yourself.
+	error yourself. Routa does not redact the error it passes there, and it can hold a credential
+	or other request data. Send it only to a tracker approved to hold that data, or remove those
+	values first.
 </Aside>
 
 ## Next Steps
