@@ -203,6 +203,8 @@ the table below:
 | `…/problems/handler-output`          | Invalid handler output  | 500    |
 | `…/problems/internal`                | Internal Server Error   | 500    |
 
+Each `type` is a URL on this site. Opening one in a browser brings you to this section.
+
 Only input validation problems include `issues` in the response. Handler-output problems
 never leak the underlying message or response values, since they may contain internal
 data.

@@ -4,5 +4,12 @@
 		"deploymentEnabled": {
 			"main": false
 		}
-	}
+	},
+	"redirects": [
+		{
+			"source": "/problems/:slug*",
+			"destination": "/docs/reference/runtime-behavior/#error-response-shape",
+			"permanent": false
+		}
+	]
 }
