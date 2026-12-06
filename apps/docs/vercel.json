@@ -7,8 +7,8 @@
 	},
 	"redirects": [
 		{
-			"source": "/problems/:slug*",
-			"destination": "/docs/reference/runtime-behavior/#error-response-shape",
+			"source": "/problems/:slug{/}?",
+			"destination": "/docs/reference/runtime-behavior/#:slug",
 			"permanent": false
 		}
 	]
