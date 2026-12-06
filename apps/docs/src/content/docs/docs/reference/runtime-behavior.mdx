@@ -185,7 +185,7 @@ the table below:
 	"type": "https://routa-ts.dev/problems/validation",
 	"title": "Validation failed",
 	"status": 400,
-	"issues": [{ "path": ["body", "email"], "message": "Invalid email address" }]
+	"issues": [{ "path": ["email"], "message": "Invalid email address" }]
 }
 ```
 
@@ -219,8 +219,8 @@ fixes it: the client sending the request, or the application serving it.
 
 `400 Validation failed`. A declared `params`, `query`, `headers`, `cookies`, or `body` schema
 rejected the request. A `ZodError` that escapes a handler or `createContext` produces the same
-problem. The `issues` array names each failure; an issue's `path` starts with the input source,
-such as `["body", "email"]`.
+problem. The `issues` array names each failure. An issue's `path` locates the field inside the
+schema that rejected the value, such as `["email"]`.
 
 **Fix:** the client corrects the fields named in `issues` and resends the request.
 
@@ -241,10 +241,12 @@ No authenticator runs. See [Credential Selection](#credential-selection).
 
 ### `authentication-failed`
 
-`401 Authentication failed`. The request presented a credential that is malformed, of an
-unsupported or not-accepted scheme, or rejected by its authenticator. Routa never falls back to
-anonymous. The `WWW-Authenticate` header names the schemes the operation accepts. See
-[Outcomes and Challenges](#outcomes-and-challenges).
+`401 Authentication failed`. Either the credential Routa selected is malformed or its
+authenticator rejected it, or every credential the request presented is unsupported or of a
+scheme the operation does not accept. Routa never falls back to anonymous. A failed selected
+credential challenges its own scheme alone; a request with only unsupported or not-accepted
+credentials challenges every accepted scheme. See [Credential Selection](#credential-selection)
+and [Outcomes and Challenges](#outcomes-and-challenges).
 
 **Fix:** the client sends a valid credential of a scheme the challenge names.
 
