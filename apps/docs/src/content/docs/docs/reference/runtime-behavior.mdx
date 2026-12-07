@@ -185,27 +185,105 @@ the table below:
 	"type": "https://routa-ts.dev/problems/validation",
 	"title": "Validation failed",
 	"status": 400,
-	"issues": [{ "path": ["body", "email"], "message": "Invalid email address" }]
+	"issues": [{ "path": ["email"], "message": "Invalid email address" }]
 }
 ```
 
-| `type`                               | Title                   | Status |
-| ------------------------------------ | ----------------------- | ------ |
-| `…/problems/validation`              | Validation failed       | 400    |
-| `…/problems/invalid-json`            | Invalid JSON body       | 400    |
-| `…/problems/ambiguous-credentials`   | Ambiguous credentials   | 400    |
-| `…/problems/authentication-failed`   | Authentication failed   | 401    |
-| `…/problems/authentication-required` | Authentication required | 401    |
-| Plain text (no problem type)         | 404 Not Found           | 404    |
-| Plain text (no problem type)         | Method Not Allowed      | 405    |
-| Plain text (no problem type)         | Not Acceptable          | 406    |
-| `…/problems/unsupported-media-type`  | Unsupported Media Type  | 415    |
-| `…/problems/handler-output`          | Invalid handler output  | 500    |
-| `…/problems/internal`                | Internal Server Error   | 500    |
+| `type`                                                           | Title                   | Status |
+| ---------------------------------------------------------------- | ----------------------- | ------ |
+| [`…/problems/validation`](#validation)                           | Validation failed       | 400    |
+| [`…/problems/invalid-json`](#invalid-json)                       | Invalid JSON body       | 400    |
+| [`…/problems/ambiguous-credentials`](#ambiguous-credentials)     | Ambiguous credentials   | 400    |
+| [`…/problems/authentication-failed`](#authentication-failed)     | Authentication failed   | 401    |
+| [`…/problems/authentication-required`](#authentication-required) | Authentication required | 401    |
+| Plain text (no problem type)                                     | 404 Not Found           | 404    |
+| Plain text (no problem type)                                     | Method Not Allowed      | 405    |
+| Plain text (no problem type)                                     | Not Acceptable          | 406    |
+| [`…/problems/unsupported-media-type`](#unsupported-media-type)   | Unsupported Media Type  | 415    |
+| [`…/problems/handler-output`](#handler-output)                   | Invalid handler output  | 500    |
+| [`…/problems/internal`](#internal)                               | Internal Server Error   | 500    |
+
+Each `type` is a URL on this site. Opening one in a browser brings you to that type's entry
+under [Problem Types](#problem-types).
 
 Only input validation problems include `issues` in the response. Handler-output problems
 never leak the underlying message or response values, since they may contain internal
 data.
+
+## Problem Types
+
+A problem's `type` URL opens its entry below. Each entry says what caused the problem and who
+fixes it: the client sending the request, or the application serving it.
+
+### `validation`
+
+`400 Validation failed`. A declared `params`, `query`, `headers`, `cookies`, or `body` schema
+rejected the request. A `ZodError` that escapes a handler or `createContext` produces the same
+problem. The `issues` array names each failure. An issue's `path` locates the field inside the
+schema that rejected the value, such as `["email"]`.
+
+**Fix:** the client corrects the fields named in `issues` and resends the request.
+
+### `invalid-json`
+
+`400 Invalid JSON body`. The request declared a JSON media type, but Routa could not read the
+body or parse it as JSON.
+
+**Fix:** the client sends a well-formed JSON body.
+
+### `ambiguous-credentials`
+
+`400 Ambiguous credentials`. The operation accepts two or more schemes, `authentication` sets
+`multipleCredentials: "reject"`, and the request presented credentials of more than one of them.
+No authenticator runs. See [Credential Selection](#credential-selection).
+
+**Fix:** the client sends one credential.
+
+### `authentication-failed`
+
+`401 Authentication failed`. Either the credential Routa selected is malformed or its
+authenticator rejected it, or every credential the request presented is unsupported or of a
+scheme the operation does not accept. Routa never falls back to anonymous. A failed selected
+credential challenges its own scheme alone; a request with only unsupported or not-accepted
+credentials challenges every accepted scheme. See [Credential Selection](#credential-selection)
+and [Outcomes and Challenges](#outcomes-and-challenges).
+
+**Fix:** the client sends a valid credential of a scheme the challenge names.
+
+### `authentication-required`
+
+`401 Authentication required`. A [`requireAuth`](/docs/reference/core/#requireauth) guard
+received a request without a credential. The `WWW-Authenticate` header lists every accepted
+scheme in priority order.
+
+**Fix:** the client authenticates with a scheme the challenge names.
+
+### `unsupported-media-type`
+
+`415 Unsupported Media Type`. The operation declares a `body`, and the request's `Content-Type`
+is missing or is not `application/json` or a `+json` media type.
+
+**Fix:** the client sends the body with `Content-Type: application/json`.
+
+### `handler-output`
+
+`500 Invalid handler output`. A handler or middleware returned a result that breaks its
+contract: data the response schema rejects or would change, data JSON cannot serialize, an
+undeclared or unsafe response header, or a raw `Response`. The body never says which, since
+the output may hold internal data. See [Response Serialization](#response-serialization).
+
+**Fix:** the application fixes the handler. `http.error` in the server's
+[logs](#logging) names the route and the failing `stage`.
+
+### `internal`
+
+`500 Internal Server Error`. Something failed that Routa does not describe to the client: a
+thrown error, a failed service factory, an authenticator that broke its contract, or a
+request for a Routa app mounted inside another. The body is deliberately empty of detail.
+
+**Fix:** the application finds the failure through `http.error` in the server's
+[logs](#logging), or receives the thrown value in
+[`onRequestError`](/docs/reference/configuration/#onrequesterror).
 
 ## Authentication
 
