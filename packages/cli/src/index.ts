@@ -165,7 +165,7 @@ async function runCreateCommand(argv: readonly string[], cwd: string): Promise<C
 	}) as typeof process.stderr.write;
 
 	try {
-		const code = await runCreate([...argv], cwd);
+		const code = await runCreate([...argv], cwd, "routa create");
 		return {
 			code,
 			stdout: stdout || undefined,
@@ -236,7 +236,7 @@ function previewMarker(status: ScaffoldPreviewChange["status"], ui: Ui): string 
  */
 export function main(argv = process.argv.slice(2)): void {
 	if (argv[0] === "create") {
-		runCreate(argv.slice(1))
+		runCreate(argv.slice(1), process.cwd(), "routa create")
 			.then((code) => {
 				process.exitCode = code;
 			})

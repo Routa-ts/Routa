@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -205,6 +205,27 @@ describe("create-routa-ts", () => {
 		}
 	});
 
+	it.each(["--help", "-h"])("prints usage for %s and creates nothing", async (flag) => {
+		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-help-"));
+		const { code, stdout, stderr } = await captureCreate([flag], cwd);
+
+		expect(code).toBe(0);
+		expect(stdout).toContain("Usage: create-routa-ts [dir] [options]");
+		expect(stdout).toContain("--no-install");
+		expect(stderr).toBe("");
+		expect(readdirSync(cwd)).toEqual([]);
+	});
+
+	it("rejects an unknown flag and creates nothing", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-unknown-flag-"));
+		const { code, stderr } = await captureCreate(["my-api", "--typescript"], cwd);
+
+		expect(code).toBe(1);
+		expect(stderr).toContain('Unknown option "--typescript".');
+		expect(stderr).toContain("--help");
+		expect(readdirSync(cwd)).toEqual([]);
+	});
+
 	it("does not treat short flags as the target directory", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-short-flag-"));
 		const code = await runCreate(["-y", "--no-openapi", "--no-git", "--no-install"], cwd);
@@ -332,3 +353,25 @@ describe("create-routa-ts", () => {
 		});
 	});
 });
+
+async function captureCreate(argv: string[], cwd: string) {
+	const stdoutWrite = process.stdout.write;
+	const stderrWrite = process.stderr.write;
+	let stdout = "";
+	let stderr = "";
+	process.stdout.write = ((chunk: string) => {
+		stdout += chunk;
+		return true;
+	}) as typeof process.stdout.write;
+	process.stderr.write = ((chunk: string) => {
+		stderr += chunk;
+		return true;
+	}) as typeof process.stderr.write;
+
+	try {
+		return { code: await runCreate(argv, cwd), stdout, stderr };
+	} finally {
+		process.stdout.write = stdoutWrite;
+		process.stderr.write = stderrWrite;
+	}
+}

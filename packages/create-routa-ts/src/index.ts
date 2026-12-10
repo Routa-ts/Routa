@@ -41,18 +41,59 @@ export function createCommandArgs(argv: readonly string[]): string[] {
 	return ["create", ...argv];
 }
 
+const options = [
+	["--yes, -y", "Skip the final confirmation prompt"],
+	["--openapi, --no-openapi", "Include or omit the starter OpenAPI document (default: include)"],
+	["--git, --no-git", "Initialize or skip a git repository (default: when interactive)"],
+	["--install, --no-install", "Run or skip dependency installation (default: when interactive)"],
+	["--help, -h", "Print this help and create nothing"],
+] as const;
+
+const knownFlags = new Set(options.flatMap(([flags]) => flags.split(", ")));
+
+function usage(command: string): string {
+	const width = Math.max(...options.map(([flags]) => flags.length));
+
+	return [
+		`Usage: ${command} [dir] [options]`,
+		"",
+		"Creates a new Routa app in dir (default: routa-app).",
+		"",
+		"Options:",
+		...options.map(([flags, effect]) => `  ${flags.padEnd(width)}  ${effect}`),
+		"",
+	].join("\n");
+}
+
 /**
  * Creates a new Routa app from the provided command-line arguments.
  *
  * @param argv - Command-line arguments to parse
  * @param cwd - Current working directory used to resolve paths
- * @returns `0` on success or cancellation, `1` if project creation, git init, or install fails
+ * @param command - The command name usage output shows
+ * @returns `0` on success, cancellation, or `--help`; `1` for an unknown option or when project
+ * creation, git init, or install fails
  */
 export async function runCreate(
 	argv = process.argv.slice(2),
 	cwd = process.cwd(),
+	command = "create-routa-ts",
 ): Promise<number> {
 	const ui = createUi(shouldUseColor());
+
+	if (argv.includes("--help") || argv.includes("-h")) {
+		process.stdout.write(usage(command));
+		return 0;
+	}
+
+	const unknown = argv.find((item) => item.startsWith("-") && !knownFlags.has(item));
+
+	if (unknown) {
+		process.stderr.write(
+			`${ui.error("Error:")} Unknown option "${unknown}". Run ${command} --help for the options.\n`,
+		);
+		return 1;
+	}
 
 	try {
 		const config = await resolveCreateConfig(argv, cwd);

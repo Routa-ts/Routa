@@ -39,13 +39,16 @@ npm run dev
 | `--openapi`, `--no-openapi` | Include or omit the starter OpenAPI document | Include                     |
 | `--git`, `--no-git`         | Initialize or skip a git repository          | Initialize when interactive |
 | `--install`, `--no-install` | Run or skip dependency installation          | Install when interactive    |
+| `--help`, `-h`              | Print usage and create nothing               |                             |
 
 `dir` defaults to `routa-app`. The package manager is detected from
 `npm_config_user_agent` and used for installation and for the printed next-step commands
 only; it is never written into the generated project.
 
-**Exit codes:** `0` on success or user cancellation, `1` when creation, `git init`, or
-installation fails.
+An unknown option fails before anything is written.
+
+**Exit codes:** `0` on success, user cancellation, or `--help`; `1` for an unknown option or
+when creation, `git init`, or installation fails.
 
 ## `routa scaffold`
 
