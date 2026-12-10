@@ -600,23 +600,24 @@ const { authenticationFailed, authenticationRequired, ambiguousCredentials } =
 	authenticationOutcomes;
 
 /** The problem body of an authentication outcome. */
-function problemBody<const TOutcome extends { type: string; title: string; status: number }>({
-	type,
-	title,
-	status,
-}: TOutcome) {
+function problemBody<
+	const TType extends string,
+	const TTitle extends string,
+	const TStatus extends number,
+>({ type, title, status }: { type: TType; title: TTitle; status: TStatus }) {
 	return { type, title, status } as const;
 }
 
-/** The schema of an authentication outcome's problem body. */
-function problemSchema<const TOutcome extends { type: string; title: string; status: number }>(
-	outcome: TOutcome,
-) {
-	return z.object({
-		type: z.literal(outcome.type),
-		title: z.literal(outcome.title),
-		status: z.literal(outcome.status),
-	});
+/**
+ * The schema of an authentication outcome's problem body. Each field has its own type parameter,
+ * so the schema keeps the literal `type`, `title`, and `status` the public outcome types expose.
+ */
+function problemSchema<
+	const TType extends string,
+	const TTitle extends string,
+	const TStatus extends number,
+>({ type, title, status }: { type: TType; title: TTitle; status: TStatus }) {
+	return z.object({ type: z.literal(type), title: z.literal(title), status: z.literal(status) });
 }
 
 const challengeHeaders = z.object({ "www-authenticate": z.string() });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { expectNoLeak } from "@routa-ts/contract-rules/testing";
 import { z } from "zod";
 import type * as AuthenticationModule from "./authentication.js";
+import { ambiguousCredentialsOutcome, authenticationFailedOutcome } from "./authentication.js";
 import {
 	createApplication,
 	createHonoApp,
@@ -980,6 +981,18 @@ describe("project applications", () => {
 function typesOnly(_check: () => void): void {}
 
 describe("authentication configuration (types)", () => {
+	it("keeps the literal problem fields of the authentication outcomes", () => {
+		typesOnly(() => {
+			const body: unknown = undefined;
+			const required = requireAuth().rejects!.authenticationRequired.schema.parse(body);
+			const status: 401 = required.status;
+			const type: "https://routa-ts.dev/problems/authentication-required" = required.type;
+			const failed: "Authentication failed" = authenticationFailedOutcome.schema.parse(body).title;
+			const ambiguous: 400 = ambiguousCredentialsOutcome.schema.parse(body).status;
+			void [status, type, failed, ambiguous];
+		});
+	});
+
 	it("checks each scheme's principal against the principal schema input", () => {
 		typesOnly(() => {
 			createRouta({
