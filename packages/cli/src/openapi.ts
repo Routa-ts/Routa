@@ -534,11 +534,15 @@ function driftDiagnostics(baseline: OpenApiLike, current: OpenApiLike): string[]
 				}
 			}
 
-			const baselineComparable = comparableOperation(operation, baseline.components?.schemas);
-			const currentComparable = comparableOperation(currentOperation, current.components?.schemas);
+			const changes = operationChanges(
+				comparableOperation(operation, baseline.components?.schemas),
+				comparableOperation(currentOperation, current.components?.schemas),
+			);
 
-			if (stableJson(baselineComparable) !== stableJson(currentComparable)) {
-				diagnostics.push(`OPENAPI_DRIFT: ${method.toUpperCase()} ${path} schema changed`);
+			if (changes.length > 0) {
+				diagnostics.push(
+					`OPENAPI_DRIFT: ${method.toUpperCase()} ${path} schema changed: ${changes.join("; ")}`,
+				);
 			}
 
 			if (
@@ -563,13 +567,77 @@ function driftDiagnostics(baseline: OpenApiLike, current: OpenApiLike): string[]
 
 			for (const status of currentStatuses) {
 				if (!(status in baselineResponses)) {
-					diagnostics.push(`OPENAPI_DRIFT: ${method.toUpperCase()} ${path} response ${status}`);
+					diagnostics.push(
+						`OPENAPI_DRIFT: ${method.toUpperCase()} ${path} response ${status} added`,
+					);
 				}
 			}
 		}
 	}
 
 	return diagnostics;
+}
+
+/**
+ * Names the parts of an operation that differ: its parameters, its request body, and each
+ * response's headers, by name, and the rest of the response. A status only one side has is left
+ * to the added and removed lines.
+ */
+function operationChanges(
+	baseline: ReturnType<typeof comparableOperation>,
+	current: ReturnType<typeof comparableOperation>,
+): string[] {
+	const changes: string[] = [];
+
+	if (stableJson(baseline.parameters) !== stableJson(current.parameters)) {
+		changes.push("parameters");
+	}
+
+	if (stableJson(baseline.requestBody) !== stableJson(current.requestBody)) {
+		changes.push("request body");
+	}
+
+	const baselineResponses = (baseline.responses ?? {}) as Record<string, Record<string, unknown>>;
+	const currentResponses = (current.responses ?? {}) as Record<string, Record<string, unknown>>;
+
+	for (const status of Object.keys(currentResponses).sort(compareText)) {
+		const before = baselineResponses[status];
+		const after = currentResponses[status];
+
+		if (!before || !after) {
+			continue;
+		}
+
+		const { headers: beforeHeaders = {}, ...beforeRest } = before as {
+			headers?: Record<string, unknown>;
+		};
+		const { headers: afterHeaders = {}, ...afterRest } = after as {
+			headers?: Record<string, unknown>;
+		};
+		const headerChanges = [
+			...new Set([...Object.keys(beforeHeaders), ...Object.keys(afterHeaders)]),
+		]
+			.sort(compareText)
+			.flatMap((name) =>
+				!(name in beforeHeaders)
+					? [`${name} added`]
+					: !(name in afterHeaders)
+						? [`${name} removed`]
+						: stableJson(beforeHeaders[name]) !== stableJson(afterHeaders[name])
+							? [`${name} changed`]
+							: [],
+			);
+
+		if (headerChanges.length > 0) {
+			changes.push(`response ${status} headers (${headerChanges.join(", ")})`);
+		}
+
+		if (stableJson(beforeRest) !== stableJson(afterRest)) {
+			changes.push(`response ${status} body`);
+		}
+	}
+
+	return changes;
 }
 
 /**

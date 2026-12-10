@@ -226,6 +226,16 @@ routa openapi check
 OpenAPI check passed. No drift detected.
 ```
 
+Each difference is one line. A changed operation names what changed: `parameters`,
+`request body`, a response's headers by name, or the rest of a response as its `body`:
+
+```txt
+OPENAPI_DRIFT: GET /users/{id} schema changed: response 200 headers (x-request-id added); response 404 body
+OPENAPI_DRIFT: GET /users/{id} response 422 added
+OPENAPI_DRIFT: DELETE /users/{id} response 404 removed
+OPENAPI_DRIFT: GET /users/{id} security changed
+```
+
 Fails with `Missing .routa/openapi-baseline.json. Run routa openapi breaking --update-baseline to accept the current contract as the first baseline.` when no baseline exists.
 
 ## `routa openapi breaking`
