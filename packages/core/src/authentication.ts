@@ -1473,7 +1473,7 @@ function isPrincipal(value: unknown): boolean {
  * An authentication outcome as an explicit HEAD operation declares it: the same status,
  * description, and challenge header, without a body schema, because HEAD responses have no body.
  */
-export function bodylessOutcome<TOutcome extends { readonly schema?: unknown }>(
+function bodylessOutcome<TOutcome extends { readonly schema?: unknown }>(
 	outcome: TOutcome,
 ): Omit<TOutcome, "schema"> {
 	const { schema: _schema, ...rest } = outcome;

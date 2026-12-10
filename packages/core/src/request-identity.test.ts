@@ -1397,13 +1397,8 @@ describe("correlation identity", () => {
 			expect(() => createHonoApp([], { authentication, correlation: { header } }), header).toThrow(
 				message,
 			);
-			// Routa reads the schemes once the services factory has run, so a conflict releases the
-			// services it constructed.
-			const cleanup = vi.fn();
-			const factory = vi.fn(({ onCleanup }: { onCleanup: (release: () => void) => void }) => {
-				onCleanup(cleanup);
-				return { clock: {} };
-			});
+			// Routa reads the schemes before the services factory runs, so a conflict constructs nothing.
+			const factory = vi.fn(() => ({ clock: {} }));
 			await expect(
 				createApplication([], {
 					authentication,
@@ -1412,7 +1407,7 @@ describe("correlation identity", () => {
 				}),
 				header,
 			).rejects.toThrow(message);
-			expect([factory.mock.calls.length, cleanup.mock.calls.length], header).toEqual([1, 1]);
+			expect(factory, header).not.toHaveBeenCalled();
 		}
 
 		// A fixed credential header is rejected before the services factory runs.
@@ -1450,7 +1445,7 @@ describe("correlation identity", () => {
 		);
 	});
 
-	it("LOG-AC-17 reads authentication schemes after the services factory, with correlation on or off", async () => {
+	it("LOG-AC-17 reads authentication schemes once, before the services factory, with correlation on or off", async () => {
 		const principal = z.object({ id: z.string(), type: z.literal("service") });
 		const whoami: HonoRoute = {
 			method: "get",
@@ -1463,7 +1458,7 @@ describe("correlation identity", () => {
 		};
 
 		for (const correlation of [undefined, { header: "x-trace-ref" }]) {
-			// The scheme is resolved when Routa reads it: rejecting until the factory has run.
+			// The scheme is resolved when Routa reads it: before the factory runs, so it keeps rejecting.
 			let ready = false;
 			const app = await createApplication([whoami], {
 				correlation,
@@ -1488,7 +1483,7 @@ describe("correlation identity", () => {
 			const response = await app.fetch(
 				new Request("http://localhost/whoami", { headers: { "x-api-key": "key" } }),
 			);
-			expect(response.status, JSON.stringify(correlation)).toBe(200);
+			expect(response.status, JSON.stringify(correlation)).toBe(401);
 			await app.dispose();
 		}
 	});
