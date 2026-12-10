@@ -2,12 +2,8 @@ import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	ambiguousCredentialsDescription,
-	type AuthenticationMetadata,
-	authenticationFailedDescription,
-	rejectsAmbiguousCredentials,
-} from "./authentication.js";
+import { authenticationOutcomes } from "@routa-ts/contract-rules";
+import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
 import { compareText } from "./compare-text.js";
 import {
 	formatDiagnostics,
@@ -691,24 +687,11 @@ function routeReferenceMethod(
 	const middleware = route.methodMiddleware[key] ?? route.middleware;
 	const ctx = Array.from(new Set(middleware.flatMap((item) => item.provides))).sort();
 	const rejects = uniqueRejects([
-		...(authentication
-			? [
-					{
-						type: "authenticationFailed",
-						status: 401,
-						description: authenticationFailedDescription,
-					},
-				]
-			: []),
-		...(rejectsAmbiguousCredentials(middleware, authentication)
-			? [
-					{
-						type: "ambiguousCredentials",
-						status: 400,
-						description: ambiguousCredentialsDescription,
-					},
-				]
-			: []),
+		...operationOutcomes(middleware, authentication).map((type) => ({
+			type,
+			status: authenticationOutcomes[type].status,
+			description: authenticationOutcomes[type].description,
+		})),
 		...middleware.flatMap((item) => item.rejects),
 	]);
 

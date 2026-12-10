@@ -2,7 +2,6 @@ import { reservedAuthContext, reservedContext, requestIdHeader } from "@routa-ts
 import { type Context, Hono } from "hono";
 import {
 	isAuthenticationGuard,
-	rejectsAmbiguousCredentials,
 	type RouteAuthentication,
 	routeAuthentication,
 	runtimeAuthentication,
@@ -848,15 +847,7 @@ function assertUniqueOutcomeNames(
 		Object.keys(contract.responses).map((type) => [type, "the route"]),
 	);
 	// Routa owns the authentication outcomes. Every requireAuth guard shares one.
-	const framework = [
-		...(authentication ? ["authenticationFailed"] : []),
-		...(authentication && rejectsAmbiguousCredentials(authentication)
-			? ["ambiguousCredentials"]
-			: []),
-		...((contract.middleware ?? []).some(isAuthenticationGuard) ? ["authenticationRequired"] : []),
-	];
-
-	for (const type of framework) {
+	for (const type of authentication?.outcomes ?? []) {
 		const previous = seen.get(type);
 
 		if (previous) {

@@ -1,6 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isHeaderName, requestIdHeader, reservedResponseHeaders } from "@routa-ts/contract-rules";
+import {
+	authenticationOutcomes,
+	isHeaderName,
+	requestIdHeader,
+	reservedResponseHeaders,
+} from "@routa-ts/contract-rules";
 import {
 	createRouteObject,
 	objectLiteral,
@@ -10,13 +15,7 @@ import {
 	routeConfigObject,
 	unwrapExpression,
 } from "./ast.js";
-import {
-	ambiguousCredentialsDescription,
-	type AuthenticationMetadata,
-	authenticationFailedDescription,
-	authenticationRequiredDescription,
-	rejectsAmbiguousCredentials,
-} from "./authentication.js";
+import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
 import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
@@ -165,7 +164,9 @@ export function projectContractSchemas(
 				contract?.lifecycle ?? { owned: new Set() },
 			);
 			const authentication = options.authentication
-				? projector.routaOutcomes(authenticationOutcomes(chain, method, options.authentication))
+				? projector.routaOutcomes(
+						projectedAuthenticationOutcomes(chain, method, options.authentication),
+					)
 				: [];
 			methods[method] = {
 				input: contract?.input ?? {},
@@ -189,73 +190,37 @@ export function projectContractSchemas(
 }
 
 /**
- * The authentication outcomes Routa owns on an operation: `authenticationFailed` everywhere,
- * `authenticationRequired` behind a `requireAuth` guard, and `ambiguousCredentials` in strict
- * multiple-credential mode where more than one scheme is accepted. Each has a stable problem body;
- * the `401` outcomes require a `WWW-Authenticate` challenge. HEAD responses have no body, so a
- * HEAD operation documents each status as one bodyless response.
+ * The authentication outcomes Routa owns on an operation, each with its stable problem body and,
+ * for a challenge outcome, a required `WWW-Authenticate` header. HEAD responses have no body, so
+ * a HEAD operation documents each status as one bodyless response.
  */
-function authenticationOutcomes(
+function projectedAuthenticationOutcomes(
 	chain: readonly MiddlewareMetadata[],
 	method: string,
 	authentication: AuthenticationMetadata,
 ): ProjectedOutcome[] {
-	const outcome = (
-		name: string,
-		status: number,
-		problem: string,
-		title: string,
-		description: string,
-	): ProjectedOutcome => ({
-		name,
-		status,
-		producer: "Routa authentication",
-		label: `"${name}"`,
-		description,
-		schema: {
-			type: "object",
-			required: ["type", "title", "status"],
-			properties: {
-				type: { type: "string", const: `https://routa-ts.dev/problems/${problem}` },
-				title: { type: "string", const: title },
-				status: { type: "number", const: status },
+	const outcomes = operationOutcomes(chain, authentication).map((name): ProjectedOutcome => {
+		const { status, type, title, description, challenge } = authenticationOutcomes[name];
+		return {
+			name,
+			status,
+			producer: "Routa authentication",
+			label: `"${name}"`,
+			description,
+			schema: {
+				type: "object",
+				required: ["type", "title", "status"],
+				properties: {
+					type: { type: "string", const: type },
+					title: { type: "string", const: title },
+					status: { type: "number", const: status },
+				},
 			},
-		},
-		...(status === 401
-			? { headers: { "www-authenticate": { required: true, schema: { type: "string" } } } }
-			: {}),
+			...(challenge
+				? { headers: { "www-authenticate": { required: true, schema: { type: "string" } } } }
+				: {}),
+		};
 	});
-	const outcomes: ProjectedOutcome[] = [
-		outcome(
-			"authenticationFailed",
-			401,
-			"authentication-failed",
-			"Authentication failed",
-			authenticationFailedDescription,
-		),
-		...(chain.some((item) => item.authentication)
-			? [
-					outcome(
-						"authenticationRequired",
-						401,
-						"authentication-required",
-						"Authentication required",
-						authenticationRequiredDescription,
-					),
-				]
-			: []),
-		...(rejectsAmbiguousCredentials(chain, authentication)
-			? [
-					outcome(
-						"ambiguousCredentials",
-						400,
-						"ambiguous-credentials",
-						"Ambiguous credentials",
-						ambiguousCredentialsDescription,
-					),
-				]
-			: []),
-	];
 
 	if (method !== "head") {
 		return outcomes;
