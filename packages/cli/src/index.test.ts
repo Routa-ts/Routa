@@ -23,7 +23,7 @@ import {
 	stubEmptyRouteFiles,
 } from "./commands.js";
 import { routesMetadataSource } from "./generate.js";
-import { run } from "./index.js";
+import { run, unsupportedRuntimeMessage } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
 import { createProjectApplication } from "./runtime.js";
@@ -99,6 +99,13 @@ describe("routa cli", () => {
 		await once(runtime, "exit");
 
 		expect(cli.exit).toHaveBeenCalledWith(3);
+	});
+
+	it("explains that the CLI needs Node when Bun runs it", () => {
+		expect(unsupportedRuntimeMessage({ node: "24.11.0", bun: "1.4.5" })).toBe(
+			"Routa's CLI runs on Node.js 24 or later, and Bun 1.4.5 is running it. Run it without bun --bun, for example bun run dev, so the routa script starts under Node.\n",
+		);
+		expect(unsupportedRuntimeMessage({ node: "24.11.0" })).toBeUndefined();
 	});
 
 	it("prints help by default", async () => {

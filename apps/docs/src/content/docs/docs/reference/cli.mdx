@@ -15,6 +15,14 @@ list.
 
 Generated apps keep the CLI in `dependencies` so `routa start` is available at runtime.
 
+The CLI runs on Node.js 24 or later. Bun can install packages and run your scripts, because
+`bun run dev` starts the `routa` script under Node. `bun --bun run` runs the CLI on Bun instead,
+which Routa does not support. Every command except `create` then stops with:
+
+```txt
+Routa's CLI runs on Node.js 24 or later, and Bun 1.4.5 is running it. Run it without bun --bun, for example bun run dev, so the routa script starts under Node.
+```
+
 ## `routa create`
 
 Creates a new Routa app. Shares its implementation with `create-routa-ts`.
