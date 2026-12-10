@@ -262,14 +262,22 @@ function honoApp(
 		}
 	}
 
-	const registrationRoutes = [
-		...routes.filter((route) => route.method === "head"),
-		...routes.filter((route) => route.method !== "head"),
-	];
+	// Hono answers with the first registered route that matches, so register in precedence
+	// order: at the first segment where two paths differ in kind, the static one goes first.
+	// Within a path, Hono dispatches HEAD through its GET router, so explicit HEAD contracts
+	// go first as guarded GET handlers that win without intercepting real GETs.
+	const registrationRoutes = routes
+		.map((route, index) => ({ route, index }))
+		.sort(
+			(left, right) =>
+				comparePathPrecedence(left.route.path, right.route.path)
+				|| Number(left.route.path > right.route.path) - Number(left.route.path < right.route.path)
+				|| Number(right.route.method === "head") - Number(left.route.method === "head")
+				|| left.index - right.index,
+		)
+		.map(({ route }) => route);
 
-	// Hono dispatches HEAD through its GET router. Register explicit HEAD contracts
-	// first as guarded GET handlers so they win without intercepting real GETs.
-	for (const route of registrationRoutes) {
+	for (const [position, route] of registrationRoutes.entries()) {
 		const method = route.method.toUpperCase();
 		const routeKey = `${method} ${route.path}`;
 		const declared = route.contract as RuntimeRouteContract;
@@ -332,9 +340,17 @@ function honoApp(
 				executeRoute(context.req.raw, context.req.param(), state),
 			);
 		});
+
+		// A path's OPTIONS and 405 answers follow its routes, so a request for a static path
+		// with an undeclared method stops there instead of reaching a dynamic path after it.
+		if (registrationRoutes[position + 1]?.path !== route.path) {
+			registerPathFallbacks(route.path, methods);
+		}
 	}
 
-	for (const [path, methods] of methodsByPath) {
+	return app;
+
+	function registerPathFallbacks(path: string, methods: ReadonlySet<string>): void {
 		const allowedMethods = new Set(methods);
 
 		if (allowedMethods.has("GET")) {
@@ -370,8 +386,6 @@ function honoApp(
 			),
 		);
 	}
-
-	return app;
 }
 
 /** A request's identity, the route pattern that matched it, and the response Routa prepared for it. */
@@ -846,4 +860,24 @@ function assertUniqueOutcomeNames(
 			seen.set(type, label);
 		}
 	}
+}
+
+/**
+ * Orders two route paths so the one with a static segment where the other has a parameter
+ * comes first. Paths that never differ in segment kind keep their order.
+ */
+function comparePathPrecedence(left: string, right: string): number {
+	const leftSegments = left.split("/");
+	const rightSegments = right.split("/");
+
+	for (let index = 0; index < Math.min(leftSegments.length, rightSegments.length); index++) {
+		const difference =
+			Number(leftSegments[index]?.startsWith(":")) - Number(rightSegments[index]?.startsWith(":"));
+
+		if (difference !== 0) {
+			return difference;
+		}
+	}
+
+	return 0;
 }
