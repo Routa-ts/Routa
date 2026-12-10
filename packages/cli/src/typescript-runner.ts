@@ -9,6 +9,8 @@ const bundledTsc = join(dirname(require.resolve("typescript/package.json")), "bi
 
 export type TypeScriptResult = {
 	code: number;
+	/** Set when TypeScript could not run in this project, so the output explains why instead. */
+	notRun?: true;
 	stdout?: string | undefined;
 	stderr?: string | undefined;
 };
@@ -26,6 +28,7 @@ export function runTypeScript(cwd: string, args: string[]): TypeScriptResult {
 	if (plugAndPlay) {
 		return {
 			code: 1,
+			notRun: true,
 			stderr: `${formatDiagnostics([
 				{
 					code: "ROUTA_PNP_UNSUPPORTED",

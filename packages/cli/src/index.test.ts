@@ -192,6 +192,8 @@ describe("routa cli", () => {
 		);
 		expect(result.stderr).toContain("nodeLinker: node-modules");
 		expect(result.stderr).not.toContain("TS2688");
+		expect(result.stderr).not.toContain("TypeScript check failed.");
+		expect(result.stdout).not.toContain("Running TypeScript check");
 	});
 
 	it("finds a workspace's Plug'n'Play file above the project for build", async () => {

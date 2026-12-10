@@ -63,11 +63,17 @@ export function runProjectCheck(cwd = process.cwd()): {
 		};
 	}
 
-	const stdout = [
-		`Routa validation passed for ${validation.routes.length} route file(s).`,
-		"Running TypeScript check: tsc -p tsconfig.json --noEmit",
-	];
+	const passed = `Routa validation passed for ${validation.routes.length} route file(s).`;
+	const stdout = [passed, "Running TypeScript check: tsc -p tsconfig.json --noEmit"];
 	const typecheck = runTypeScript(cwd, ["-p", "tsconfig.json", "--noEmit"]);
+
+	if (typecheck.notRun) {
+		return {
+			code: typecheck.code,
+			stdout: appendOutput([passed]),
+			stderr: warnings.length > 0 ? appendOutput(warnings, typecheck.stderr) : typecheck.stderr,
+		};
+	}
 
 	if (typecheck.code !== 0) {
 		return {
