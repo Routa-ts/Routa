@@ -113,9 +113,11 @@ export async function loadProject(
 	const config = ((await load("src/routa.ts")) as { default?: RoutaConfig }).default ?? {};
 	// Read once, so the logger checked here is the one the application uses. An omitted logger is
 	// the JSON console logger at info; `false` leaves the application's loggers as no-ops without
-	// touching any logger the project shares elsewhere.
+	// touching any logger the project shares elsewhere. Any other value, `null` included, goes to
+	// settleOptions as written, which rejects it unless createLogger created it.
 	const configured = config.logger;
-	const logger = configured === false ? undefined : (configured ?? createLogger());
+	const logger =
+		configured === false ? undefined : configured === undefined ? createLogger() : configured;
 	// Each option is read once here, so what the metadata checks below compare is what requests use.
 	const settled = settleOptions(
 		{
