@@ -5,7 +5,6 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	realpathSync,
 	symlinkSync,
 	unlinkSync,
 	writeFileSync,
@@ -1514,31 +1513,6 @@ export default createRouteRoot("/status")({
 
 		expect(sourceSnapshotChanged(before, after)).toBe(true);
 		expect(sourceSnapshotChanged(after, after)).toBe(false);
-	});
-
-	it("restarts dev when a linked workspace dependency changes", async () => {
-		const root = realpathSync(mkdtempSync(join(tmpdir(), "routa-workspace-snapshot-")));
-		const cwd = join(root, "apps/api");
-		mkdirSync(join(cwd, "src"), { recursive: true });
-		writeFileSync(
-			join(cwd, "package.json"),
-			JSON.stringify({ dependencies: { "@acme/domain": "workspace:*", zod: "^4.6.7" } }),
-		);
-		mkdirSync(join(root, "packages/domain/dist"), { recursive: true });
-		mkdirSync(join(root, "packages/domain/node_modules/dep"), { recursive: true });
-		writeFileSync(join(root, "packages/domain/dist/index.js"), "export const a = 1;\n");
-		writeFileSync(join(root, "packages/domain/node_modules/dep/index.js"), "");
-		// npm hoists workspace links to the root node_modules; zod is a regular install.
-		mkdirSync(join(root, "node_modules/@acme"), { recursive: true });
-		symlinkSync(join(root, "packages/domain"), join(root, "node_modules/@acme/domain"), "dir");
-		mkdirSync(join(root, "node_modules/zod"), { recursive: true });
-
-		const before = sourceSnapshot(cwd);
-		expect([...before.keys()]).toEqual(["../../packages/domain/dist/index.js"]);
-		await waitForMtimeTick();
-		writeFileSync(join(root, "packages/domain/dist/index.js"), "export const a = 2;\n");
-
-		expect(sourceSnapshotChanged(before, sourceSnapshot(cwd))).toBe(true);
 	});
 
 	it("points a workspace root at the Routa project below it", async () => {

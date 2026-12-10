@@ -125,14 +125,13 @@ Routa check passed.
 
 ## Troubleshooting
 
-| Problem                                                                                                        | Fix                                                                                                                                                               |
-| -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ROUTA_SCHEMA_UNRESOLVED`: `Schema Order is imported from "@acme/domain", a package or path alias.`            | Declare the schema in the API, as in step 1. A `schemas.ts` that re-exports a package schema reports the same cause for each route that imports it.               |
-| `ROUTA_MIDDLEWARE_UNRESOLVED`: `Middleware withTenant is imported from "@acme/auth", a package or path alias.` | Declare the `createMiddleware` contract in the API, as in step 2.                                                                                                 |
-| `TS6059: File '…/packages/domain/src/index.ts' is not under 'rootDir'`                                         | Import the package by its name, not through a relative path into its source. `routa build` keeps `rootDir` at the project so `routa start` finds `dist/src/`.     |
-| `routa dev` keeps old package code                                                                             | `routa dev` restarts when a linked workspace package's files change. A package the API imports from `dist/` needs its own build or watch task to rewrite `dist/`. |
-| `routa start` cannot import a workspace package                                                                | Build the package first. At runtime Node loads the package's own `exports`, which must point at JavaScript.                                                       |
-| `ROUTA_PNP_UNSUPPORTED`                                                                                        | Install into `node_modules`. With Yarn, set `nodeLinker: node-modules` in `.yarnrc.yml`.                                                                          |
+| Problem                                                                                                        | Fix                                                                                                                                                           |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ROUTA_SCHEMA_UNRESOLVED`: `Schema Order is imported from "@acme/domain", a package or path alias.`            | Declare the schema in the API, as in step 1. A `schemas.ts` that re-exports a package schema reports the same cause for each route that imports it.           |
+| `ROUTA_MIDDLEWARE_UNRESOLVED`: `Middleware withTenant is imported from "@acme/auth", a package or path alias.` | Declare the `createMiddleware` contract in the API, as in step 2.                                                                                             |
+| `TS6059: File '…/packages/domain/src/index.ts' is not under 'rootDir'`                                         | Import the package by its name, not through a relative path into its source. `routa build` keeps `rootDir` at the project so `routa start` finds `dist/src/`. |
+| `routa start` cannot import a workspace package                                                                | Build the package first. At runtime Node loads the package's own `exports`, which must point at JavaScript.                                                   |
+| `ROUTA_PNP_UNSUPPORTED`                                                                                        | Install into `node_modules`. With Yarn, set `nodeLinker: node-modules` in `.yarnrc.yml`.                                                                      |
 
 <Aside type="caution" title="v0 status">
 	Routa reads route schemas and middleware contracts only from the Routa project's source,

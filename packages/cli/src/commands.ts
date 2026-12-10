@@ -1,15 +1,7 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import {
-	existsSync,
-	lstatSync,
-	readdirSync,
-	readFileSync,
-	realpathSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { constants as osConstants } from "node:os";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { authenticationOutcomes } from "@routa-ts/contract-rules";
 import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
@@ -665,7 +657,6 @@ export function sourceSnapshot(cwd = process.cwd()): SourceSnapshot {
 	const files = [
 		...walk(join(cwd, "src")).filter((file) => file.endsWith(".ts")),
 		join(cwd, ".routa/routes.gen.ts"),
-		...linkedPackageDirs(cwd).flatMap((dir) => packageFiles(dir)),
 	].filter((file) => existsSync(file));
 	const snapshot: SourceSnapshot = new Map();
 
@@ -674,63 +665,6 @@ export function sourceSnapshot(cwd = process.cwd()): SourceSnapshot {
 	}
 
 	return snapshot;
-}
-
-/**
- * The directories of the project's dependencies that a workspace links from source rather than
- * installs: a `node_modules` entry, in the project or a directory above it, that is a symlink to
- * a directory outside any `node_modules`, as npm, pnpm, Yarn, and Bun link workspace packages.
- */
-function linkedPackageDirs(cwd: string): string[] {
-	let names: string[];
-
-	try {
-		const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as Record<
-			string,
-			Record<string, string> | undefined
-		>;
-		names = Object.keys({ ...manifest.dependencies, ...manifest.devDependencies });
-	} catch {
-		return [];
-	}
-
-	const dirs = new Set<string>();
-
-	for (const name of names) {
-		for (let dir = cwd; ; dir = dirname(dir)) {
-			const entry = join(dir, "node_modules", name);
-
-			if (existsSync(entry)) {
-				if (lstatSync(entry).isSymbolicLink()) {
-					const target = realpathSync(entry);
-
-					if (!target.split(sep).includes("node_modules")) {
-						dirs.add(target);
-					}
-				}
-				break;
-			}
-
-			if (dirname(dir) === dir) {
-				break;
-			}
-		}
-	}
-
-	return [...dirs];
-}
-
-/** A linked package's source and build files, leaving out its dependencies and dot directories. */
-function packageFiles(dir: string): string[] {
-	return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-		const path = join(dir, entry.name);
-
-		if (entry.isDirectory()) {
-			return entry.name === "node_modules" || entry.name.startsWith(".") ? [] : packageFiles(path);
-		}
-
-		return /\.(?:[cm]?[jt]s|json)$/.test(entry.name) ? [path] : [];
-	});
 }
 
 /**
