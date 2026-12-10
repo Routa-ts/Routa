@@ -110,6 +110,26 @@ export function isCancellable(order: Order): boolean {
 
    <PackageManagers type="run" args="check" />
 
+5. Restart `routa dev` through your monorepo tool when a package changes. `routa dev` watches
+   only the API's own source, so a rebuilt package reaches the API on the next restart. With
+   Turborepo, build the packages before `dev` and mark `dev` interruptible, so `turbo watch`
+   rebuilds a changed package and then restarts the API:
+
+   ```json title="turbo.json"
+   {
+   	"tasks": {
+   		"build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
+   		"dev": { "dependsOn": ["^build"], "persistent": true, "interruptible": true, "cache": false }
+   	}
+   }
+   ```
+
+   ```sh
+   turbo watch dev --filter=@acme/api
+   ```
+
+   Vite+ `vp run` has no watch mode; restart `routa dev` after rebuilding a package.
+
 </Steps>
 
 ## Verify
@@ -130,6 +150,7 @@ Routa check passed.
 | `ROUTA_SCHEMA_UNRESOLVED`: `Schema Order is imported from "@acme/domain", a package or path alias.`            | Declare the schema in the API, as in step 1. A `schemas.ts` that re-exports a package schema reports the same cause for each route that imports it.           |
 | `ROUTA_MIDDLEWARE_UNRESOLVED`: `Middleware withTenant is imported from "@acme/auth", a package or path alias.` | Declare the `createMiddleware` contract in the API, as in step 2.                                                                                             |
 | `TS6059: File '…/packages/domain/src/index.ts' is not under 'rootDir'`                                         | Import the package by its name, not through a relative path into its source. `routa build` keeps `rootDir` at the project so `routa start` finds `dist/src/`. |
+| `routa dev` keeps running old package code                                                                     | `routa dev` watches only the API's source. Restart it after the package rebuilds, or let `turbo watch` restart it, as in step 5.                              |
 | `routa start` cannot import a workspace package                                                                | Build the package first. At runtime Node loads the package's own `exports`, which must point at JavaScript.                                                   |
 | `ROUTA_PNP_UNSUPPORTED`                                                                                        | Install into `node_modules`. With Yarn, set `nodeLinker: node-modules` in `.yarnrc.yml`.                                                                      |
 

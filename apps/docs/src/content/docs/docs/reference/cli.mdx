@@ -84,7 +84,9 @@ Preview markers are `+ add`, `~ update`, `= unchanged`, `! conflict`, and `- rem
 
 Validates the route graph, writes `.routa/routes.gen.ts`, typechecks, and starts the
 development server through `tsx`. Watches every `.ts` file under `src/` plus the generated
-metadata, and restarts the runtime when one changes.
+metadata, and restarts the runtime when one changes. It does not watch workspace packages the
+project depends on; restart it through your monorepo tool, as the
+[monorepo guide](/docs/guides/monorepos/) shows.
 
 ```sh
 routa dev
