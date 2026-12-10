@@ -2,14 +2,7 @@ import { coreCall, objectLiteral, propertyName, unwrapExpression } from "./ast.j
 import * as ts from "./typescript.js";
 
 /** The HTTP methods a route file may declare. Routa generates OPTIONS itself. */
-export const httpMethods: ReadonlySet<string> = new Set([
-	"get",
-	"post",
-	"put",
-	"patch",
-	"delete",
-	"head",
-]);
+const httpMethods: ReadonlySet<string> = new Set(["get", "post", "put", "patch", "delete", "head"]);
 
 /** A route file as Routa reads it from source, without running it. */
 export type RouteFile = {
