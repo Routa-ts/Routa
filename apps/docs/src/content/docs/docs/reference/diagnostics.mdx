@@ -67,10 +67,16 @@ Suggestion: Call createRoute from @routa-ts/core directly as the method's value,
 **Fix:** import `createRoute` from `@routa-ts/core`, under any name or through a namespace
 import, and call it with the contract object written in place.
 
-```ts
+```ts title="src/routes/status/route.ts"
 import { createRoute as defineRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
 
-export default createRouteRoot("/status")({ get: defineRoute({ /* ... */ }) });
+export default createRouteRoot("/status")({
+	get: defineRoute({
+		responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+		run: () => ({ type: "success", data: { ok: true } }),
+	}),
+});
 ```
 
 ### `ROUTA_DUPLICATE_ROUTE`
