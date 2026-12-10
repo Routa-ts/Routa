@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
 	relayRuntimeExit,
 	runtimeArgs,
+	runtimeEnv,
 	sourceSnapshot,
 	sourceSnapshotChanged,
 	stubEmptyRouteFiles,
@@ -55,6 +56,13 @@ describe("routa cli", () => {
 			"/app/dist",
 			"start",
 		]);
+	});
+
+	it.each(["dev", "start"] as const)("tells the %s runtime its mode through ROUTA_MODE", (mode) => {
+		vi.stubEnv("ROUTA_MODE", "stale");
+		vi.stubEnv("PORT", "4000");
+
+		expect(runtimeEnv(mode)).toMatchObject({ ROUTA_MODE: mode, PORT: "4000" });
 	});
 
 	it.each(["SIGTERM", "SIGINT"] as const)(

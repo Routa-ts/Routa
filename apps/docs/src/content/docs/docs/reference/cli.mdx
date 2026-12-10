@@ -101,6 +101,11 @@ running.
 `--print` resolves the runtime entry point, prints its path, and exits without starting a
 server. It exists for tooling and tests.
 
+The server's environment has `ROUTA_MODE=dev`, and `routa start` sets `ROUTA_MODE=start`, so
+`src/routa.ts` and its imports can branch on the command, for example to print pretty logs in
+development. The CLI always sets it, replacing any value you exported. Code that runs outside
+`routa dev` and `routa start`, such as tests, sees no `ROUTA_MODE`.
+
 ## `routa start`
 
 Validates the route graph and starts the previously built runtime from `dist/`. It does

@@ -247,6 +247,7 @@ function runProjectServer(
 		runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, mode),
 		{
 			cwd,
+			env: runtimeEnv(mode),
 			encoding: "utf8",
 			stdio: "inherit",
 		},
@@ -276,7 +277,7 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 	const runtime = spawn(
 		process.execPath,
 		runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
-		{ cwd, stdio: "inherit" },
+		{ cwd, env: runtimeEnv("start"), stdio: "inherit" },
 	);
 	runtime.once("error", (error) => {
 		process.stderr.write(`${error.message}\n`);
@@ -473,6 +474,16 @@ export function runtimeArgs(
 }
 
 /**
+ * The runtime's environment: the CLI's own, with `ROUTA_MODE` set to the command, so
+ * `src/routa.ts` can tell `routa dev` from `routa start`.
+ *
+ * @param mode - The command the runtime serves
+ */
+export function runtimeEnv(mode: "dev" | "start"): NodeJS.ProcessEnv {
+	return { ...process.env, ROUTA_MODE: mode };
+}
+
+/**
  * Supervises the Routa dev runtime and restarts it when source files change.
  *
  * Re-stubs empty route files before each validation, reports validation diagnostics, and exits cleanly on termination signals.
@@ -578,6 +589,7 @@ function waitForChildExit(child: ChildProcess): Promise<void> {
 function startRuntimeProcess(cwd: string, runtimeFile: string): ChildProcess {
 	return spawn(process.execPath, runtimeArgs(runtimeFile, cwd, cwd, true, "dev"), {
 		cwd,
+		env: runtimeEnv("dev"),
 		stdio: "inherit",
 	});
 }
