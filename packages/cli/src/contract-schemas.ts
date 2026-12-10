@@ -1133,6 +1133,16 @@ class SchemaProjector {
 				continue;
 			}
 
+			if (outcome && status === undefined && entry.name !== undefined) {
+				this.unsupported(
+					response,
+					context,
+					`${label} "${entry.name}" needs a number literal status, such as status: 404${entry.file === source.file ? "" : `, in ${entry.file}`}`,
+					suggestion,
+				);
+				continue;
+			}
+
 			if (
 				!outcome
 				|| status === undefined

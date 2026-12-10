@@ -1518,6 +1518,55 @@ export const withGuard = createMiddleware({
 		);
 	});
 
+	it("reads only a const declaration as a shared outcome", () => {
+		const cwd = project({
+			"src/errors.ts": schemasFile(
+				"export let notFound = { status: 404, schema: z.object({ message: z.string() }) } as const;\n",
+			),
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { notFound } from "../../errors.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.file, item.message])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			"src/routes/todos/route.ts",
+			'Unsupported schema for OpenAPI (route outcome "notFound" refers to notFound, which is not a const object literal Routa can read): notFound',
+		]);
+	});
+
+	it("asks for a number literal status where the outcome is used", () => {
+		const cwd = project({
+			"src/errors.ts": schemasFile(`const NOT_FOUND = 404;
+
+export const notFound = { status: NOT_FOUND, schema: z.object({ message: z.string() }) } as const;
+`),
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { notFound } from "../../errors.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+			"src/routes/inline/route.ts": routeFile("/inline", {
+				imports: "const GONE = 410;",
+				responses: "ok: { status: 200, schema: z.object({}) }, gone: { status: GONE }",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+		const messages = diagnostics.map((item) => [item.code, item.file, item.message]);
+
+		expect(messages).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			"src/routes/todos/route.ts",
+			'Unsupported schema for OpenAPI (route outcome "notFound" needs a number literal status, such as status: 404, in src/errors.ts): notFound',
+		]);
+		expect(messages).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			"src/routes/inline/route.ts",
+			'Unsupported schema for OpenAPI (route outcome "gone" needs a number literal status, such as status: 404): gone: { status: GONE }',
+		]);
+	});
+
 	it("names the package behind a shared outcome it cannot follow", () => {
 		const cwd = project({
 			"src/routes/todos/route.ts": routeFile("/todos", {

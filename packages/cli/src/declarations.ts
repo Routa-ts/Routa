@@ -538,8 +538,12 @@ export function outcomeEntries(
 		property: ts.ObjectLiteralElementLike,
 		reference: string,
 	): OutcomeEntry => {
+		// Only a const binding keeps the object Routa read; let and var can be reassigned.
 		const found = boundDeclaration(cwd, file, reference, parser, (expression) =>
-			objectLiteral(expression),
+			ts.isVariableDeclaration(expression.parent)
+			&& (expression.parent.parent.flags & ts.NodeFlags.Const) !== 0
+				? objectLiteral(expression)
+				: undefined,
 		);
 		return { name, property, outcome: found?.contract, file: found?.file ?? file, reference };
 	};

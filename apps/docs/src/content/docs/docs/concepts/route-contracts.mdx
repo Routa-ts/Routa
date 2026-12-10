@@ -125,7 +125,14 @@ export default createRouteRoot("/todos/:id")({
 ```
 
 `missing: notFound` uses the same object under another name. Middleware `rejects` follow the
-same rules. Routa does not follow an outcome imported from a package or a tsconfig path alias.
+same rules. To check the object's shape where you declare it, write
+`as const satisfies RouteOutcome`. A `RouteOutcome` type annotation does not work, because it
+widens the status even with `as const`, and without `as const` TypeScript reports the error at
+each route that uses the outcome rather than at its declaration.
+
+Routa reads the object statically, so it must be a `const` declaration and its `status` a
+number literal: `status: 404`, not a constant that holds `404`. Routa does not follow an
+outcome imported from a package or a tsconfig path alias.
 
 ### `middleware`
 
