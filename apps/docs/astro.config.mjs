@@ -139,6 +139,7 @@ export default defineConfig({
 						{ label: "Logging", slug: "docs/guides/logging" },
 						{ label: "Run and start", slug: "docs/guides/run-start" },
 						{ label: "Monorepos", slug: "docs/guides/monorepos" },
+						{ label: "Migrate from Hono", slug: "docs/guides/migrate-from-hono" },
 						{ label: "Deploy", slug: "docs/guides/deploy" },
 						{ label: "API evolution", slug: "docs/guides/api-evolution" },
 						{ label: "Migrate response contracts", slug: "docs/guides/migrate-response-contracts" },

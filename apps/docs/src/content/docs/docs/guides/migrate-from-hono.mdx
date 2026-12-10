@@ -1,0 +1,176 @@
+---
+title: Migrate from Hono
+description: Move a plain Hono app to Routa route contracts and know which responses change.
+---
+
+import { Aside, CardGrid, LinkCard, Steps } from "@astrojs/starlight/components";
+import PackageManagers from "@components/PackageManagers.astro";
+
+Routa owns the HTTP route tree and the server, so a Hono app moves to Routa rather than
+mounting it. Each handler becomes a route contract under `src/routes/`, and your services,
+persistence, and domain logic stay where they are. Successful responses can stay byte for byte
+the same; error responses for unknown paths and invalid input change to Routa's.
+
+## Before You Start
+
+- A Hono app on Node.js 24 or later, installed into `node_modules`.
+- Routa installed as in [Installation](/docs/getting-started/installation/), with its
+  scripts, `src/routa.ts`, and `tsconfig.json` changes.
+
+This guide moves this app:
+
+```ts title="src/server.ts"
+import { serve } from "@hono/node-server";
+import { Hono } from "hono";
+import { logger } from "hono/logger";
+import { createQuoteStore, seedQuotes } from "./quotes/store.js";
+
+const store = createQuoteStore(seedQuotes);
+const app = new Hono();
+
+app.use(logger());
+
+app.get("/quotes", (c) => c.json(store.list(c.req.query("author"))));
+
+app.delete("/quotes/:id", (c) => {
+	const id = Number(c.req.param("id"));
+	if (!Number.isInteger(id) || id < 1) return c.json({ error: "Invalid id" }, 400);
+	return store.remove(id) ? c.body(null, 204) : c.json({ error: "Quote not found" }, 404);
+});
+
+app.notFound((c) => c.json({ error: "Not found" }, 404));
+app.onError((error, c) => {
+	console.error(error);
+	return c.json({ error: "Internal error" }, 500);
+});
+
+serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) });
+```
+
+## Steps
+
+<Steps>
+1. Set `rootDir` to `.` in `tsconfig.json`. Many Hono projects use `"rootDir": "src"`,
+   which fails once `.routa/` is included:
+
+    ```txt
+    error TS6059: File '.routa/testing.gen.ts' is not under 'rootDir' 'src'.
+    ```
+
+    ```json title="tsconfig.json"
+    {
+    	"compilerOptions": {
+    		"rootDir": ".",
+    		"outDir": "dist"
+    	},
+    	"include": ["src/**/*.ts", ".routa/**/*.ts"]
+    }
+    ```
+
+2. Move what the handlers share into application services. The interface must be exported,
+   or `routa check` reports `ROUTA_SERVICES_CONTRACT_UNRESOLVED`.
+
+   ```ts title="src/routa.ts"
+   import { createRouta, defineServices } from "@routa-ts/core";
+   import { createQuoteStore, seedQuotes } from "./quotes/store.js";
+
+   export interface AppServices {
+   	quotes: ReturnType<typeof createQuoteStore>;
+   }
+
+   export default createRouta({
+   	port: 3000,
+   	services: defineServices<AppServices>()(() => ({ quotes: createQuoteStore(seedQuotes) })),
+   });
+   ```
+
+3. Turn each path into a route file. Schemas replace hand-written checks, and each response
+   the client can see becomes a named outcome. Declaring the old error body keeps it for
+   that outcome.
+
+   ```ts title="src/routes/quotes/$id/route.ts"
+   import { createRoute, createRouteRoot } from "@routa-ts/core";
+   import { z } from "zod";
+
+   export default createRouteRoot("/quotes/:id")({
+   	delete: createRoute({
+   		input: { params: z.object({ id: z.coerce.number().int().min(1) }) },
+   		responses: {
+   			deleted: { status: 204 },
+   			notFound: { status: 404, schema: z.object({ error: z.string() }) },
+   		},
+   		run: ({ input, ctx, response }) =>
+   			ctx.services.quotes.remove(input.params.id)
+   				? response.deleted()
+   				: response.notFound({ error: "Quote not found" }),
+   	}),
+   });
+   ```
+
+4. Delete `src/server.ts` and its `start` script. `routa dev` and `routa start` serve the
+   app. Replace the rest of the Hono bootstrap as the next section shows.
+
+5. Check the project and create the first OpenAPI baseline from the migrated routes.
+
+   <PackageManagers type="run" args="check" />
+
+   <PackageManagers type="exec" args="openapi breaking --update-baseline" />
+
+</Steps>
+
+## What Replaces the Hono Bootstrap
+
+| Hono                    | Routa                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `app.use(logger())`     | Routa logs each request as `http.response.prepared`. Configure it with [`logger`](/docs/reference/configuration/). |
+| `app.onError`           | [`onRequestError`](/docs/reference/configuration/) receives the thrown value. The client gets a `500` problem.     |
+| `app.notFound`          | Unknown paths get a plain-text `404 Not Found`. It cannot be replaced.                                             |
+| Hand-written validation | `input` schemas. Invalid input gets a `400` validation problem.                                                    |
+| `serve(...)`            | `routa start`, with `PORT` and `HOST` or `port` and `host` in `src/routa.ts`.                                      |
+
+## Verify
+
+Send the same requests to the old and new servers. These responses change:
+
+| Request                          | Hono                  | Routa                                           |
+| -------------------------------- | --------------------- | ----------------------------------------------- |
+| Invalid body or parameter        | `400 {"error":"..."}` | `400` validation problem with `issues`          |
+| Invalid JSON                     | `400 {"error":"..."}` | `400` `invalid-json` problem                    |
+| Unknown path                     | Your `notFound` body  | `404 Not Found`, `text/plain`                   |
+| Declared path, undeclared method | Your `notFound` body  | `405 Method Not Allowed` with an `allow` header |
+
+Declared outcomes, including a `404` with the old `{"error": ...}` body, answer as before.
+
+## Troubleshooting
+
+| Problem                                         | Fix                                                                                                 |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `TS6059: ... is not under 'rootDir'`            | Set `rootDir` to `.`, as in step 1.                                                                 |
+| `ROUTA_SERVICES_CONTRACT_UNRESOLVED`            | Export the services interface from `src/routa.ts`.                                                  |
+| `Missing .routa/openapi-baseline.json.`         | Run `routa openapi breaking --update-baseline` once to accept the migrated routes.                  |
+| Clients depend on the old validation error body | Routa's validation and fallback responses cannot be reshaped. Update the clients before you switch. |
+
+<Aside type="caution" title="v0 status">
+	Moving routes, services, and the server is supported. Custom bodies for unknown paths and
+	validation failures are not.
+</Aside>
+
+## Next Steps
+
+<CardGrid>
+	<LinkCard
+		title="First route"
+		href="/docs/getting-started/first-route/"
+		description="The parts of a route contract in detail."
+	/>
+	<LinkCard
+		title="API evolution"
+		href="/docs/guides/api-evolution/"
+		description="Gate changes on the baseline you just created."
+	/>
+	<LinkCard
+		title="Testing"
+		href="/docs/guides/testing/"
+		description="Replace hand-written request tests with contract-aware ones."
+	/>
+</CardGrid>
