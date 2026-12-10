@@ -20,6 +20,7 @@ import {
 	exportedDeclaration,
 	moduleExports,
 	namedImportMap,
+	outcomeEntries,
 	parseTypeScriptFile,
 	variableDeclarations,
 } from "./declarations.js";
@@ -285,7 +286,7 @@ function middlewareMetadata(
 				provides.types[provided] ?? inferred[provided] ?? "unknown",
 			]),
 		),
-		rejects: middlewareRejects(contract),
+		rejects: middlewareRejects(cwd, declarationFile, contract, parser),
 		security: middlewareSecurity(contract),
 		permissions: middlewarePermissions(contract),
 	};
@@ -340,7 +341,12 @@ function middlewareSecurity(contract: ts.ObjectLiteralExpression): Array<Record<
 	});
 }
 
-function middlewareRejects(contract: ts.ObjectLiteralExpression): MiddlewareRejectMetadata[] {
+function middlewareRejects(
+	cwd: string,
+	file: string,
+	contract: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+): MiddlewareRejectMetadata[] {
 	const item = objectProperty(contract, "rejects");
 	const rejects = item ? objectLiteral(item.initializer) : undefined;
 
@@ -348,11 +354,8 @@ function middlewareRejects(contract: ts.ObjectLiteralExpression): MiddlewareReje
 		return [];
 	}
 
-	return objectProperties(rejects).flatMap((property) => {
-		const type = propertyName(property.name);
-		const reject = objectLiteral(property.initializer);
-
-		if (!type || !reject) {
+	return outcomeEntries(cwd, file, rejects, parser).flatMap(({ name: type, outcome: reject }) => {
+		if (!reject || type === undefined) {
 			return [];
 		}
 

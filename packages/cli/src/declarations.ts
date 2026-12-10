@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { resolveImportFile } from "./ast.js";
+import { objectLiteral, propertyName, resolveImportFile, unwrapExpression } from "./ast.js";
 import * as ts from "./typescript.js";
 
 /**
@@ -501,4 +501,80 @@ function hasModifier(
 	kind: ts.SyntaxKind,
 ): boolean {
 	return statement.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
+}
+
+/** One named entry of a `responses` or `rejects` object. */
+export type OutcomeEntry = {
+	/** Missing for a spread or a computed key. */
+	name: string | undefined;
+	/** The entry as written, where diagnostics point. */
+	property: ts.ObjectLiteralElementLike;
+	/** The outcome object: written in place, or the `const` object literal the entry names. */
+	outcome: ts.ObjectLiteralExpression | undefined;
+	/** The file that declares `outcome`, relative to `cwd`; schemas inside it resolve there. */
+	file: string;
+	/** The name the entry refers to, when it is not written in place. */
+	reference?: string;
+};
+
+/**
+ * Lists the entries of a route's `responses` or a middleware's `rejects`. An entry is written in
+ * place, or names a `const` object literal, as `notFound` or `missing: notFound`, declared in the
+ * same file or exported from a project module imported through a relative path. `outcome` is
+ * missing when Routa cannot follow the name, such as a package import, or the entry is not an
+ * object.
+ *
+ * @param file - The module that declares the record, relative to `cwd`
+ * @param record - The `responses` or `rejects` object literal
+ */
+export function outcomeEntries(
+	cwd: string,
+	file: string,
+	record: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+): OutcomeEntry[] {
+	const named = (
+		name: string,
+		property: ts.ObjectLiteralElementLike,
+		reference: string,
+	): OutcomeEntry => {
+		const found = boundDeclaration(cwd, file, reference, parser, (expression) =>
+			objectLiteral(expression),
+		);
+		return { name, property, outcome: found?.contract, file: found?.file ?? file, reference };
+	};
+
+	return record.properties.flatMap((property): OutcomeEntry[] => {
+		if (ts.isShorthandPropertyAssignment(property)) {
+			const shorthand = propertyName(property.name);
+			return [
+				shorthand === undefined
+					? { name: undefined, property, outcome: undefined, file }
+					: named(shorthand, property, shorthand),
+			];
+		}
+
+		const name = ts.isPropertyAssignment(property) ? propertyName(property.name) : undefined;
+
+		if (!ts.isPropertyAssignment(property)) {
+			return [{ name: undefined, property, outcome: undefined, file }];
+		}
+
+		if (name === undefined) {
+			return [{ name, property, outcome: objectLiteral(property.initializer), file }];
+		}
+
+		const inline = objectLiteral(property.initializer);
+
+		if (inline) {
+			return [{ name, property, outcome: inline, file }];
+		}
+
+		const target = unwrapExpression(property.initializer);
+		return [
+			ts.isIdentifier(target)
+				? named(name, property, target.text)
+				: { name, property, outcome: undefined, file },
+		];
+	});
 }

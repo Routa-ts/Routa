@@ -17,7 +17,7 @@ import { type AuthenticationMetadata, operationOutcomes } from "./authentication
 import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
-import { packageSource } from "./declarations.js";
+import { outcomeEntries, packageSource } from "./declarations.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
@@ -1109,11 +1109,29 @@ class SchemaProjector {
 			);
 		}
 
-		for (const response of responses?.properties ?? []) {
-			const outcome = ts.isPropertyAssignment(response)
-				? objectLiteral(response.initializer)
-				: undefined;
+		for (const entry of responses
+			? outcomeEntries(this.cwd, source.file, responses, this.parser)
+			: []) {
+			const { outcome, property: response } = entry;
+			// A shared outcome's schema, headers, and cookies resolve in the file that declares it.
+			const outcomeContext: Context =
+				entry.file === source.file ? context : { ...context, source: this.source(entry.file) };
 			const status = outcome && numericLiteral(propertyValue(outcome, "status"));
+			const label = kind === "route" ? "route outcome" : "middleware reject";
+			const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
+
+			if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
+				const specifier = packageSource(this.cwd, source.file, entry.reference, this.parser);
+				this.unsupported(
+					response,
+					context,
+					specifier
+						? `${label} "${entry.name}" is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`
+						: `${label} "${entry.name}" refers to ${entry.reference}, which is not a const object literal Routa can read`,
+					suggestion,
+				);
+				continue;
+			}
 
 			if (
 				!outcome
@@ -1124,18 +1142,11 @@ class SchemaProjector {
 						|| ts.isComputedPropertyName(property.name),
 				)
 			) {
-				const label = kind === "route" ? "route outcome" : "middleware reject";
-				const name =
-					ts.isPropertyAssignment(response) || ts.isShorthandPropertyAssignment(response)
-						? propertyName(response.name)
-						: undefined;
 				this.unsupported(
-					response,
-					context,
-					!outcome && name !== undefined
-						? `${label} "${name}" refers to a value instead of an inline object`
-						: `${label}s need static status and schema properties without spreads or computed keys`,
-					`Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the ${kind === "route" ? "route file" : "middleware"}'s source, so a shared outcome const, a spread, or a computed key is not read.`,
+					outcome && entry.file !== source.file ? outcome : response,
+					outcome ? outcomeContext : context,
+					`${label}s need static status and schema properties without spreads or computed keys`,
+					suggestion,
 				);
 				continue;
 			}
@@ -1144,10 +1155,10 @@ class SchemaProjector {
 			const text = description && stringLiteral(description);
 
 			if (description && text === undefined) {
-				this.unsupported(description, context, "outcome descriptions need a string literal");
+				this.unsupported(description, outcomeContext, "outcome descriptions need a string literal");
 			}
 
-			const name = ts.isPropertyAssignment(response) ? propertyName(response.name) : undefined;
+			const name = entry.name;
 
 			if (name === undefined) {
 				this.unsupported(response, context, "outcome names need an identifier or string literal");
@@ -1157,10 +1168,10 @@ class SchemaProjector {
 			const schema = propertyValue(outcome, "schema");
 			const headers = propertyValue(outcome, "headers");
 			const projectedHeaders = headers
-				? this.responseHeaders(headers, context, lifecycleOwned)
+				? this.responseHeaders(headers, outcomeContext, lifecycleOwned)
 				: undefined;
 			const cookies = propertyValue(outcome, "cookies");
-			const projectedCookies = cookies ? this.responseCookies(cookies, context) : undefined;
+			const projectedCookies = cookies ? this.responseCookies(cookies, outcomeContext) : undefined;
 
 			result.push({
 				name,
@@ -1171,7 +1182,7 @@ class SchemaProjector {
 						? `"${name}"`
 						: `"${name}" (a reject of middleware ${middleware})`,
 				description: text ?? humanizeOutcomeName(name),
-				...(schema ? { schema: this.materialize(this.node(schema, context)) } : {}),
+				...(schema ? { schema: this.materialize(this.node(schema, outcomeContext)) } : {}),
 				...(projectedHeaders ? { headers: projectedHeaders } : {}),
 				...(projectedCookies?.length ? { cookies: projectedCookies } : {}),
 			});
