@@ -553,7 +553,7 @@ function literalText(schema: JsonSchema): string | undefined {
 }
 
 const unsupportedSuggestion =
-	"Use a supported Zod construct: primitives, z.literal, z.enum, z.object, z.array, z.record, z.union, z.discriminatedUnion, z.intersection or .and(), .optional(), .nullable(), checks such as .min(), and .meta() or .describe().";
+	"Use a supported Zod construct: primitives, z.literal, z.enum, z.object, z.array, z.record, z.union, z.discriminatedUnion, z.intersection or .and(), .optional(), .exactOptional(), .nullable(), checks such as .min(), and .meta() or .describe().";
 
 class SchemaProjector {
 	readonly diagnostics: Diagnostic[] = [];
@@ -2169,9 +2169,12 @@ class SchemaProjector {
 					? this.intersection([this.node(first, context), this.node(second, context)], context)
 					: this.missing(call, context);
 			case "optional":
+			case "exactOptional":
 			case "nullable":
 			case "nullish":
-				return first ? this.wrapper(name, this.node(first, context)) : this.missing(call, context);
+				return first
+					? this.wrapper(name === "exactOptional" ? "optional" : name, this.node(first, context))
+					: this.missing(call, context);
 			case "stringbool":
 				// Parameters follow the convention where `type: boolean` means the
 				// strings "true" and "false". A JSON body receives the string itself.
@@ -2223,6 +2226,11 @@ class SchemaProjector {
 
 		if (name === "optional" || name === "nullable" || name === "nullish" || name === "readonly") {
 			return this.wrapper(name, receiver());
+		}
+
+		// JSON has no undefined, so an exact optional property documents like an optional one.
+		if (name === "exactOptional") {
+			return this.wrapper("optional", receiver());
 		}
 
 		if (name === "nonoptional") {

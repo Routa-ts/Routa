@@ -1429,6 +1429,36 @@ import { ItemHeaders, NewItem, Search } from "../../schemas/shared.js";`,
 		);
 	});
 
+	it("documents .exactOptional() like .optional()", () => {
+		const cwd = project({
+			"src/routes/profile/schemas.ts": schemasFile(`export const Profile = z.object({
+	name: z.string(),
+	bio: z.string().exactOptional(),
+	nickname: z.exactOptional(z.string()),
+});
+`),
+			"src/routes/profile/route.ts": routeFile("/profile", {
+				method: "patch",
+				imports: 'import { Profile } from "./schemas.js";',
+				input: "body: Profile",
+				responses: "ok: { status: 200, schema: Profile }",
+			}),
+		});
+
+		const document = generateOpenApi(cwd);
+
+		expect(diagnosticsOf(document)).toEqual([]);
+		expect(document.components?.schemas?.Profile).toEqual({
+			type: "object",
+			required: ["name"],
+			properties: {
+				name: { type: "string" },
+				bio: { type: "string" },
+				nickname: { type: "string" },
+			},
+		});
+	});
+
 	it("keeps cycles, collisions, and imports it cannot follow diagnosable", () => {
 		const importCycle = {
 			"src/schemas/a.ts": schemasFile(`import { B } from "./b.js";
