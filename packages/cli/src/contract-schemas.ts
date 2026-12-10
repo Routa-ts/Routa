@@ -17,9 +17,13 @@ import { type AuthenticationMetadata, operationOutcomes } from "./authentication
 import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
+import { packageSource } from "./declarations.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
+
+const packageSchemaSuggestion =
+	"Declare the schema in this project and import it through a relative path. A workspace package can keep the types and logic: end the project's schema with satisfies z.ZodType<T>, using the package's type.";
 
 /**
  * An OpenAPI 3.1 Schema Object projected from a Zod schema.
@@ -2075,9 +2079,8 @@ class SchemaProjector {
 		if (!specifier.startsWith(".")) {
 			return {
 				code,
-				message: `Schema ${name} is imported from "${specifier}", and Routa follows only relative imports`,
-				suggestion:
-					"Import the schema through a relative path. Routa does not resolve packages or tsconfig paths.",
+				message: `Schema ${name} is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`,
+				suggestion: packageSchemaSuggestion,
 			};
 		}
 
@@ -2086,6 +2089,16 @@ class SchemaProjector {
 				code,
 				message: `Schema ${name} is imported from "${specifier}", which Routa could not find`,
 				suggestion: "Point the import at a TypeScript module in the project.",
+			};
+		}
+
+		const reexported = packageSource(this.cwd, source.file, name, this.parser);
+
+		if (reexported) {
+			return {
+				code,
+				message: `Schema ${name} is imported from "${specifier}", which re-exports it from "${reexported}", a package or path alias. Routa follows only relative imports to this project's source`,
+				suggestion: packageSchemaSuggestion,
 			};
 		}
 

@@ -39,6 +39,8 @@ export type ModuleExport = {
 	value?: ts.Node;
 	/** For a destructured or uninitialized binding, the declaration it comes from. */
 	from?: ts.VariableDeclaration;
+	/** The package or path-alias specifier a re-export names, such as `@acme/domain`, which Routa does not follow. */
+	package?: string;
 };
 
 /**
@@ -79,9 +81,16 @@ export function moduleExports(
 			parser,
 			new Set(seen),
 		);
-	const reexport = (target: string | undefined, name: string, exportedName: string) => {
+	const reexport = (
+		specifier: string,
+		target: string | undefined,
+		name: string,
+		exportedName: string,
+	): ModuleExport => {
 		const found = target && walk(target).find((item) => item.exportedName === name);
-		return found ? { ...found, exportedName } : { file, name, exportedName };
+		return found
+			? { ...found, exportedName }
+			: { file, name, exportedName, ...(isPackageSpecifier(specifier) && { package: specifier }) };
 	};
 
 	for (const statement of sourceFile.statements) {
@@ -136,7 +145,7 @@ export function moduleExports(
 			const name = element.propertyName?.text ?? exportedName;
 
 			if (specifier !== undefined) {
-				explicit.push(reexport(target, name, exportedName));
+				explicit.push(reexport(specifier, target, name, exportedName));
 				continue;
 			}
 
@@ -339,6 +348,62 @@ export function namedImportMap(
 	}
 
 	return imports;
+}
+
+/**
+ * Names the package or path alias a module's local binding comes from, when the module imports it
+ * from one directly or from a relative module whose re-exports lead to one. Routa reads contracts from the project's
+ * source and follows only relative imports, so diagnostics name this specifier as the cause.
+ *
+ * @param file - The module that uses the name, relative to `cwd`
+ * @param name - The local name in `file`
+ * @returns The specifier, such as `@acme/domain`, or `undefined`
+ */
+export function packageSource(
+	cwd: string,
+	file: string,
+	name: string,
+	parser: ts.SourceFileParser,
+): string | undefined {
+	for (const statement of parseTypeScriptFile(join(cwd, file), parser).statements) {
+		if (
+			!ts.isImportDeclaration(statement)
+			|| !ts.isStringLiteral(statement.moduleSpecifier)
+			|| !statement.importClause?.namedBindings
+			|| !ts.isNamedImports(statement.importClause.namedBindings)
+		) {
+			continue;
+		}
+
+		const element = statement.importClause.namedBindings.elements.find(
+			(item) => item.name.text === name,
+		);
+
+		if (!element) {
+			continue;
+		}
+
+		const specifier = statement.moduleSpecifier.text;
+
+		if (isPackageSpecifier(specifier)) {
+			return specifier;
+		}
+
+		const target = resolveImportFile(cwd, file, specifier);
+		const imported = element.propertyName?.text ?? name;
+
+		return target
+			? moduleExports(cwd, target, parseTypeScriptFile(join(cwd, target), parser), parser).find(
+					(item) => item.exportedName === imported,
+				)?.package
+			: undefined;
+	}
+
+	return undefined;
+}
+
+function isPackageSpecifier(specifier: string): boolean {
+	return !specifier.startsWith(".") && !specifier.startsWith("/");
 }
 
 /**

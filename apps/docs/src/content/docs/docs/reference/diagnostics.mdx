@@ -345,6 +345,17 @@ typed helper's, such as `defineRateLimitMiddleware({ ... })` where the helper is
 relative import bound to `createMiddleware<Requirements>()`. Unresolvable middleware would run
 without contract checks, so Routa refuses it.
 
+Middleware imported from a package or tsconfig path alias, such as a workspace package,
+reports that specifier:
+
+```txt
+ROUTA_MIDDLEWARE_UNRESOLVED: src/routes/users/route.ts: Middleware withTenant is imported from "@svc/auth", a package or path alias. Routa reads middleware contracts only through relative imports, so it would run without contract checks.
+Suggestion: Declare the createMiddleware contract in this project, such as in src/middleware/, and import it through a relative path. Its run can call the package's functions.
+```
+
+Declare the contract in the project and call the package from its `run`, as the
+[monorepo guide](/docs/guides/monorepos/) shows.
+
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`
 
 A middleware `provides` is something `routa check` cannot read, such as a function call, a
@@ -767,7 +778,15 @@ aliases, default imports, or modules it cannot find. A namespace member such as
 `schemas.User` reports `ROUTA_SCHEMA_UNSUPPORTED` instead.
 
 **Fix:** declare the schema in one of those files, or export it with `export const` from a
-project module and import it by name through a relative path.
+project module and import it by name through a relative path. A schema from a workspace package, imported directly or
+re-exported by a `schemas.ts`, names the package:
+
+```txt
+ROUTA_SCHEMA_UNRESOLVED: src/routes/orders/route.ts: Schema Order is imported from "./schemas.js", which re-exports it from "@orders/domain", a package or path alias. Routa follows only relative imports to this project's source: Order
+Suggestion: Declare the schema in this project and import it through a relative path. A workspace package can keep the types and logic: end the project's schema with satisfies z.ZodType<T>, using the package's type.
+```
+
+The [monorepo guide](/docs/guides/monorepos/) shows that split.
 
 ### `ROUTA_RESPONSE_SCHEMA_MUTATION`
 

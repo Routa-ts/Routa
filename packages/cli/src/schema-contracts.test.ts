@@ -1402,6 +1402,33 @@ import { ItemHeaders, NewItem, Search } from "../../schemas/shared.js";`,
 		});
 	});
 
+	it("names the workspace package behind a re-exported schema and imported middleware", () => {
+		const cwd = project({
+			"src/routes/orders/schemas.ts": 'export { Order } from "@orders/domain";\n',
+			"src/routes/orders/route.ts": routeFile("/orders", {
+				imports: 'import { withTenant } from "@svc/auth";\nimport { Order } from "./schemas.js";',
+				responses: "ok: { status: 200, schema: Order }",
+				middleware: "withTenant",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toEqual(
+			expect.arrayContaining([
+				[
+					"ROUTA_SCHEMA_UNRESOLVED",
+					`Schema Order is imported from "./schemas.js", which re-exports it from "@orders/domain", a package or path alias. Routa follows only relative imports to this project's source: Order`,
+					"Declare the schema in this project and import it through a relative path. A workspace package can keep the types and logic: end the project's schema with satisfies z.ZodType<T>, using the package's type.",
+				],
+				[
+					"ROUTA_MIDDLEWARE_UNRESOLVED",
+					`Middleware withTenant is imported from "@svc/auth", a package or path alias. Routa reads middleware contracts only through relative imports, so it would run without contract checks.`,
+					"Declare the createMiddleware contract in this project, such as in src/middleware/, and import it through a relative path. Its run can call the package's functions.",
+				],
+			]),
+		);
+	});
+
 	it("keeps cycles, collisions, and imports it cannot follow diagnosable", () => {
 		const importCycle = {
 			"src/schemas/a.ts": schemasFile(`import { B } from "./b.js";
@@ -1483,12 +1510,12 @@ import { Pathed } from "@/schemas/user.js";`,
 			[
 				"ROUTA_SCHEMA_UNRESOLVED",
 				"src/routes/broken/route.ts",
-				'Schema Packaged is imported from "@acme/schemas", and Routa follows only relative imports: Packaged',
+				`Schema Packaged is imported from "@acme/schemas", a package or path alias. Routa follows only relative imports to this project's source: Packaged`,
 			],
 			[
 				"ROUTA_SCHEMA_UNRESOLVED",
 				"src/routes/broken/route.ts",
-				'Schema Pathed is imported from "@/schemas/user.js", and Routa follows only relative imports: Pathed',
+				`Schema Pathed is imported from "@/schemas/user.js", a package or path alias. Routa follows only relative imports to this project's source: Pathed`,
 			],
 			[
 				"ROUTA_SCHEMA_COMPONENT_COLLISION",
@@ -1641,15 +1668,22 @@ function schemasFile(body: string): string {
 
 function routeFile(
 	path: string,
-	contract: { input?: string; responses: string; method?: string; imports?: string },
+	contract: {
+		input?: string;
+		responses: string;
+		method?: string;
+		imports?: string;
+		middleware?: string;
+	},
 ): string {
 	const input = contract.input ? `\t\tinput: { ${contract.input} },\n` : "";
+	const middleware = contract.middleware ? `\t\tmiddleware: [${contract.middleware}],\n` : "";
 	return `import { createRoute, createRouteRoot } from "@routa-ts/core";
 import { z } from "zod";
 ${contract.imports ?? ""}
 export default createRouteRoot(${JSON.stringify(path)})({
 \t${contract.method ?? "get"}: createRoute({
-${input}\t\tresponses: { ${contract.responses} },
+${middleware}${input}\t\tresponses: { ${contract.responses} },
 \t\trun: async () => ({ type: "ok", data: {} as never }),
 \t}),
 });

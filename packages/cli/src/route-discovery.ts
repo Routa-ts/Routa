@@ -7,6 +7,7 @@ import {
 	parseMiddlewareFile,
 	parseRouteFileMiddleware,
 } from "./middleware-contracts.js";
+import { packageSource } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
 import { parseRouteContract, type ResponseOutcomeDeclaration } from "./route-contracts.js";
 import { routeServices } from "./services.js";
@@ -125,14 +126,18 @@ export function discoverRoutes(
 		);
 
 		for (const unresolved of routeFileMiddleware.unresolved) {
+			const fromPackage = packageSource(cwd, relativeFile, unresolved, parser);
 			diagnostics.push({
 				code: "ROUTA_MIDDLEWARE_UNRESOLVED",
 				severity: "error",
-				message: `Middleware ${unresolved} cannot be statically resolved, so it would run without contract checks.`,
+				message: fromPackage
+					? `Middleware ${unresolved} is imported from "${fromPackage}", a package or path alias. Routa reads middleware contracts only through relative imports, so it would run without contract checks.`
+					: `Middleware ${unresolved} cannot be statically resolved, so it would run without contract checks.`,
 				file: relativeFile,
 				routePath: path,
-				suggestion:
-					"Reference middleware as a direct identifier of a createMiddleware export, and list entries explicitly instead of spreading arrays.",
+				suggestion: fromPackage
+					? "Declare the createMiddleware contract in this project, such as in src/middleware/, and import it through a relative path. Its run can call the package's functions."
+					: "Reference middleware as a direct identifier of a createMiddleware export, and list entries explicitly instead of spreading arrays.",
 			});
 		}
 
