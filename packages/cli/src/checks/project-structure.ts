@@ -72,7 +72,10 @@ function safeEntries(directory: string) {
 	}
 }
 
-/** The create command for the package manager that ran Routa, read from its user agent. */
+/**
+ * The create command for the package manager that ran Routa, read from its user agent, or pnpm's
+ * when no package manager ran it.
+ */
 function createCommand(): string {
 	const agent = process.env.npm_config_user_agent ?? "";
 
@@ -84,5 +87,5 @@ function createCommand(): string {
 		}
 	}
 
-	return "npm create routa-ts@latest";
+	return "pnpm create routa-ts@latest";
 }

@@ -1555,6 +1555,17 @@ export default createRouteRoot("/status")({
 		);
 	});
 
+	it("suggests pnpm's create command when no package manager ran Routa", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-no-project-default-"));
+		vi.stubEnv("npm_config_user_agent", "");
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.stderr).toContain(
+			"Suggestion: Create a project with pnpm create routa-ts@latest, or run this command at the project root.",
+		);
+	});
+
 	it("suggests the detected package manager's create command", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-no-project-"));
 		vi.stubEnv("npm_config_user_agent", "npm/11.6.0 node/v24.11.0 darwin arm64");
