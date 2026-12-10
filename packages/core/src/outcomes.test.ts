@@ -40,6 +40,39 @@ describe("body outcomes", () => {
 		});
 	});
 
+	it("requires a literal status, so a shared outcome needs as const", () => {
+		const Problem = z.object({ message: z.string() });
+		const widened = { status: 404, schema: Problem };
+		const shared = { status: 404, schema: Problem } as const;
+
+		createRoute({
+			responses: {
+				ok: { status: 200, schema: z.object({ id: z.string() }) },
+				// @ts-expect-error A widened status: the shared outcome lacks as const.
+				notFound: widened,
+			},
+			run: ({ response }) => response.ok({ id: "1" }),
+		});
+
+		createRoute({
+			responses: { ok: { status: 200, schema: z.object({ id: z.string() }) }, notFound: shared },
+			run: ({ response }) => response.notFound({ message: "No such item." }),
+		});
+
+		createMiddleware({
+			rejects: {
+				// @ts-expect-error A widened status: the shared reject lacks as const.
+				notFound: widened,
+			},
+			run: ({ next }) => next(),
+		});
+
+		createMiddleware({
+			rejects: { notFound: shared },
+			run: ({ next }) => next(),
+		});
+	});
+
 	it("rejects undeclared outcome names even when the data matches another outcome", () => {
 		createRoute({
 			responses: {
