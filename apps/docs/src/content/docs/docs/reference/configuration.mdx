@@ -559,6 +559,37 @@ Environment variables are read at server start and take precedence over `src/rou
 There is no environment override for `logger`, `lifecycleHeaders`, `responseValidation`,
 `services`, or `authentication`; branch on your own variables inside `src/routa.ts` instead.
 
+`routa dev` and `routa start` also set `ROUTA_MODE` to `dev` or `start` in the server's
+environment. See the [CLI reference](/docs/reference/cli/#routa-dev).
+
+## Environment Files
+
+Routa does not read `.env`. The starter's `.gitignore` lists `.env` so a file you load
+yourself stays out of git. Package managers differ: `bun run` does not pass `.env` to package
+scripts either, and Node does not accept `--env-file` in `NODE_OPTIONS`. Load the file with
+Node's `process.loadEnvFile()` in a module of its own, and import it first in `src/routa.ts`,
+so every module imported after it sees the values:
+
+```ts title="src/env.ts"
+import { existsSync } from "node:fs";
+
+// The CLI runs the server from the project root, so ".env" resolves there.
+if (existsSync(".env")) {
+	process.loadEnvFile(".env");
+}
+```
+
+```ts title="src/routa.ts"
+import "./env.js";
+import { createRouta } from "@routa-ts/core";
+
+export default createRouta({});
+```
+
+`PORT` and `HOST` from `.env` apply, because Routa reads them after it imports
+`src/routa.ts`. A variable already set in the environment wins over the file. Keep `.env` out
+of production images and set real environment variables there instead.
+
 ## Precedence
 
 ```txt
