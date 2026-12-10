@@ -191,6 +191,56 @@ describe("routa cli", () => {
 		expect(existsSync(join(cwd, "dist"))).toBe(false);
 	});
 
+	it.each([
+		["dev", true],
+		["start", false],
+	] as const)(
+		"prints unexpected request errors in %s when onRequestError is omitted: %s",
+		async (mode, printed) => {
+			const cwd = mkdtempSync(join(tmpdir(), "routa-dev-request-error-"));
+			createTypeScriptProject(cwd);
+			writeFileSync(
+				join(cwd, "src/routa.ts"),
+				`import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({ logger: false });\n`,
+			);
+			mkdirSync(join(cwd, "src/routes/boom"), { recursive: true });
+			writeFileSync(
+				join(cwd, "src/routes/boom/route.ts"),
+				`import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/boom")({
+\tget: createRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => {
+\t\t\tthrow new Error("database unreachable");
+\t\t},
+\t}),
+});
+`,
+			);
+			expect((await run(["generate"], { cwd })).code).toBe(0);
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+			try {
+				const { application } = await createProjectApplication(cwd, cwd, mode);
+				const response = await application.fetch(new Request("http://localhost/boom"));
+
+				expect(response.status).toBe(500);
+				if (printed) {
+					expect(consoleError).toHaveBeenCalledWith(
+						"GET /boom failed with 500 (unexpected_failure in handler). Routa dev prints this because src/routa.ts sets no onRequestError.",
+						expect.objectContaining({ message: "database unreachable" }),
+					);
+				} else {
+					expect(consoleError).not.toHaveBeenCalled();
+				}
+			} finally {
+				consoleError.mockRestore();
+			}
+		},
+	);
+
 	it("generates route metadata after validating a route graph", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-check-"));
 		createTypeScriptProject(cwd);

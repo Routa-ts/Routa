@@ -225,8 +225,16 @@ Receives each request that fails unexpectedly or breaks its response contract: t
 was thrown, unchanged, and frozen metadata about the request. Use it to send the error to an
 error tracker, which needs the error's message and stack that Routa's logs leave out. Routa does
 not redact this error, and it can hold a credential or other request data. Send it only to a
-tracker approved to hold that data, or remove those values first. Omitted,
-nothing is reported. Routa reads the option once at startup and throws a `TypeError` when it is
+tracker approved to hold that data, or remove those values first. Omitted, `routa dev` prints
+each failure and the thrown value, stack included, to the terminal, and `routa start` and
+`createTestApp` report nothing:
+
+```txt
+GET /boom failed with 500 (unexpected_failure in handler). Routa dev prints this because src/routa.ts sets no onRequestError. Error: database unreachable
+    at run (src/routes/boom/route.ts:7:10)
+```
+
+Setting the option replaces that output in `routa dev` too. Routa reads the option once at startup and throws a `TypeError` when it is
 not a function:
 
 ```txt

@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve } from "@hono/node-server";
+import type { RequestErrorDiagnostic } from "@routa-ts/core";
 import {
 	createProjectApplication as createApplicationFromModules,
 	type ProjectApplication,
@@ -97,7 +98,20 @@ export function createProjectApplication(
 ): Promise<ProjectApplication> {
 	return createApplicationFromModules(
 		(file) => import(pathToFileURL(runtimePath(cwd, runtimeRoot, file)).href),
-		{ runtimeMode },
+		runtimeMode === "dev"
+			? { runtimeMode, defaultOnRequestError: printRequestError }
+			: { runtimeMode },
+	);
+}
+
+/**
+ * Prints a failed request and the value it threw, stack included, in `routa dev`, where Routa's
+ * logs leave the error's text out. `onRequestError` in `src/routa.ts` replaces it.
+ */
+function printRequestError(error: unknown, diagnostic: RequestErrorDiagnostic): void {
+	console.error(
+		`${diagnostic.method} ${diagnostic.route} failed with ${diagnostic.status} (${diagnostic.code} in ${diagnostic.stage}). Routa dev prints this because src/routa.ts sets no onRequestError.`,
+		error,
 	);
 }
 

@@ -1,6 +1,6 @@
 import { isAuthenticationGuard, type RuntimeAuthentication } from "./authentication.js";
 import type { HonoRoute, RoutaApplication } from "./hono.js";
-import type { RoutaConfig } from "./index.js";
+import type { RequestErrorReporter, RoutaConfig } from "./index.js";
 import { createLogger, type RoutaLogger } from "./logger.js";
 import type { ApplicationServicesDeclaration } from "./services.js";
 import { type SettledOptions, settleOptions } from "./settled-options.js";
@@ -34,6 +34,11 @@ export type CreateProjectApplicationOptions = {
 	/** The explicit runtime command mode. */
 	runtimeMode: "dev" | "start";
 	replacements?: ServiceReplacements;
+	/**
+	 * Reports request failures when `src/routa.ts` sets no `onRequestError`. `routa dev` passes
+	 * one that prints each error to the terminal.
+	 */
+	defaultOnRequestError?: RequestErrorReporter;
 };
 
 /** A project's application instance, with the configuration and logger it was built from. */
@@ -118,6 +123,9 @@ export async function loadProject(
 	const configured = config.logger;
 	const logger =
 		configured === false ? undefined : configured === undefined ? createLogger() : configured;
+	// Read once, like every option below: only an omitted reporter falls back to the default, so
+	// settleOptions still rejects one that is not a function.
+	const reporter = config.onRequestError;
 	// Each option is read once here, so what the metadata checks below compare is what requests use.
 	const settled = settleOptions(
 		{
@@ -126,7 +134,7 @@ export async function loadProject(
 			correlation: config.correlation,
 			lifecycleHeaders: config.lifecycleHeaders,
 			logger,
-			onRequestError: config.onRequestError,
+			onRequestError: reporter === undefined ? options.defaultOnRequestError : reporter,
 			responseValidation: config.responseValidation,
 		},
 		{ where: "src/routa.ts configures", turnOff: "Set logger: false to turn logging off." },
