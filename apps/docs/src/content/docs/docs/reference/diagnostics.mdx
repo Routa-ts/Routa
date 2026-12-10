@@ -51,6 +51,28 @@ building the config through a variable, a function, or a conditional cannot be r
 export default route({ get: createRoute({ /* ... */ }) });
 ```
 
+Routa recognizes `createRouteRoot` imported from `@routa-ts/core`, under its own name, an alias,
+or a namespace import such as `core.createRouteRoot`.
+
+### `ROUTA_ROUTE_METHOD_UNRESOLVED`
+
+A route file declares an HTTP method whose value is not a `createRoute({ ... })` call Routa can
+read, so the method would be missing from generated metadata, checks, and OpenAPI.
+
+```txt
+ROUTA_ROUTE_METHOD_UNRESOLVED: src/routes/status/route.ts: GET /status in src/routes/status/route.ts is not a createRoute({ ... }) call Routa can read, so it would not be generated, checked, or documented.
+Suggestion: Call createRoute from @routa-ts/core directly as the method's value, with the contract as an object literal. An aliased or namespace import works; a createRoute re-exported from another module or a contract built elsewhere does not.
+```
+
+**Fix:** import `createRoute` from `@routa-ts/core`, under any name or through a namespace
+import, and call it with the contract object written in place.
+
+```ts
+import { createRoute as defineRoute, createRouteRoot } from "@routa-ts/core";
+
+export default createRouteRoot("/status")({ get: defineRoute({ /* ... */ }) });
+```
+
 ### `ROUTA_DUPLICATE_ROUTE`
 
 Two route files resolve to the same URL path. The usual cause is a directory-style file

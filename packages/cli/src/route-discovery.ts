@@ -96,6 +96,18 @@ export function discoverRoutes(
 			});
 		}
 
+		for (const method of parsed.unresolvedMethods) {
+			diagnostics.push({
+				code: "ROUTA_ROUTE_METHOD_UNRESOLVED",
+				severity: "error",
+				message: `${method.toUpperCase()} ${path} in ${relativeFile} is not a createRoute({ ... }) call Routa can read, so it would not be generated, checked, or documented.`,
+				file: relativeFile,
+				routePath: path,
+				suggestion:
+					"Call createRoute from @routa-ts/core directly as the method's value, with the contract as an object literal. An aliased or namespace import works; a createRoute re-exported from another module or a contract built elsewhere does not.",
+			});
+		}
+
 		const contract = parsed.contract;
 		const services = routeServices(cwd, relativeFile, parser);
 		diagnostics.push(...services.diagnostics.map((item) => ({ ...item, routePath: path })));

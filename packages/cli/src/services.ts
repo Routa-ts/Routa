@@ -3,17 +3,15 @@ import { dirname, join, relative, sep } from "node:path";
 import {
 	callName,
 	coreCall,
-	createRouteObject,
 	objectLiteral,
-	objectProperties,
 	propertyName,
 	resolveImportFile,
-	routeConfigObject,
 	unwrapExpression,
 } from "./ast.js";
 import { compareText } from "./compare-text.js";
 import { boundDeclaration, namedImportMap, parseTypeScriptFile } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
+import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
 
 /** A service contract one scope declares, read from source. */
@@ -97,7 +95,7 @@ export function routeServices(
 	file: string,
 	parser: ts.SourceFileParser,
 ): { services?: RouteServicesMetadata; diagnostics: Diagnostic[] } {
-	const routeConfig = routeConfigObject(parseTypeScriptFile(join(cwd, file), parser));
+	const routeFile = readRouteFile(parseTypeScriptFile(join(cwd, file), parser));
 	const services: RouteServicesMetadata = {};
 	const diagnostics: Diagnostic[] = [];
 	const read = (object: ts.ObjectLiteralExpression, label: string, example: string) => {
@@ -123,19 +121,17 @@ export function routeServices(
 		return declared.services;
 	};
 
-	const routeFile = routeConfig && read(routeConfig, "Route-file services", "Orders");
+	const routeFileServices = routeFile && read(routeFile.root, "Route-file services", "Orders");
 
-	if (routeFile) {
-		services.routeFile = routeFile;
+	if (routeFileServices) {
+		services.routeFile = routeFileServices;
 	}
 
-	for (const property of routeConfig ? objectProperties(routeConfig) : []) {
-		const key = propertyName(property.name);
-		const method = key && key !== "services" && createRouteObject(property.initializer);
-		const contract = method && read(method, `${key.toUpperCase()} services`, "Checkout");
+	for (const [method, routeContract] of routeFile?.contracts ?? []) {
+		const contract = read(routeContract, `${method.toUpperCase()} services`, "Checkout");
 
 		if (contract) {
-			services.methods = { ...services.methods, [key as string]: contract };
+			services.methods = { ...services.methods, [method]: contract };
 		}
 	}
 

@@ -2,13 +2,11 @@ import { join } from "node:path";
 import {
 	callName,
 	coreCall,
-	createRouteObject,
 	objectLiteral,
 	objectProperties,
 	objectProperty,
 	propertyName,
 	propertyValue,
-	routeConfigObject,
 	unwrapExpression,
 } from "./ast.js";
 import {
@@ -26,7 +24,8 @@ import {
 	variableDeclarations,
 } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata, MiddlewareRejectMetadata } from "./project.js";
-import { httpMethods, numericValue } from "./route-contracts.js";
+import { numericValue } from "./route-contracts.js";
+import { readRouteFile } from "./route-file.js";
 import { middlewareRequirement, requirementContract } from "./services.js";
 import * as ts from "./typescript.js";
 import { typeForExpression, zodObjectShape, zodType } from "./zod-types.js";
@@ -129,10 +128,10 @@ export function parseRouteFileMiddleware(
 	diagnostics: Diagnostic[];
 } {
 	const sourceFile = parseTypeScriptFile(join(cwd, routeFile), parser);
-	const routeConfig = routeConfigObject(sourceFile);
+	const parsed = readRouteFile(sourceFile);
 	const diagnostics: Diagnostic[] = [];
 
-	if (!routeConfig) {
+	if (!parsed) {
 		return { route: [], methods: {}, unresolved: [], diagnostics };
 	}
 
@@ -187,7 +186,7 @@ export function parseRouteFileMiddleware(
 		);
 	};
 
-	for (const property of objectProperties(routeConfig)) {
+	for (const property of objectProperties(parsed.root)) {
 		if (propertyName(property.name) === "middleware") {
 			const expressions = middlewareExpressions(property.initializer);
 			unresolved.push(...expressions.unresolved);
@@ -204,19 +203,7 @@ export function parseRouteFileMiddleware(
 		}
 	}
 
-	for (const property of objectProperties(routeConfig)) {
-		const method = propertyName(property.name);
-
-		if (!method || !httpMethods.has(method)) {
-			continue;
-		}
-
-		const routeContract = createRouteObject(property.initializer);
-
-		if (!routeContract) {
-			continue;
-		}
-
+	for (const [method, routeContract] of parsed.contracts) {
 		const entries: MiddlewareMetadata[] = [];
 
 		for (const routeProperty of objectProperties(routeContract)) {
