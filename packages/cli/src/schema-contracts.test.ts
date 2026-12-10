@@ -1471,6 +1471,22 @@ export const Event = z.object({ type: z.enum(eventTypes), priority: z.enum(prior
 		]);
 	});
 
+	it("names the package behind z.enum() values it cannot read", () => {
+		const cwd = project({
+			"src/routes/events/route.ts": routeFile("/events", {
+				imports: 'import { eventTypes } from "@events/shared";',
+				responses: "ok: { status: 200, schema: z.object({ type: z.enum(eventTypes) }) }",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			'Unsupported schema for OpenAPI (z.enum() values eventTypes are imported from "@events/shared", a package or path alias. Routa follows only relative imports to this project\'s source): z.enum(eventTypes)',
+			'Declare the values in this project, such as export const eventTypes = ["created", "deleted"] as const, and import them through a relative path.',
+		]);
+	});
+
 	it("documents .exactOptional() like .optional()", () => {
 		const cwd = project({
 			"src/routes/profile/schemas.ts": schemasFile(`export const Profile = z.object({

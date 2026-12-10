@@ -2408,6 +2408,19 @@ class SchemaProjector {
 		const values = argument?.elements.map((element) => stringLiteral(element));
 
 		if (!values || values.some((value) => value === undefined)) {
+			const first = call.arguments[0] && unwrapExpression(call.arguments[0]);
+			const specifier =
+				first && ts.isIdentifier(first) ? (context.source.imports.get(first.text) ?? "") : "";
+
+			if (first && ts.isIdentifier(first) && specifier !== "" && !specifier.startsWith(".")) {
+				return this.unsupported(
+					call,
+					context,
+					`z.enum() values ${first.text} are imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`,
+					`Declare the values in this project, such as export const ${first.text} = ["created", "deleted"] as const, and import them through a relative path.`,
+				);
+			}
+
 			return this.unsupported(
 				call,
 				context,
