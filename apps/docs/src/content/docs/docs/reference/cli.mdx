@@ -83,8 +83,11 @@ Preview markers are `+ add`, `~ update`, `= unchanged`, `! conflict`, and `- rem
 ## `routa dev`
 
 Validates the route graph, writes `.routa/routes.gen.ts`, typechecks, and starts the
-development server through `tsx`. Watches every `.ts` file under `src/` plus the generated
-metadata, and restarts the runtime when one changes.
+development server through `tsx`. Watches every `.ts` file under `src/`, the generated
+metadata, and the files of workspace packages the project depends on, and restarts the
+runtime when one changes. A workspace package counts when its `node_modules` entry links to
+its source folder, as npm, pnpm, Yarn, and Bun workspaces do; its own `node_modules` and dot
+folders are skipped.
 
 ```sh
 routa dev
