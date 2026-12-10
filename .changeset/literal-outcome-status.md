@@ -2,7 +2,7 @@
 "@routa-ts/core": minor
 ---
 
-Require a number literal `status` in route outcomes and middleware rejects at the type level. An outcome object kept in a variable without `as const` has its status widened to `number`, which loses the exact status for `response` helpers and results. `createRoute` and `createMiddleware` now report it: `The status must be a number literal such as 404. A shared outcome object needs as const, or TypeScript widens its status to number.`
+Require a number literal `status` in route outcomes and middleware rejects at the type level. An outcome object kept in a variable without `as const` has its status widened to `number`, which loses the exact status for `response` helpers and results. `createRoute` and `createMiddleware` now report it: `The status must be a number literal such as 404. Declare a shared outcome with as const, or as const satisfies RouteOutcome; a RouteOutcome type annotation widens the status to number.`
 
 Migration:
 

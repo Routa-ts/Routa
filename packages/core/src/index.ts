@@ -360,7 +360,7 @@ type CookieRules<TConfig extends CookieConfig> = ([TConfig["sameSite"]] extends 
 
 type StatusProblem<TStatus, TOutcome> = number extends TStatus
 	? {
-			status: "The status must be a number literal such as 404. A shared outcome object needs as const, or TypeScript widens its status to number.";
+			status: "The status must be a number literal such as 404. Declare a shared outcome with as const, or as const satisfies RouteOutcome; a RouteOutcome type annotation widens the status to number.";
 		}
 	: TStatus extends number
 		? `${TStatus}` extends `1${string}`
