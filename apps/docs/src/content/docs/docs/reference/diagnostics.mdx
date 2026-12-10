@@ -121,7 +121,9 @@ in sync with the declared methods.
 
 ### `ROUTA_MISSING_SUCCESS_RESPONSE`
 
-A method declares no response with a 2xx status.
+A method declares no response with a 2xx status and no redirect: `301`, `302`, `303`, `307`,
+or `308`. A redirect-only route, such as a short link that answers `302` or `404`, passes.
+`304` and other `3xx` statuses do not count.
 
 **Fix:** add one. `204` counts, which is the usual answer for `DELETE`.
 

@@ -216,7 +216,7 @@ Routa's own checks already cover these, so tests asserting them only duplicate t
 framework:
 
 - That an undeclared response type is rejected — `routa check` reports `ROUTA_RESULT_TYPE`.
-- That every method declares a 2xx response — `ROUTA_MISSING_SUCCESS_RESPONSE`.
+- That every method declares a 2xx or redirect response — `ROUTA_MISSING_SUCCESS_RESPONSE`.
 - That middleware ordering satisfies `requires` — `ROUTA_MIDDLEWARE_ORDER`.
 - That the OpenAPI document matches the source — `routa openapi check`.
 

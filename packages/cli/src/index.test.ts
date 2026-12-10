@@ -1530,6 +1530,44 @@ export default createRouteRoot("/users")({
 		expect(result.stderr).toContain("GET /users");
 	});
 
+	it.each([
+		[302, true],
+		[308, true],
+		[304, false],
+		[300, false],
+	])("accepts a %s-only route as successful: %s", async (status, accepted) => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-redirect-only-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/$slug"), { recursive: true });
+		writeFileSync(
+			join(cwd, "src/routes/$slug/route.ts"),
+			`import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/:slug")({
+\tget: createRoute({
+\t\tinput: { params: z.object({ slug: z.string() }) },
+\t\tresponses: {
+\t\t\tredirect: { status: ${status}, headers: z.object({ location: z.url() }) },
+\t\t\tnotFound: { status: 404, schema: z.object({ message: z.string() }) },
+\t\t},
+\t\trun: ({ response }) => response.notFound({ message: "Link not found." }),
+\t}),
+});
+`,
+		);
+
+		const result = await run(["generate"], { cwd });
+
+		if (accepted) {
+			expect(result.code).toBe(0);
+		} else {
+			expect(result.stderr).toContain(
+				`ROUTA_MISSING_SUCCESS_RESPONSE: src/routes/$slug/route.ts: GET /:slug is missing a 2xx success or redirect response.`,
+			);
+		}
+	});
+
 	it("requires DELETE routes to declare a 2xx success response", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-missing-delete-success-"));
 		createTypeScriptProject(cwd);
