@@ -2,7 +2,7 @@
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { emitKeypressEvents } from "node:readline";
 import { createInterface } from "node:readline/promises";
 import { createProject } from "./create-project.js";
@@ -21,6 +21,8 @@ type CreateConfig = {
 	yes: boolean;
 	cwd: string;
 	packageManager: PackageManager;
+	/** The npm, pnpm, Yarn, or Bun workspace the new project joins, when there is one. */
+	workspaceRoot: string | undefined;
 };
 
 type PackageManager = "bun" | "npm" | "pnpm" | "yarn";
@@ -113,7 +115,9 @@ export async function runCreate(
 		const result = createProject(config.targetDir, cwd, {
 			openApi: config.openApi,
 			routaVersion: resolveRoutaVersion(config.cwd, config.targetDir),
-			yarnNodeModules: usesYarnBerry(),
+			// The workspace root owns its linker, Node version, and editor settings.
+			yarnNodeModules: !config.workspaceRoot && usesYarnBerry(),
+			workspacePackage: config.workspaceRoot !== undefined,
 		});
 
 		let postCreateFailed = false;
@@ -134,7 +138,7 @@ export async function runCreate(
 
 		if (config.install) {
 			const install = spawnSync(config.packageManager, ["install"], {
-				cwd: result.projectDir,
+				cwd: config.workspaceRoot ?? result.projectDir,
 				encoding: "utf8",
 				stdio: "inherit",
 			});
@@ -150,14 +154,33 @@ export async function runCreate(
 		process.stdout.write(
 			`\n${ui.success(`Your Routa app is ready in '${config.targetDir}'.`)}\n\n`,
 		);
-		process.stdout.write("Use the following commands to start your app:\n");
-		process.stdout.write(`${ui.command(`cd ${config.targetDir}`)}\n`);
+		const workspace = config.workspaceRoot;
+		const commandDir = workspace ? relative(cwd, workspace) : config.targetDir;
+		process.stdout.write(
+			`Use the following commands${workspace ? " from the workspace root" : ""} to start your app:\n`,
+		);
+
+		if (commandDir !== "") {
+			process.stdout.write(`${ui.command(`cd ${commandDir}`)}\n`);
+		}
 
 		if (!config.install) {
 			process.stdout.write(`${ui.command(`${config.packageManager} install`)}\n`);
 		}
 
-		process.stdout.write(`${ui.command(packageManagerRun(config.packageManager, "dev"))}\n`);
+		process.stdout.write(
+			`${ui.command(
+				workspace
+					? workspaceRun(config.packageManager, workspace, result.projectDir, "dev")
+					: packageManagerRun(config.packageManager, "dev"),
+			)}\n`,
+		);
+
+		if (workspace) {
+			process.stdout.write(
+				`${ui.muted(`Make sure the workspace's package list includes ${relative(workspace, result.projectDir).split(sep).join("/")}.`)}\n`,
+			);
+		}
 		return postCreateFailed ? 1 : 0;
 	} catch (error) {
 		if (error instanceof UserCancelledError) {
@@ -246,12 +269,14 @@ async function resolveCreateConfig(argv: readonly string[], cwd: string): Promis
 		"Include a starter OpenAPI file?",
 		true,
 	);
+	const workspaceRoot = packageWorkspaceRoot(dirname(resolve(cwd, targetDir)));
 	const git = await flagOrPrompt(
 		argv,
 		"--git",
 		"--no-git",
 		"Initialize a new git repository?",
-		interactive,
+		// A workspace package lives in the workspace's repository.
+		interactive && !workspaceRoot,
 	);
 	const install = await flagOrPrompt(
 		argv,
@@ -272,6 +297,7 @@ async function resolveCreateConfig(argv: readonly string[], cwd: string): Promis
 		yes: argv.includes("--yes") || argv.includes("-y"),
 		cwd,
 		packageManager: detectPackageManager(),
+		workspaceRoot,
 	};
 }
 
@@ -305,6 +331,54 @@ function usesYarnBerry(): boolean {
 	const major = /^yarn\/(\d+)\./.exec(process.env.npm_config_user_agent ?? "")?.[1];
 
 	return major !== undefined && Number(major) >= 2;
+}
+
+/**
+ * Finds the npm, pnpm, Yarn, or Bun workspace a directory belongs to: the nearest directory at or
+ * above it with `pnpm-workspace.yaml` or a `package.json` that declares `workspaces`.
+ */
+function packageWorkspaceRoot(directory: string): string | undefined {
+	for (let current = directory; ; current = dirname(current)) {
+		if (existsSync(join(current, "pnpm-workspace.yaml")) || declaresWorkspaces(current)) {
+			return current;
+		}
+
+		if (dirname(current) === current) {
+			return undefined;
+		}
+	}
+}
+
+function declaresWorkspaces(directory: string): boolean {
+	try {
+		const manifest: unknown = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
+		return typeof manifest === "object" && manifest !== null && "workspaces" in manifest;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Formats a command that runs a workspace package's script from the workspace root.
+ */
+function workspaceRun(
+	packageManager: PackageManager,
+	workspaceRoot: string,
+	projectDir: string,
+	script: string,
+): string {
+	const name = basename(projectDir);
+
+	switch (packageManager) {
+		case "npm":
+			return `npm run ${script} -w ${relative(workspaceRoot, projectDir).split(sep).join("/")}`;
+		case "pnpm":
+			return `pnpm --filter ${name} ${script}`;
+		case "yarn":
+			return `yarn workspace ${name} ${script}`;
+		case "bun":
+			return `bun run --filter ${name} ${script}`;
+	}
 }
 
 /**

@@ -31,13 +31,13 @@ the committed `.routa/` metadata that Routa checks against.
 
 2. Answer the prompts. Every prompt has a matching flag if you would rather not be asked.
 
-   | Prompt                           | Flags                        | Default              |
-   | -------------------------------- | ---------------------------- | -------------------- |
-   | Project name                     | positional argument          | `routa-app`          |
-   | Include a starter OpenAPI file?  | `--openapi` / `--no-openapi` | include              |
-   | Initialize a new git repository? | `--git` / `--no-git`         | yes when interactive |
-   | Install dependencies?            | `--install` / `--no-install` | yes when interactive |
-   | Continue with these settings?    | `--yes` / `-y` skips it      | —                    |
+   | Prompt                           | Flags                        | Default                                   |
+   | -------------------------------- | ---------------------------- | ----------------------------------------- |
+   | Project name                     | positional argument          | `routa-app`                               |
+   | Include a starter OpenAPI file?  | `--openapi` / `--no-openapi` | include                                   |
+   | Initialize a new git repository? | `--git` / `--no-git`         | yes when interactive, outside a workspace |
+   | Install dependencies?            | `--install` / `--no-install` | yes when interactive                      |
+   | Continue with these settings?    | `--yes` / `-y` skips it      | —                                         |
 
 3. Enter the project directory.
 
@@ -92,8 +92,9 @@ curl http://127.0.0.1:3000/status
 ## What It Creates
 
 <FileTree>
-- .nvmrc
-- .yarnrc.yml written only when Yarn 2 or later creates the project
+- .nvmrc omitted inside a workspace
+- .vscode/settings.json omitted inside a workspace
+- .yarnrc.yml written only when Yarn 2 or later creates the project outside a workspace
 - .gitignore
 - .oxfmtrc.json
 - .oxlintrc.json
@@ -119,6 +120,25 @@ Without it, run `routa generate` once to produce route metadata.
 `.yarnrc.yml` sets `nodeLinker: node-modules`. Yarn 2 and later install with Plug'n'Play by
 default, which writes no `node_modules` folder, and the TypeScript 7 compiler Routa runs
 resolves packages only from `node_modules`.
+
+## Inside a Workspace
+
+When a directory above the new project has `pnpm-workspace.yaml` or a `package.json` with
+`workspaces`, the scaffolder creates a workspace package. It leaves `.nvmrc`, `.vscode/`, and
+`.yarnrc.yml` to the workspace root, does not offer `git init`, installs from the root, and
+prints commands to run from there:
+
+```txt
+Use the following commands from the workspace root to start your app:
+cd ..
+npm install
+npm run dev -w services/api
+Make sure the workspace's package list includes services/api.
+```
+
+pnpm prints `pnpm --filter api dev`, Yarn `yarn workspace api dev`, and Bun
+`bun run --filter api dev`. The [monorepo guide](/docs/guides/monorepos/) covers where
+contracts live in a workspace.
 
 ## Non-Interactive Use
 

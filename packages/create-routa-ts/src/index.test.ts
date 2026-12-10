@@ -248,6 +248,46 @@ describe("create-routa-ts", () => {
 		}
 	});
 
+	it("scaffolds a package inside an npm workspace and points commands at the root", async () => {
+		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-workspace-"));
+		writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["services/*"] }));
+		mkdirSync(join(root, "services"));
+		vi.stubEnv("npm_config_user_agent", "npm/11.6.0 node/v24.11.0 darwin arm64");
+
+		const { code, stdout } = await captureCreate(
+			["api", "--no-openapi", "--no-git", "--no-install"],
+			join(root, "services"),
+		);
+
+		expect(code).toBe(0);
+		expect(existsSync(join(root, "services/api/package.json"))).toBe(true);
+		expect(existsSync(join(root, "services/api/.gitignore"))).toBe(true);
+		expect(existsSync(join(root, "services/api/.nvmrc"))).toBe(false);
+		expect(existsSync(join(root, "services/api/.vscode"))).toBe(false);
+		expect(stdout).toContain(
+			"Use the following commands from the workspace root to start your app:\ncd ..\nnpm install\nnpm run dev -w services/api\n",
+		);
+	});
+
+	it.each([
+		["pnpm/11.9.0 npm/? node/v24.11.0 darwin arm64", "pnpm --filter api dev"],
+		["yarn/4.9.2 npm/? node/v24.11.0 darwin arm64", "yarn workspace api dev"],
+		["bun/1.3.0 npm/? node/v24.11.0 darwin arm64", "bun run --filter api dev"],
+	])("runs a workspace package's dev script through %s", async (userAgent, command) => {
+		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-workspace-pm-"));
+		writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n");
+		writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+		vi.stubEnv("npm_config_user_agent", userAgent);
+
+		const { stdout } = await captureCreate(
+			["apps/api", "--no-openapi", "--no-git", "--no-install"],
+			root,
+		);
+
+		expect(stdout).toContain(`${command}\n`);
+		expect(stdout).not.toContain("cd ");
+	});
+
 	it("does not treat short flags as the target directory", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-short-flag-"));
 		const code = await runCreate(["-y", "--no-openapi", "--no-git", "--no-install"], cwd);

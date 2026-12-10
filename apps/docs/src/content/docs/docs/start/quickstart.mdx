@@ -104,12 +104,12 @@ Routa check passed.
 
 ## Troubleshooting
 
-| Problem                                                               | Fix                                                                                                                                                 |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Routa commands must run inside a TypeScript Routa project.`          | Run the command from the project root, the directory holding `package.json` and `src/routes`.                                                       |
-| The server starts on a port already in use.                           | Set `PORT` for one run, or change `port` in `src/routa.ts`.                                                                                         |
-| `routa openapi check` reports missing `.routa/openapi-baseline.json`. | You created the project without the starter OpenAPI file. Run `routa scaffold openapi.yaml` or skip the OpenAPI check.                              |
-| Editing a route does not change the response.                         | `routa dev` restarts on changes under `src/`. If validation failed, the diagnostics appear in the dev output and the previous server keeps running. |
+| Problem                                                               | Fix                                                                                                                                                         |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Routa commands must run inside a TypeScript Routa project.`          | Run the command from the project root, the directory holding `package.json` and `src/routes`.                                                               |
+| The server starts on a port already in use.                           | Set `PORT` for one run, or change `port` in `src/routa.ts`.                                                                                                 |
+| `routa openapi check` reports missing `.routa/openapi-baseline.json`. | You created the project without the starter OpenAPI file. Run `routa openapi breaking --update-baseline` once to accept the current routes as the baseline. |
+| Editing a route does not change the response.                         | `routa dev` restarts on changes under `src/`. If validation failed, the diagnostics appear in the dev output and the previous server keeps running.         |
 
 <Aside type="caution" title="v0 status">
 	Routa is at a v0 implementation baseline. Everything in this quickstart is implemented

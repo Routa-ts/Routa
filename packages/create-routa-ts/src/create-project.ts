@@ -13,6 +13,8 @@ export type CreateProjectOptions = {
 	routaVersion?: string;
 	/** Writes `.yarnrc.yml` so Yarn 2+ installs into node_modules instead of Plug'n'Play. */
 	yarnNodeModules?: boolean;
+	/** Leaves out `.nvmrc` and `.vscode/`, which the workspace root owns. */
+	workspacePackage?: boolean;
 };
 
 /**
@@ -74,6 +76,11 @@ export function createProject(
 		["src/routes/status/schemas.ts", statusSchemas],
 		["src/routes/status/route.test.ts", statusRouteTestSource()],
 	]);
+
+	if (options.workspacePackage) {
+		files.delete(".nvmrc");
+		files.delete(".vscode/settings.json");
+	}
 
 	if (options.yarnNodeModules) {
 		files.set(".yarnrc.yml", yarnrc());

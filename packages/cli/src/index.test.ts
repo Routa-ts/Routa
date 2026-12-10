@@ -1515,6 +1515,31 @@ export default createRouteRoot("/status")({
 		expect(sourceSnapshotChanged(after, after)).toBe(false);
 	});
 
+	it("points a workspace root at the Routa project below it", async () => {
+		const root = mkdtempSync(join(tmpdir(), "routa-workspace-root-"));
+		writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["services/*"] }));
+		mkdirSync(join(root, "services/api/src"), { recursive: true });
+		writeFileSync(join(root, "services/api/src/routa.ts"), "");
+
+		const result = await run(["check"], { cwd: root });
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Suggestion: Run this command in the Routa project at services/api, or through your package manager's workspace filter.",
+		);
+	});
+
+	it("suggests the detected package manager's create command", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-no-project-"));
+		vi.stubEnv("npm_config_user_agent", "npm/11.6.0 node/v24.11.0 darwin arm64");
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.stderr).toContain(
+			"Suggestion: Create a project with npm create routa-ts@latest, or run this command at the project root.",
+		);
+	});
+
 	it("reports missing success responses before typechecking", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-missing-success-"));
 		createTypeScriptProject(cwd);
