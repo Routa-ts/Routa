@@ -587,11 +587,33 @@ function waitForChildExit(child: ChildProcess): Promise<void> {
  * @returns The spawned child process
  */
 function startRuntimeProcess(cwd: string, runtimeFile: string): ChildProcess {
-	return spawn(process.execPath, runtimeArgs(runtimeFile, cwd, cwd, true, "dev"), {
+	const child = spawn(process.execPath, runtimeArgs(runtimeFile, cwd, cwd, true, "dev"), {
 		cwd,
 		env: runtimeEnv("dev"),
 		stdio: "inherit",
 	});
+	child.once("exit", (code, signal) => {
+		const message = devRuntimeExitMessage(code, signal);
+
+		if (message) {
+			process.stderr.write(message);
+		}
+	});
+	return child;
+}
+
+/**
+ * What `routa dev` prints when its server exits by itself, such as when the port is taken, so
+ * the supervisor that keeps watching does not look like a running server. A restart stops the
+ * server with a signal, which prints nothing.
+ */
+export function devRuntimeExitMessage(
+	code: number | null,
+	signal: NodeJS.Signals | null,
+): string | undefined {
+	return signal === null && code !== null && code !== 0
+		? `The Routa dev server exited with code ${code}. Fix the cause above; Routa restarts it when a file changes.\n`
+		: undefined;
 }
 
 export type SourceSnapshot = Map<string, number>;

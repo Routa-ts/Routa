@@ -14,6 +14,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+	devRuntimeExitMessage,
 	relayRuntimeExit,
 	runtimeArgs,
 	runtimeEnv,
@@ -56,6 +57,14 @@ describe("routa cli", () => {
 			"/app/dist",
 			"start",
 		]);
+	});
+
+	it("says when the dev server exits on its own and that a change restarts it", () => {
+		expect(devRuntimeExitMessage(1, null)).toBe(
+			"The Routa dev server exited with code 1. Fix the cause above; Routa restarts it when a file changes.\n",
+		);
+		expect(devRuntimeExitMessage(0, null)).toBeUndefined();
+		expect(devRuntimeExitMessage(null, "SIGTERM")).toBeUndefined();
 	});
 
 	it.each(["dev", "start"] as const)("tells the %s runtime its mode through ROUTA_MODE", (mode) => {

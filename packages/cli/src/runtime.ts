@@ -78,6 +78,13 @@ export async function startRuntime(
 		} catch {
 			// A throw here would end the process before the release above finishes.
 		}
+
+		// Outside the logger, so the cause reads plainly even with logging off or redirected.
+		if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
+			console.error(
+				`Port ${port} on ${hostname} is already in use. Stop the process using it, or set PORT to another port.`,
+			);
+		}
 	});
 }
 
