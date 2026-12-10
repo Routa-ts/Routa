@@ -231,7 +231,7 @@ each failure and the thrown value, stack included, to the terminal, and `routa s
 
 ```txt
 GET /boom failed with 500 (unexpected_failure in handler). Routa dev prints this because src/routa.ts sets no onRequestError. Error: database unreachable
-    at run (src/routes/boom/route.ts:7:10)
+    at Object.run (/home/me/api/src/routes/boom/route.ts:8:10)
 ```
 
 Setting the option replaces that output in `routa dev` too. Routa reads the option once at startup and throws a `TypeError` when it is
