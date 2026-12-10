@@ -219,8 +219,7 @@ routa openapi check
 OpenAPI check passed. No drift detected.
 ```
 
-Fails with `Missing .routa/openapi-baseline.json. Run routa scaffold first.` when no
-baseline exists.
+Fails with `Missing .routa/openapi-baseline.json. Run routa openapi breaking --update-baseline to accept the current contract as the first baseline.` when no baseline exists.
 
 ## `routa openapi breaking`
 
@@ -231,9 +230,9 @@ required. This is the check to gate merges on.
 routa openapi breaking [--update-baseline]
 ```
 
-| Flag                | Effect                                                                |
-| ------------------- | --------------------------------------------------------------------- |
-| `--update-baseline` | Write the current generated document as the new baseline and exit `0` |
+| Flag                | Effect                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------ |
+| `--update-baseline` | Write the current generated document as the baseline, creating it when none exists, and exit `0` |
 
 ```txt
 OpenAPI breaking check passed. No breaking changes detected.

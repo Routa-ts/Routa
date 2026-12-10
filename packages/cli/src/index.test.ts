@@ -2352,6 +2352,41 @@ paths:
 		expect(drift.stdout).toContain("No drift detected");
 	});
 
+	it("creates the first OpenAPI baseline with --update-baseline", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-openapi-first-baseline-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
+		writeFileSync(
+			join(cwd, "src/routes/status/route.ts"),
+			`import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/status")({
+\tget: createRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => ({ type: "success", data: { ok: true } }),
+\t}),
+});
+`,
+		);
+
+		const missing = await run(["openapi", "check"], { cwd });
+		expect(missing.code).toBe(1);
+		expect(missing.stderr).toBe(
+			"Missing .routa/openapi-baseline.json. Run routa openapi breaking --update-baseline to accept the current contract as the first baseline.\n",
+		);
+
+		const created = await run(["openapi", "breaking", "--update-baseline"], { cwd });
+		expect(created).toEqual({ code: 0, stdout: "OpenAPI baseline created.\n" });
+
+		const check = await run(["openapi", "check"], { cwd });
+		expect(check.code).toBe(0);
+		expect(check.stdout).toContain("No drift detected");
+
+		const updated = await run(["openapi", "breaking", "--update-baseline"], { cwd });
+		expect(updated).toEqual({ code: 0, stdout: "OpenAPI baseline updated.\n" });
+	});
+
 	it("keeps one x-request-id when the source documents it in another case", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-openapi-identity-case-"));
 		createTypeScriptProject(cwd);

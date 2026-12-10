@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { allowedSchemes, type AuthenticationMetadata } from "./authentication.js";
 import { compareText } from "./compare-text.js";
 import {
@@ -50,6 +50,10 @@ export function runOpenApiCheck(cwd = process.cwd()): {
 		return contract.failure;
 	}
 
+	if (!existsSync(join(cwd, BASELINE_FILE))) {
+		return missingBaseline;
+	}
+
 	const diagnostics = driftDiagnostics(readBaseline(cwd), contract.current);
 
 	if (diagnostics.length > 0) {
@@ -78,10 +82,19 @@ export function runOpenApiBreaking(
 		return contract.failure;
 	}
 
+	const baseline = join(cwd, BASELINE_FILE);
+
 	// Updating replaces the baseline, so it never parses the old one, even when its JSON is invalid.
+	// Without one, it accepts the current contract as the first baseline.
 	if (argv.includes("--update-baseline")) {
-		writeFileSync(join(cwd, BASELINE_FILE), `${JSON.stringify(contract.current, null, "\t")}\n`);
-		return { code: 0, stdout: "OpenAPI baseline updated.\n" };
+		const existed = existsSync(baseline);
+		mkdirSync(dirname(baseline), { recursive: true });
+		writeFileSync(baseline, `${JSON.stringify(contract.current, null, "\t")}\n`);
+		return { code: 0, stdout: `OpenAPI baseline ${existed ? "updated" : "created"}.\n` };
+	}
+
+	if (!existsSync(baseline)) {
+		return missingBaseline;
 	}
 
 	const diagnostics = breakingChangeDiagnostics(readBaseline(cwd), contract.current);
@@ -931,12 +944,6 @@ const BASELINE_FILE = ".routa/openapi-baseline.json";
 function currentContract(
 	cwd: string,
 ): { current: OpenApiLike } | { failure: { code: number; stderr: string } } {
-	if (!existsSync(join(cwd, BASELINE_FILE))) {
-		return {
-			failure: { code: 1, stderr: `Missing ${BASELINE_FILE}. Run routa scaffold first.\n` },
-		};
-	}
-
 	const current = generateOpenApi(cwd);
 	const invalidGraph = invalidGraphDiagnostics(current);
 
@@ -945,9 +952,13 @@ function currentContract(
 		: { current };
 }
 
+const missingBaseline = {
+	code: 1,
+	stderr: `Missing ${BASELINE_FILE}. Run routa openapi breaking --update-baseline to accept the current contract as the first baseline.\n`,
+};
+
 /**
- * Loads the OpenAPI baseline from the project. Call it after {@link currentContract} confirms the
- * file exists.
+ * Loads the OpenAPI baseline from the project. Call it once the file is known to exist.
  *
  * @param cwd - The directory containing the `.routa/openapi-baseline.json` file.
  * @returns The parsed baseline document
