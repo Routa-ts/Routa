@@ -24,6 +24,8 @@ into an existing project. For a new project, the scaffolder installs everything 
 
 - Any of npm, pnpm, Yarn, or Bun. Routa does not write a lockfile or a `packageManager`
   field, so dependency tooling stays under your team's control.
+- A `node_modules` install. Plug'n'Play is not supported: with Yarn 2 or later, set
+  `nodeLinker: node-modules` in `.yarnrc.yml`; with pnpm, keep the default `node-linker`.
 - New projects include `.nvmrc` so version managers select the supported runtime.
 
 ## Steps

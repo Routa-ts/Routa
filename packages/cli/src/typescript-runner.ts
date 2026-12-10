@@ -1,7 +1,8 @@
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
+import { formatDiagnostics } from "./project.js";
 
 const require = createRequire(import.meta.url);
 const bundledTsc = join(dirname(require.resolve("typescript/package.json")), "bin", "tsc");
@@ -18,6 +19,25 @@ export type TypeScriptResult = {
 export function runTypeScript(cwd: string, args: string[]): TypeScriptResult {
 	if (!existsSync(join(cwd, "tsconfig.json"))) {
 		return { code: 0 };
+	}
+
+	const plugAndPlay = plugAndPlayFile(cwd);
+
+	if (plugAndPlay) {
+		return {
+			code: 1,
+			stderr: `${formatDiagnostics([
+				{
+					code: "ROUTA_PNP_UNSUPPORTED",
+					severity: "error",
+					file: relative(cwd, plugAndPlay),
+					message:
+						"Routa does not support Plug'n'Play installs. TypeScript 7 resolves packages only from node_modules.",
+					suggestion:
+						"With Yarn, set nodeLinker: node-modules in .yarnrc.yml. With pnpm, remove node-linker=pnp. Then reinstall.",
+				},
+			])}\n`,
+		};
 	}
 
 	const localTsc = join(cwd, "node_modules", ".bin", "tsc");
@@ -37,4 +57,19 @@ export function runTypeScript(cwd: string, args: string[]): TypeScriptResult {
 		stdout: result.stdout,
 		stderr: result.stderr || result.error?.message,
 	};
+}
+
+/** The nearest Plug'n'Play loader at or above the project, which Yarn and pnpm write instead of node_modules. */
+function plugAndPlayFile(cwd: string): string | undefined {
+	for (let directory = cwd; ; directory = dirname(directory)) {
+		const file = join(directory, ".pnp.cjs");
+
+		if (existsSync(file)) {
+			return file;
+		}
+
+		if (dirname(directory) === directory) {
+			return undefined;
+		}
+	}
 }

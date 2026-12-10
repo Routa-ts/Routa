@@ -226,6 +226,28 @@ describe("create-routa-ts", () => {
 		expect(readdirSync(cwd)).toEqual([]);
 	});
 
+	it.each([
+		["yarn/4.9.2 npm/? node/v24.11.0 darwin arm64", true],
+		["yarn/1.22.22 npm/? node/v24.11.0 darwin arm64", false],
+		["pnpm/11.9.0 npm/? node/v24.11.0 darwin arm64", false],
+	])("installs into node_modules when created by %s: %s", async (userAgent, written) => {
+		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-linker-"));
+		vi.stubEnv("npm_config_user_agent", userAgent);
+
+		const { code } = await captureCreate(
+			["my-api", "--no-openapi", "--no-git", "--no-install"],
+			cwd,
+		);
+
+		expect(code).toBe(0);
+		expect(existsSync(join(cwd, "my-api/.yarnrc.yml"))).toBe(written);
+		if (written) {
+			expect(readFileSync(join(cwd, "my-api/.yarnrc.yml"), "utf8")).toContain(
+				"nodeLinker: node-modules",
+			);
+		}
+	});
+
 	it("does not treat short flags as the target directory", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-short-flag-"));
 		const code = await runCreate(["-y", "--no-openapi", "--no-git", "--no-install"], cwd);

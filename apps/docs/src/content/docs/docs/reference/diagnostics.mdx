@@ -36,6 +36,20 @@ A required file or directory is missing: `package.json`, `tsconfig.json`, `src/`
 **Fix:** run the command from the project root. If you are adding Routa to an existing
 project, create `src/routa.ts` with a default `createRouta()` export.
 
+### `ROUTA_PNP_UNSUPPORTED`
+
+The project, or a workspace above it, was installed with Plug'n'Play: Routa found a
+`.pnp.cjs` file. `check`, `dev`, and `build` report it instead of running TypeScript,
+because the TypeScript 7 compiler resolves packages only from `node_modules`.
+
+```txt
+ROUTA_PNP_UNSUPPORTED: .pnp.cjs: Routa does not support Plug'n'Play installs. TypeScript 7 resolves packages only from node_modules.
+Suggestion: With Yarn, set nodeLinker: node-modules in .yarnrc.yml. With pnpm, remove node-linker=pnp. Then reinstall.
+```
+
+**Fix:** with Yarn 2 or later, add `nodeLinker: node-modules` to `.yarnrc.yml`. With pnpm,
+remove `node-linker=pnp`. Reinstall, which removes `.pnp.cjs` and writes `node_modules`.
+
 ## Route Discovery
 
 ### `ROUTA_ROUTE_CONFIG_UNRESOLVED`

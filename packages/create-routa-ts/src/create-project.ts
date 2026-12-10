@@ -11,6 +11,8 @@ export type CreateProjectResult = {
 export type CreateProjectOptions = {
 	openApi?: boolean;
 	routaVersion?: string;
+	/** Writes `.yarnrc.yml` so Yarn 2+ installs into node_modules instead of Plug'n'Play. */
+	yarnNodeModules?: boolean;
 };
 
 /**
@@ -72,6 +74,10 @@ export function createProject(
 		["src/routes/status/schemas.ts", statusSchemas],
 		["src/routes/status/route.test.ts", statusRouteTestSource()],
 	]);
+
+	if (options.yarnNodeModules) {
+		files.set(".yarnrc.yml", yarnrc());
+	}
 
 	if (options.openApi ?? true) {
 		files.set("openapi.yaml", openApi);
@@ -405,6 +411,16 @@ function tsconfigJson(): string {
 \t},
 \t"include": ["src/**/*.ts", ".routa/**/*.ts"]
 }
+`;
+}
+
+/**
+ * Returns a `.yarnrc.yml` that keeps Yarn 2+ off Plug'n'Play, which TypeScript 7 cannot resolve.
+ */
+function yarnrc(): string {
+	return `# Routa runs TypeScript 7, which resolves packages only from node_modules.
+# Plug'n'Play is not supported.
+nodeLinker: node-modules
 `;
 }
 

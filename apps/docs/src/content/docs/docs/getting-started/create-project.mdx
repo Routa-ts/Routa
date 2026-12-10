@@ -93,6 +93,7 @@ curl http://127.0.0.1:3000/status
 
 <FileTree>
 - .nvmrc
+- .yarnrc.yml written only when Yarn 2 or later creates the project
 - .gitignore
 - .oxfmtrc.json
 - .oxlintrc.json
@@ -114,6 +115,10 @@ curl http://127.0.0.1:3000/status
 
 The `.routa/` files are only generated when the starter OpenAPI document is included.
 Without it, run `routa generate` once to produce route metadata.
+
+`.yarnrc.yml` sets `nodeLinker: node-modules`. Yarn 2 and later install with Plug'n'Play by
+default, which writes no `node_modules` folder, and the TypeScript 7 compiler Routa runs
+resolves packages only from `node_modules`.
 
 ## Non-Interactive Use
 

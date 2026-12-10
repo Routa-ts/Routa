@@ -162,6 +162,35 @@ describe("routa cli", () => {
 		expect(existsSync(join(cwd, "src/routes/users/route.ts"))).toBe(false);
 	});
 
+	it("stops check before TypeScript in a Plug'n'Play project", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-check-pnp-"));
+		createTypeScriptProject(cwd);
+		writeFileSync(join(cwd, ".pnp.cjs"), "");
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"ROUTA_PNP_UNSUPPORTED: .pnp.cjs: Routa does not support Plug'n'Play installs.",
+		);
+		expect(result.stderr).toContain("nodeLinker: node-modules");
+		expect(result.stderr).not.toContain("TS2688");
+	});
+
+	it("finds a workspace's Plug'n'Play file above the project for build", async () => {
+		const root = mkdtempSync(join(tmpdir(), "routa-build-pnp-"));
+		const cwd = join(root, "apps/api");
+		mkdirSync(cwd, { recursive: true });
+		createTypeScriptProject(cwd);
+		writeFileSync(join(root, ".pnp.cjs"), "");
+
+		const result = await run(["build"], { cwd });
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("ROUTA_PNP_UNSUPPORTED: ../../.pnp.cjs:");
+		expect(existsSync(join(cwd, "dist"))).toBe(false);
+	});
+
 	it("generates route metadata after validating a route graph", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-check-"));
 		createTypeScriptProject(cwd);

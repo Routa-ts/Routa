@@ -113,6 +113,7 @@ export async function runCreate(
 		const result = createProject(config.targetDir, cwd, {
 			openApi: config.openApi,
 			routaVersion: resolveRoutaVersion(config.cwd, config.targetDir),
+			yarnNodeModules: usesYarnBerry(),
 		});
 
 		let postCreateFailed = false;
@@ -295,6 +296,15 @@ function detectPackageManager(): PackageManager {
 	}
 
 	return "npm";
+}
+
+/**
+ * Reports whether Yarn 2 or later invoked the scaffolder. Those versions default to Plug'n'Play.
+ */
+function usesYarnBerry(): boolean {
+	const major = /^yarn\/(\d+)\./.exec(process.env.npm_config_user_agent ?? "")?.[1];
+
+	return major !== undefined && Number(major) >= 2;
 }
 
 /**
