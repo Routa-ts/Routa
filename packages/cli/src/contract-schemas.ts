@@ -1124,10 +1124,18 @@ class SchemaProjector {
 						|| ts.isComputedPropertyName(property.name),
 				)
 			) {
+				const label = kind === "route" ? "route outcome" : "middleware reject";
+				const name =
+					ts.isPropertyAssignment(response) || ts.isShorthandPropertyAssignment(response)
+						? propertyName(response.name)
+						: undefined;
 				this.unsupported(
 					response,
 					context,
-					`${kind === "route" ? "route outcomes" : "middleware rejects"} need static status and schema properties without spreads or computed keys`,
+					!outcome && name !== undefined
+						? `${label} "${name}" refers to a value instead of an inline object`
+						: `${label}s need static status and schema properties without spreads or computed keys`,
+					`Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the ${kind === "route" ? "route file" : "middleware"}'s source, so a shared outcome const, a spread, or a computed key is not read.`,
 				);
 				continue;
 			}

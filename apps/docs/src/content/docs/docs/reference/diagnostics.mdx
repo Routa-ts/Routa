@@ -770,6 +770,16 @@ and a `schema` written in place, not spread in. A `createMiddleware` config cann
 in properties after its `rejects`, or anywhere when it has no `rejects`, because the spread
 could hide or replace them.
 
+An outcome that names a shared constant reports which outcome, with a suggestion to write it
+inline:
+
+```txt
+ROUTA_SCHEMA_UNSUPPORTED: src/routes/todos/route.ts: Unsupported schema for OpenAPI (route outcome "notFound" refers to a value instead of an inline object): notFound
+Suggestion: Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the route file's source, so a shared outcome const, a spread, or a computed key is not read.
+```
+
+Share the schema instead: `notFound: { status: 404, schema: TodoError }` in each method.
+
 In response schemas, Routa also reports a `.check()` argument it cannot classify, such as
 a check built by your own function, and URL options whose `normalize` value it cannot read.
 

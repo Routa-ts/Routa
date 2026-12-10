@@ -1454,6 +1454,23 @@ export const Event = z.object({ type: z.enum(eventTypes), priority: z.enum(prior
 		});
 	});
 
+	it("asks for an inline outcome when a route shares an outcome const", () => {
+		const cwd = project({
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports:
+					"const notFound = { status: 404, schema: z.object({ message: z.string() }) } as const;",
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			'Unsupported schema for OpenAPI (route outcome "notFound" refers to a value instead of an inline object): notFound',
+			"Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the route file's source, so a shared outcome const, a spread, or a computed key is not read.",
+		]);
+	});
+
 	it("documents .exactOptional() like .optional()", () => {
 		const cwd = project({
 			"src/routes/profile/schemas.ts": schemasFile(`export const Profile = z.object({
