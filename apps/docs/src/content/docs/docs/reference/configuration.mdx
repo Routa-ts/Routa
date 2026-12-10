@@ -238,7 +238,7 @@ Setting the option replaces that output in `routa dev` too. Routa reads the opti
 not a function:
 
 ```txt
-onRequestError must be a function that receives the original error and its diagnostic. Omit it to report nothing.
+onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.
 ```
 
 `src/tracker.ts` is your own module. This one is a stand-in that keeps what it receives in

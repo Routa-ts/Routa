@@ -1547,7 +1547,7 @@ describe("request error reporter configuration", () => {
 
 	it("LOG-AC-14 rejects a reporter that is not a function at startup", async () => {
 		const message =
-			"onRequestError must be a function that receives the original error and its diagnostic. Omit it to report nothing.";
+			"onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.";
 
 		expect(() => createHonoApp([boom], { onRequestError: "report" as never })).toThrow(
 			new TypeError(message),
