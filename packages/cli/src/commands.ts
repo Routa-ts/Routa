@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { constants as osConstants } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { authenticationOutcomes } from "@routa-ts/contract-rules";
@@ -252,6 +253,60 @@ function runProjectServer(
 	);
 
 	return { code: server.status ?? 1 };
+}
+
+/**
+ * Starts the production runtime and stays attached to it.
+ *
+ * Prepares the start runtime, writes any preparation output on failure or when printing the
+ * runtime command, and otherwise runs the runtime as a child that stops when the CLI is signalled.
+ *
+ * @param argv - Command-line arguments to pass to server preparation
+ * @param cwd - Project root directory
+ */
+export function runProjectStartProcess(argv: readonly string[] = [], cwd = process.cwd()): void {
+	const result = prepareProjectServer("start", argv, cwd);
+
+	if (result.code !== 0 || result.print) {
+		writeCommandResult(result);
+		process.exitCode = result.code;
+		return;
+	}
+
+	const runtime = spawn(
+		process.execPath,
+		runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
+		{ cwd, stdio: "inherit" },
+	);
+	runtime.once("error", (error) => {
+		process.stderr.write(`${error.message}\n`);
+		process.exit(1);
+	});
+	relayRuntimeExit(runtime);
+}
+
+/** The part of `process` that {@link relayRuntimeExit} signals through. */
+type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number): void };
+
+/**
+ * Forwards SIGTERM and SIGINT from the CLI to the runtime child and exits the CLI as the child
+ * exits: with its exit code, or 128 plus the signal number when a signal ended it. A signal sent
+ * only to the CLI's pid, as `docker stop`, systemd, and `kill` do, then stops the server too.
+ *
+ * @param runtime - The runtime child process
+ * @param host - The CLI process
+ */
+export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
+	const forward = (signal: NodeJS.Signals) => {
+		runtime.kill(signal);
+	};
+	host.on("SIGTERM", forward);
+	host.on("SIGINT", forward);
+	runtime.once("exit", (code, signal) => {
+		host.off("SIGTERM", forward);
+		host.off("SIGINT", forward);
+		host.exit(signal ? 128 + osConstants.signals[signal] : (code ?? 1));
+	});
 }
 
 type PreparedServer = {

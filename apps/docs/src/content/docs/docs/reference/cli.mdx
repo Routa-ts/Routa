@@ -115,6 +115,11 @@ Before starting, Routa checks that every runtime source file has a compiled coun
 `dist/` that is not older than its source, and reports the first file that fails.
 `--print` behaves as it does for `dev`.
 
+The server runs in a child process of the CLI. SIGTERM or SIGINT sent to the CLI's process
+alone, as `docker stop`, systemd, and `kill <pid>` do, stops the server too. The CLI exits as
+the server does: with its exit code, or `128` plus the signal number, so SIGTERM exits `143`.
+The server does not drain in-flight requests before it stops.
+
 ## `routa check`
 
 Validates the Routa route graph, writes metadata on success, then runs

@@ -1,4 +1,5 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import {
 	existsSync,
 	mkdirSync,
@@ -13,6 +14,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+	relayRuntimeExit,
 	runtimeArgs,
 	sourceSnapshot,
 	sourceSnapshotChanged,
@@ -53,6 +55,33 @@ describe("routa cli", () => {
 			"/app/dist",
 			"start",
 		]);
+	});
+
+	it.each(["SIGTERM", "SIGINT"] as const)(
+		"stops the start runtime when the CLI receives %s",
+		async (signal) => {
+			const runtime = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+			const cli = Object.assign(new EventEmitter(), { exit: vi.fn<(code: number) => void>() });
+			relayRuntimeExit(runtime, cli);
+			await once(runtime, "spawn");
+
+			cli.emit(signal, signal);
+			await once(runtime, "exit");
+
+			expect(runtime.signalCode).toBe(signal);
+			expect(cli.exit).toHaveBeenCalledWith(signal === "SIGTERM" ? 143 : 130);
+			expect(cli.listenerCount(signal)).toBe(0);
+		},
+	);
+
+	it("exits the start CLI with the runtime's exit code", async () => {
+		const runtime = spawn(process.execPath, ["-e", "process.exit(3)"]);
+		const cli = Object.assign(new EventEmitter(), { exit: vi.fn<(code: number) => void>() });
+		relayRuntimeExit(runtime, cli);
+
+		await once(runtime, "exit");
+
+		expect(cli.exit).toHaveBeenCalledWith(3);
 	});
 
 	it("prints help by default", async () => {

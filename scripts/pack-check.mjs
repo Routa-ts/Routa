@@ -275,8 +275,9 @@ async function startServer(cwd, env = {}) {
 	const signal = AbortSignal.timeout(30_000);
 	const cli = join(cwd, "node_modules/@routa-ts/cli");
 	const bin = readJson(join(cli, "package.json")).bin.routa;
-	// `routa start` runs the runtime in a child process, so the server gets its own process
-	// group and stop() signals the whole group.
+	// `routa start` runs the runtime in a child process. stop() sends SIGTERM to the CLI's pid
+	// alone, as docker stop, systemd, and kill do, so the CLI must stop the runtime itself. The
+	// server gets its own process group so the SIGKILL fallback can reach an orphaned runtime.
 	const child = spawn(process.execPath, [join(cli, bin), "start"], {
 		cwd,
 		env: { ...process.env, ...env, PORT: String(port), HOST: "127.0.0.1" },
@@ -306,7 +307,7 @@ async function startServer(cwd, env = {}) {
 	let stopping;
 	const stop = () => {
 		stopping ??= (async () => {
-			signalGroup("SIGTERM");
+			child.kill("SIGTERM");
 
 			if (await closedWithin(10_000)) {
 				return;

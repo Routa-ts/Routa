@@ -8,6 +8,7 @@ import {
 	runProjectCheck,
 	runProjectDev,
 	runProjectDevProcess,
+	runProjectStartProcess,
 	runProjectGenerate,
 	runProjectRoutes,
 	runProjectStart,
@@ -248,6 +249,11 @@ export function main(argv = process.argv.slice(2)): void {
 
 	if (argv[0] === "dev") {
 		runProjectDevProcess(argv.slice(1));
+		return;
+	}
+
+	if (argv[0] === "start") {
+		runProjectStartProcess(argv.slice(1));
 		return;
 	}
 
