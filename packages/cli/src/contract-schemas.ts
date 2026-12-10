@@ -1205,6 +1205,33 @@ class SchemaProjector {
 		};
 	}
 
+	/**
+	 * Resolves an expression to an array literal, following constants the file declares or imports
+	 * by name through a relative path, such as `const types = ["a", "b"] as const`.
+	 */
+	private constArray(
+		expression: ts.Expression,
+		source: SchemaSource,
+	): ts.ArrayLiteralExpression | undefined {
+		const seen = new Set<string>();
+		let current = unwrapExpression(expression);
+		let scope = source;
+
+		while (ts.isIdentifier(current) && !seen.has(`${scope.file}#${current.text}`)) {
+			seen.add(`${scope.file}#${current.text}`);
+			const declaration = lookup(scope, current.text);
+
+			if (!declaration) {
+				return undefined;
+			}
+
+			current = unwrapExpression(declaration.initializer);
+			scope = declaration.source;
+		}
+
+		return ts.isArrayLiteralExpression(current) ? current : undefined;
+	}
+
 	/** Resolves an expression to an object literal, following local constants in the same file. */
 	private localObject(
 		expression: ts.Expression,
@@ -2369,14 +2396,15 @@ class SchemaProjector {
 	}
 
 	private enumeration(call: ts.CallExpression, context: Context): SchemaNode {
-		const argument = call.arguments[0] && unwrapExpression(call.arguments[0]);
-		const values =
-			argument && ts.isArrayLiteralExpression(argument)
-				? argument.elements.map((element) => stringLiteral(element))
-				: undefined;
+		const argument = call.arguments[0] && this.constArray(call.arguments[0], context.source);
+		const values = argument?.elements.map((element) => stringLiteral(element));
 
 		if (!values || values.some((value) => value === undefined)) {
-			return this.unsupported(call, context, "z.enum() needs an inline array of string literals");
+			return this.unsupported(
+				call,
+				context,
+				"z.enum() needs an array of string literals, inline or in a const declared in this project",
+			);
 		}
 
 		return plainNode({ type: "string", enum: values });

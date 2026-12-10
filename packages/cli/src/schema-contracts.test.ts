@@ -1429,6 +1429,31 @@ import { ItemHeaders, NewItem, Search } from "../../schemas/shared.js";`,
 		);
 	});
 
+	it("reads z.enum() values from a const array declared in the project", () => {
+		const cwd = project({
+			"src/events/types.ts": 'export const eventTypes = ["created", "deleted"] as const;\n',
+			"src/routes/events/schemas.ts":
+				schemasFile(`import { eventTypes } from "../../events/types.js";
+
+const priorities = ["low", "high"] as const;
+
+export const Event = z.object({ type: z.enum(eventTypes), priority: z.enum(priorities) });
+`),
+			"src/routes/events/route.ts": routeFile("/events", {
+				imports: 'import { Event } from "./schemas.js";',
+				responses: "ok: { status: 200, schema: Event }",
+			}),
+		});
+
+		const document = generateOpenApi(cwd);
+
+		expect(diagnosticsOf(document)).toEqual([]);
+		expect((document.components?.schemas?.Event as Json).properties).toEqual({
+			type: { type: "string", enum: ["created", "deleted"] },
+			priority: { type: "string", enum: ["low", "high"] },
+		});
+	});
+
 	it("documents .exactOptional() like .optional()", () => {
 		const cwd = project({
 			"src/routes/profile/schemas.ts": schemasFile(`export const Profile = z.object({
