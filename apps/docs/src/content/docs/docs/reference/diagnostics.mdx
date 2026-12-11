@@ -48,7 +48,9 @@ If you are adding Routa to an existing project, create `src/routa.ts` with a def
 
 The project, or a workspace above it, was installed with Plug'n'Play: Routa found a
 `.pnp.cjs` file. `check`, `dev`, and `build` report it instead of running TypeScript,
-because the TypeScript 7 compiler resolves packages only from `node_modules`.
+because the TypeScript 7 compiler resolves packages only from `node_modules`. Routa looks from
+the project upward and stops at the first directory with its own `node_modules`, so a project
+with its own install inside an unrelated Plug'n'Play folder is checked as usual.
 
 ```txt
 ROUTA_PNP_UNSUPPORTED: .pnp.cjs: Routa does not support Plug'n'Play installs. TypeScript 7 resolves packages only from node_modules.

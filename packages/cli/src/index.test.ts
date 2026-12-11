@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	rmSync,
 	symlinkSync,
 	unlinkSync,
 	writeFileSync,
@@ -208,6 +209,8 @@ describe("routa cli", () => {
 		const cwd = join(root, "apps/api");
 		mkdirSync(cwd, { recursive: true });
 		createTypeScriptProject(cwd);
+		// A Plug'n'Play workspace member has no node_modules of its own.
+		rmSync(join(cwd, "node_modules"), { recursive: true });
 		writeFileSync(join(root, ".pnp.cjs"), "");
 
 		const result = await run(["build"], { cwd });
@@ -215,6 +218,19 @@ describe("routa cli", () => {
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain("ROUTA_PNP_UNSUPPORTED: ../../.pnp.cjs:");
 		expect(existsSync(join(cwd, "dist"))).toBe(false);
+	});
+
+	it("checks a project with its own node_modules below an unrelated Plug'n'Play file", async () => {
+		const root = mkdtempSync(join(tmpdir(), "routa-independent-under-pnp-"));
+		const cwd = join(root, "api");
+		mkdirSync(cwd, { recursive: true });
+		createTypeScriptProject(cwd);
+		writeFileSync(join(root, ".pnp.cjs"), "");
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.stderr ?? "").not.toContain("ROUTA_PNP_UNSUPPORTED");
+		expect(result.stdout).toContain("Running TypeScript check");
 	});
 
 	it.each([

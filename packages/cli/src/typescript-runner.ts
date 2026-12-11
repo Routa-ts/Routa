@@ -62,7 +62,11 @@ export function runTypeScript(cwd: string, args: string[]): TypeScriptResult {
 	};
 }
 
-/** The nearest Plug'n'Play loader at or above the project, which Yarn and pnpm write instead of node_modules. */
+/**
+ * The Plug'n'Play loader that owns the project: one at the project or above it, found before any
+ * directory with its own node_modules. A project with its own install below an unrelated
+ * Plug'n'Play workspace is not one of its members.
+ */
 function plugAndPlayFile(cwd: string): string | undefined {
 	for (let directory = cwd; ; directory = dirname(directory)) {
 		const file = join(directory, ".pnp.cjs");
@@ -71,7 +75,7 @@ function plugAndPlayFile(cwd: string): string | undefined {
 			return file;
 		}
 
-		if (dirname(directory) === directory) {
+		if (existsSync(join(directory, "node_modules")) || dirname(directory) === directory) {
 			return undefined;
 		}
 	}
