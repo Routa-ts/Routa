@@ -388,28 +388,20 @@ function workspacePatterns(directory: string): string[] | undefined {
  */
 function pnpmPackagePatterns(yaml: string): string[] {
 	const lines = yaml.split(/\r?\n/);
-	const unquote = (value: string) => value.trim().replace(/^(['"])(.*)\1$/, "$2");
-	let start = -1;
-	let header: RegExpExecArray | null = null;
+	const start = lines.findIndex((line) => /^packages:(\s|$)/.test(line));
 
-	for (const [index, line] of lines.entries()) {
-		// The header may carry a comment, or the whole list in flow style: packages: [a, b]
-		header = /^packages:\s*(?:\[([^\]]*)\])?\s*(?:#.*)?$/.exec(line);
-
-		if (header) {
-			start = index;
-			break;
-		}
+	if (start < 0) {
+		return [];
 	}
 
-	if (header?.[1] !== undefined) {
-		return header[1]
-			.split(",")
-			.map(unquote)
-			.filter((pattern) => pattern !== "");
+	const value = (lines[start] ?? "").slice("packages:".length).trimStart();
+
+	// Flow style, such as packages: ['apps/*', libs/*], possibly over several lines.
+	if (value.startsWith("[")) {
+		return flowSequence([value, ...lines.slice(start + 1)].join("\n"));
 	}
 
-	const body = start < 0 ? [] : lines.slice(start + 1);
+	const body = lines.slice(start + 1);
 	const end = body.findIndex((line) => /^\S/.test(line) && !line.startsWith("#"));
 
 	return (end < 0 ? body : body.slice(0, end)).flatMap((line) => {
@@ -417,6 +409,39 @@ function pnpmPackagePatterns(yaml: string): string[] {
 		const item = /^\s+-\s*(['"]?)(.+?)\1(\s+#.*)?\s*$/.exec(line);
 		return item?.[2] ? [item[2]] : [];
 	});
+}
+
+/**
+ * Reads the items of a YAML flow sequence that starts at `text[0]`, up to its closing bracket.
+ * Commas and brackets inside quotes belong to the item, so 'libs/[a-c]' stays one pattern.
+ */
+function flowSequence(text: string): string[] {
+	const items: string[] = [];
+	let item = "";
+	let quote = "";
+
+	for (const char of text.slice(1)) {
+		if (quote) {
+			if (char === quote) {
+				quote = "";
+			} else {
+				item += char;
+			}
+		} else if (char === "'" || char === '"') {
+			quote = char;
+		} else if (char === "," || char === "]") {
+			items.push(item.trim());
+			item = "";
+
+			if (char === "]") {
+				break;
+			}
+		} else {
+			item += char;
+		}
+	}
+
+	return items.filter((pattern) => pattern !== "");
 }
 
 /** Whether workspace patterns, with `!` exclusions, include a folder relative to the root. */
