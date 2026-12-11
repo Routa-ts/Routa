@@ -388,7 +388,27 @@ function workspacePatterns(directory: string): string[] | undefined {
  */
 function pnpmPackagePatterns(yaml: string): string[] {
 	const lines = yaml.split(/\r?\n/);
-	const start = lines.findIndex((line) => /^packages:\s*$/.test(line));
+	const unquote = (value: string) => value.trim().replace(/^(['"])(.*)\1$/, "$2");
+	let start = -1;
+	let header: RegExpExecArray | null = null;
+
+	for (const [index, line] of lines.entries()) {
+		// The header may carry a comment, or the whole list in flow style: packages: [a, b]
+		header = /^packages:\s*(?:\[(.*)\])?\s*(?:#.*)?$/.exec(line);
+
+		if (header) {
+			start = index;
+			break;
+		}
+	}
+
+	if (header?.[1] !== undefined) {
+		return header[1]
+			.split(",")
+			.map(unquote)
+			.filter((pattern) => pattern !== "");
+	}
+
 	const body = start < 0 ? [] : lines.slice(start + 1);
 	const end = body.findIndex((line) => /^\S/.test(line) && !line.startsWith("#"));
 
