@@ -19,7 +19,7 @@
 		"@astrojs/starlight-tailwind": "5.0.0",
 		"@routa-ts/contract-rules": "workspace:*",
 		"@tailwindcss/vite": "4.3.5",
-		"astro": "7.4.13",
+		"astro": "7.4.14",
 		"sharp": "0.35.5",
 		"tailwindcss": "4.3.5"
 	},
