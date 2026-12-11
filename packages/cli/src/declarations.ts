@@ -390,6 +390,29 @@ function namedImports(
 	);
 }
 
+/**
+ * The module specifier a default import binds `name` from in `file`, such as `../errors.js` for
+ * `import notFound from "../errors.js"`, or `undefined` when `name` is not a default import.
+ */
+export function defaultImportSource(
+	cwd: string,
+	file: string,
+	name: string,
+	parser: ts.SourceFileParser,
+): string | undefined {
+	for (const statement of parseTypeScriptFile(join(cwd, file), parser).statements) {
+		if (
+			ts.isImportDeclaration(statement)
+			&& ts.isStringLiteral(statement.moduleSpecifier)
+			&& statement.importClause?.name?.text === name
+		) {
+			return statement.moduleSpecifier.text;
+		}
+	}
+
+	return undefined;
+}
+
 function isPackageSpecifier(specifier: string): boolean {
 	return !specifier.startsWith(".") && !specifier.startsWith("/");
 }

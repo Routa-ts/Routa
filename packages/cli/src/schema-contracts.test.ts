@@ -1567,6 +1567,39 @@ export const notFound = { status: NOT_FOUND, schema: z.object({ message: z.strin
 		]);
 	});
 
+	it("names a default import of a shared outcome", () => {
+		const cwd = project({
+			"src/errors.ts": schemasFile(
+				"const notFound = { status: 404, schema: z.object({ message: z.string() }) } as const;\n\nexport default notFound;\n",
+			),
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import notFound from "../../errors.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			'Unsupported schema for OpenAPI (route outcome "notFound" is a default import from "../../errors.js". Routa follows shared outcomes only through named imports): notFound',
+			"Export the outcome by name, such as export const notFound = { status: 404, schema: Problem } as const, and import it with import { notFound } from a relative path.",
+		]);
+	});
+
+	it("names the package behind a default-imported shared outcome", () => {
+		const cwd = project({
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import notFound from "@acme/outcomes";',
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => item.message)).toContainEqual(
+			`Unsupported schema for OpenAPI (route outcome "notFound" is imported from "@acme/outcomes", a package or path alias. Routa follows only relative imports to this project's source): notFound`,
+		);
+	});
+
 	it("names the package behind a shared outcome it cannot follow", () => {
 		const cwd = project({
 			"src/routes/todos/route.ts": routeFile("/todos", {

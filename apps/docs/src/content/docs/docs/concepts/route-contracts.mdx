@@ -131,7 +131,7 @@ widens the status even with `as const`, and without `as const` TypeScript report
 each route that uses the outcome rather than at its declaration.
 
 Routa reads the object statically, so it must be a `const` declaration and its `status` a
-number literal: `status: 404`, not a constant that holds `404`. Routa does not follow an
+number literal: `status: 404`, not a constant that holds `404`. Import it by name, as `import { notFound }`; Routa does not follow a default import. Routa does not follow an
 outcome imported from a package or a tsconfig path alias.
 
 ### `middleware`

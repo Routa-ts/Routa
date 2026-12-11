@@ -17,7 +17,12 @@ import { type AuthenticationMetadata, operationOutcomes } from "./authentication
 import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
-import { type OutcomeEntry, outcomeEntries, packageSource } from "./declarations.js";
+import {
+	defaultImportSource,
+	type OutcomeEntry,
+	outcomeEntries,
+	packageSource,
+} from "./declarations.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
@@ -1100,7 +1105,23 @@ class SchemaProjector {
 		const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
 
 		if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
-			const specifier = packageSource(this.cwd, file, entry.reference, this.parser);
+			const defaultSource = defaultImportSource(this.cwd, file, entry.reference, this.parser);
+
+			if (defaultSource !== undefined && defaultSource.startsWith(".")) {
+				this.unsupported(
+					response,
+					context,
+					`${label} "${entry.name}" is a default import from "${defaultSource}". Routa follows shared outcomes only through named imports`,
+					`Export the outcome by name, such as export const ${entry.reference} = { status: 404, schema: Problem } as const, and import it with import { ${entry.reference} } from a relative path.`,
+				);
+				return undefined;
+			}
+
+			const specifier =
+				packageSource(this.cwd, file, entry.reference, this.parser)
+				?? (defaultSource !== undefined && !defaultSource.startsWith(".")
+					? defaultSource
+					: undefined);
 			this.unsupported(
 				response,
 				context,
