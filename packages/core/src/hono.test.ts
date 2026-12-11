@@ -103,6 +103,24 @@ describe("createHonoApp", () => {
 		expect((await app.request("/abc", { method: "HEAD" })).status).toBe(204);
 	});
 
+	it("keeps every method of a path ahead of that path's 405 when paths interleave", async () => {
+		const ok = createRoute({
+			responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+			run: () => ({ type: "success", data: { ok: true } }),
+		});
+		const app = createHonoApp([
+			{ method: "get", path: "/b", contract: ok },
+			{ method: "get", path: "/a", contract: ok },
+			{ method: "get", path: "/c", contract: ok },
+			{ method: "post", path: "/b", contract: ok },
+			{ method: "post", path: "/a", contract: ok },
+		]);
+
+		expect((await app.request("/a", { method: "POST" })).status).toBe(200);
+		expect((await app.request("/b", { method: "POST" })).status).toBe(200);
+		expect((await app.request("/c", { method: "POST" })).status).toBe(405);
+	});
+
 	it("prefers an explicit HEAD contract over Hono's GET fallback", async () => {
 		const app = createHonoApp([
 			{
