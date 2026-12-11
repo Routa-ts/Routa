@@ -1,13 +1,11 @@
 import { join } from "node:path";
 import {
 	callName,
-	createRouteObject,
 	objectLiteral,
 	objectProperties,
 	objectProperty,
 	propertyName,
 	propertyValue,
-	routeConfigObject,
 	unwrapExpression,
 } from "./ast.js";
 import {
@@ -18,15 +16,15 @@ import {
 	parseTypeScriptFile,
 } from "./declarations.js";
 import type { RouteDeprecationMetadata, RouteMethodInputMetadata } from "./project.js";
+import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
-
-export const httpMethods = new Set(["get", "post", "put", "patch", "delete", "head"]);
 
 /**
  * Extracts route method contract metadata from a route file.
  *
  * @param file - Path to the route file
- * @returns Parsed contract metadata and whether a route config object was found
+ * @returns Parsed contract metadata, whether a route config object was found, and the methods
+ *   whose contract Routa cannot read
  */
 export function parseRouteContract(
 	file: string,
@@ -34,6 +32,7 @@ export function parseRouteContract(
 ): {
 	configFound: boolean;
 	explicitOptions: boolean;
+	unresolvedMethods: readonly string[];
 	contract: Record<
 		string,
 		{
@@ -55,32 +54,13 @@ export function parseRouteContract(
 			deprecation?: RouteDeprecationMetadata | undefined;
 		}
 	> = {};
-	const sourceFile = parseTypeScriptFile(file, parser);
-	const routeConfig = routeConfigObject(sourceFile);
-	let explicitOptions = false;
+	const routeFile = readRouteFile(parseTypeScriptFile(file, parser));
 
-	if (!routeConfig) {
-		return { configFound: false, explicitOptions, contract };
+	if (!routeFile) {
+		return { configFound: false, explicitOptions: false, unresolvedMethods: [], contract };
 	}
 
-	for (const property of objectProperties(routeConfig)) {
-		const method = propertyName(property.name);
-
-		if (method === "options") {
-			explicitOptions = true;
-			continue;
-		}
-
-		if (!method || !httpMethods.has(method)) {
-			continue;
-		}
-
-		const routeContract = createRouteObject(property.initializer);
-
-		if (!routeContract) {
-			continue;
-		}
-
+	for (const [method, routeContract] of routeFile.contracts) {
 		contract[method] = {
 			responses: responseStatuses(routeContract),
 			responseTypes: responseTypeKeys(routeContract),
@@ -90,7 +70,12 @@ export function parseRouteContract(
 		};
 	}
 
-	return { configFound: true, explicitOptions, contract };
+	return {
+		configFound: true,
+		explicitOptions: routeFile.explicitOptions,
+		unresolvedMethods: routeFile.unresolvedMethods,
+		contract,
+	};
 }
 
 function routeDeprecation(

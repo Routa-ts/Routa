@@ -1621,6 +1621,68 @@ export default route;
 		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain('"/status"');
 	});
 
+	it("keeps the methods of a route file that imports createRoute under another name", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-route-alias-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
+		writeFileSync(
+			join(cwd, "src/routes/status/route.ts"),
+			`import { createRoute as defineRoute, createRouteRoot } from "@routa-ts/core";
+import * as core from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/status")({
+\tget: defineRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => ({ type: "success", data: { ok: true } }),
+\t}),
+\tpost: core.createRoute({
+\t\tresponses: { created: { status: 201, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => ({ type: "created", data: { ok: true } }),
+\t}),
+});
+`,
+		);
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.code, result.stderr).toBe(0);
+		const routes = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
+		expect(routes).toMatch(/"methods": \[\s*"GET",\s*"POST"\s*\]/);
+		const openapi = generateOpenApi(cwd) as {
+			paths: Record<string, Record<string, { responses: Record<string, unknown> }>>;
+		};
+		expect(Object.keys(openapi.paths["/status"] ?? {}).sort()).toEqual(["get", "post"]);
+		expect(Object.keys(openapi.paths["/status"]?.get?.responses ?? {})).toContain("200");
+	});
+
+	it("reports a route method whose contract Routa cannot read", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-route-method-unresolved-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
+		writeFileSync(join(cwd, "src/routing.ts"), `export { createRoute } from "@routa-ts/core";\n`);
+		writeFileSync(
+			join(cwd, "src/routes/status/route.ts"),
+			`import { createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+import { createRoute } from "../../routing.js";
+
+export default createRouteRoot("/status")({
+\tget: createRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => ({ type: "success", data: { ok: true } }),
+\t}),
+});
+`,
+		);
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("ROUTA_ROUTE_METHOD_UNRESOLVED");
+		expect(result.stderr).toContain("GET /status");
+	});
+
 	it("reports unresolved route configs", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-route-config-unresolved-"));
 		createTypeScriptProject(cwd);

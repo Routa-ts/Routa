@@ -7,12 +7,10 @@ import {
 	reservedResponseHeaders,
 } from "@routa-ts/contract-rules";
 import {
-	createRouteObject,
 	objectLiteral,
 	propertyName,
 	propertyValue,
 	resolveImportFile,
-	routeConfigObject,
 	unwrapExpression,
 } from "./ast.js";
 import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
@@ -20,6 +18,7 @@ import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
+import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
 
 /**
@@ -584,12 +583,11 @@ class SchemaProjector {
 		const schemasFile = join(dirname(routeFile), "schemas.ts");
 		const schemas = existsSync(join(this.cwd, schemasFile)) ? this.source(schemasFile) : undefined;
 		const route = this.source(routeFile, schemas);
-		const config = routeConfigObject(this.parse(routeFile));
+		const parsed = readRouteFile(this.parse(routeFile));
 		const contracts: ReturnType<SchemaProjector["routeContracts"]> = {};
 
 		for (const method of methods) {
-			const value = config && propertyValue(config, method);
-			const contract = value && createRouteObject(value);
+			const contract = parsed?.contracts.get(method);
 
 			if (!contract) {
 				continue;
