@@ -358,19 +358,23 @@ type CookieRules<TConfig extends CookieConfig> = ([TConfig["sameSite"]] extends 
 	& SchemaProblem<TConfig["schema"], "schema">
 	& CookieValueProblem<TConfig["schema"]>;
 
-type StatusProblem<TStatus, TOutcome> = TStatus extends number
-	? `${TStatus}` extends `1${string}`
-		? {
-				status: "Informational (1xx) statuses cannot be terminal route outcomes. Use a final status from 200 to 599.";
-			}
-		: TStatus extends 204 | 205 | 304
-			? TOutcome extends { readonly schema: unknown }
-				? {
-						schema: `Status ${TStatus} responses have no body, so the outcome cannot declare a schema.`;
-					}
+type StatusProblem<TStatus, TOutcome> = number extends TStatus
+	? {
+			status: "The status must be a number literal such as 404. Declare a shared outcome with as const, or as const satisfies RouteOutcome; a RouteOutcome type annotation widens the status to number.";
+		}
+	: TStatus extends number
+		? `${TStatus}` extends `1${string}`
+			? {
+					status: "Informational (1xx) statuses cannot be terminal route outcomes. Use a final status from 200 to 599.";
+				}
+			: TStatus extends 204 | 205 | 304
+				? TOutcome extends { readonly schema: unknown }
+					? {
+							schema: `Status ${TStatus} responses have no body, so the outcome cannot declare a schema.`;
+						}
+					: unknown
 				: unknown
-			: unknown
-	: unknown;
+		: unknown;
 
 type OutcomeChecks<TOutcome> = StatusProblem<
 	TOutcome extends { readonly status: infer TStatus } ? TStatus : never,
@@ -634,7 +638,7 @@ type FrameworkCtxByKey = {
 	readonly logger: RoutaLogger;
 };
 
-type RegisteredCtxKey = (keyof RegisteredCtxByKey & string) | keyof FrameworkCtxByKey;
+type RegisteredCtxKey = keyof RegisteredCtxByKey | keyof FrameworkCtxByKey;
 
 type RequiredMiddlewareCtx<TRequires extends readonly string[]> = {
 	[K in TRequires[number]]: K extends keyof FrameworkCtxByKey
@@ -1077,9 +1081,7 @@ type FactoryCtxByScope<
  * @param _path - The route path used to select the matching context type
  * @returns A function that accepts a route configuration for the selected path
  */
-export function createRouteRoot<const TPath extends keyof RegisteredRouteCtxByPath & string>(
-	_path: TPath,
-) {
+export function createRouteRoot<const TPath extends keyof RegisteredRouteCtxByPath>(_path: TPath) {
 	return function routeRoot<
 		const TConfig extends RouteRootConfigForCtx<
 			RegisteredRouteCtxByPath[TPath],

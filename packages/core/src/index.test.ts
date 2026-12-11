@@ -147,7 +147,7 @@ describe("route contracts", () => {
 	it("typechecks local and external deprecation replacements", () => {
 		const responses = {
 			success: { status: 200, schema: z.object({ ok: z.boolean() }) },
-		};
+		} as const;
 
 		createRoute({
 			deprecation: { replacement: "/status" },
