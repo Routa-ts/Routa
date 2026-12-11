@@ -4,7 +4,12 @@ import { createMiddleware, createRoute, createRouteRootFactory } from "./index.j
 import { createLogger } from "./logger.js";
 import { createRequestExecutor, type RuntimeRouteContract } from "./request-execution.js";
 
-const executionOptions = { validateResponses: true, path: "/" };
+const application = (validateResponses: boolean) => ({
+	validateResponses,
+	lifecycleHeaders: undefined,
+	report: undefined,
+});
+const executionOptions = { application: application(true), path: "/" };
 const state = {
 	requestId: "00000000-0000-4000-8000-000000000000",
 	logger: createLogger({ enabled: false }),
@@ -96,7 +101,7 @@ describe("createRequestExecutor", () => {
 			});
 			const execute = createRequestExecutor(contract as unknown as RuntimeRouteContract, {
 				...executionOptions,
-				validateResponses,
+				application: application(validateResponses),
 			});
 			const found = await execute(new Request("http://local/users?found=yes"), {}, state);
 			expect(found.status).toBe(201);

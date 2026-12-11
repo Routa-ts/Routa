@@ -4,7 +4,6 @@ import {
 	isAuthenticationGuard,
 	type RouteAuthentication,
 	routeAuthentication,
-	runtimeAuthentication,
 } from "./authentication.js";
 import type {
 	AnyRouteContract,
@@ -15,8 +14,8 @@ import type {
 	RequestErrorReporter,
 	ResponseValidation,
 } from "./index.js";
-import { createLogger, type RoutaLogger } from "./logger.js";
-import { assertCreatedLogger, requestLoggers } from "./logger-registry.js";
+import type { RoutaLogger } from "./logger.js";
+import { requestLoggers } from "./logger-registry.js";
 import {
 	createRequestExecutor,
 	internalErrorResponse,
@@ -26,16 +25,14 @@ import {
 	type RuntimeRouteContract,
 } from "./request-execution.js";
 import {
-	buildProjectApplication,
 	type CreateProjectApplicationOptions,
+	loadProject,
 	type ProjectApplication,
 	type ProjectModuleLoader,
 } from "./project.js";
-import { type ReportRequestError, requestErrorReporterOf } from "./request-errors.js";
+import type { ReportRequestError } from "./request-errors.js";
 import {
 	acceptedCorrelation,
-	assertCorrelationReadsNoCredential,
-	correlationHeaderOf,
 	loggedMethod,
 	type RequestIdentity,
 	type RequestState,
@@ -55,6 +52,7 @@ import {
 	type RequestServicesDeclaration,
 	type ServiceMapping,
 } from "./services.js";
+import { type SettledOptions, settleOptions } from "./settled-options.js";
 
 export { isBodylessStatus };
 export type { ApplicationServicesDeclaration, RequestServicesDeclaration };
@@ -146,19 +144,20 @@ export async function createApplication(
 	options: CreateApplicationOptions = {},
 ): Promise<RoutaApplication> {
 	const { services: declaration, ...appOptions } = options;
-	const requestLogger = appOptions.logger;
-	if (requestLogger !== undefined) {
-		assertCreatedLogger(
-			requestLogger,
-			"createApplication received",
-			"Omit logger to turn logging off.",
-		);
-	}
-	// Read before the services factory runs, so the factory cannot change the header requests use,
-	// or the reporter.
-	const correlationHeader = correlationHeaderOf(appOptions.correlation);
-	const report = requestErrorReporterOf(appOptions.onRequestError);
-	const logger = requestLogger ?? createLogger({ enabled: false });
+	// Settled before the services factory runs, so the factory cannot change what requests use.
+	const settled = settleOptions(appOptions, {
+		where: "createApplication received",
+		turnOff: "Omit logger to turn logging off.",
+	});
+	return startApplication(routes, settled, declaration);
+}
+
+async function startApplication(
+	routes: readonly HonoRoute[],
+	settled: SettledOptions,
+	declaration: ApplicationServicesDeclaration | undefined,
+): Promise<RoutaApplication> {
+	const { logger } = settled;
 	const scope = createCleanupScope();
 	const services =
 		declaration
@@ -172,7 +171,7 @@ export async function createApplication(
 	let app: Hono;
 
 	try {
-		app = honoApp(routes, appOptions, services, { requestLogger, correlationHeader, report });
+		app = honoApp(routes, settled, services);
 	} catch (error) {
 		await scope.release().catch((cleanupError: unknown) => logCleanupFailure(logger, cleanupError));
 		throw error;
@@ -214,11 +213,13 @@ export async function createApplication(
  *   `src/routa.ts` or a route file and the generated metadata disagree about services, or when
  *   the application services factory fails
  */
-export function createProjectApplication(
+export async function createProjectApplication(
 	load: ProjectModuleLoader,
 	options: CreateProjectApplicationOptions,
 ): Promise<ProjectApplication> {
-	return buildProjectApplication(load, options, createApplication);
+	const { config, logger, routes, settled, services } = await loadProject(load, options);
+	const application = await startApplication(routes, settled, services);
+	return { application, config, logger, routes };
 }
 
 /**
@@ -234,47 +235,22 @@ export function createHonoApp(
 	routes: readonly HonoRoute[],
 	options: CreateHonoAppOptions = {},
 ): Hono {
-	// Read the logger once, so the logger checked here is the one every request uses.
-	const logger = options.logger;
-	if (logger !== undefined) {
-		assertCreatedLogger(logger, "createHonoApp received", "Omit logger to turn logging off.");
-	}
-	return honoApp(routes, options, undefined, {
-		requestLogger: logger,
-		correlationHeader: correlationHeaderOf(options.correlation),
-		report: requestErrorReporterOf(options.onRequestError),
+	const settled = settleOptions(options, {
+		where: "createHonoApp received",
+		turnOff: "Omit logger to turn logging off.",
 	});
+	return honoApp(routes, settled, undefined);
 }
 
-/**
- * The options read once and checked at startup, so a later change to the options cannot replace
- * them: the logger, the correlation header, and the contained `onRequestError`.
- */
-type CheckedOptions = {
-	readonly requestLogger: RoutaLogger | undefined;
-	readonly correlationHeader: string | undefined;
-	readonly report: ReportRequestError | undefined;
-};
-
-/**
- * @param options - Read as given, except for the options `checked` holds
- */
 function honoApp(
 	routes: readonly HonoRoute[],
-	options: Omit<CreateHonoAppOptions, "logger" | "correlation" | "onRequestError">,
+	settled: SettledOptions,
 	services: ServiceMapping | undefined,
-	{ requestLogger, correlationHeader, report }: CheckedOptions,
 ): Hono {
 	const app = new Hono();
 	const methodsByPath = new Map<string, Set<string>>();
-	const routeLogger = requestLogger ?? createLogger({ enabled: false });
-	const validateResponses = shouldValidateResponses(options);
-	const authentication =
-		options.authentication === undefined
-			? undefined
-			: runtimeAuthentication(options.authentication);
-	assertCorrelationReadsNoCredential(correlationHeader, authentication);
-	const requests = identifyRequests(app, routeLogger, correlationHeader, report);
+	const { authentication, correlationHeader, logger } = settled;
+	const requests = identifyRequests(app, logger, correlationHeader, settled.report);
 
 	const registeredRoutes = new Set<string>();
 
@@ -322,9 +298,9 @@ function honoApp(
 			contract,
 			route.path,
 			route.method,
-			options.lifecycleHeaders,
+			settled.lifecycleHeaders,
 			correlationHeader,
-			routeLogger,
+			logger,
 		);
 		assertUniqueOutcomeNames(contract, route.path, method, prepared.authentication);
 		assertReservedContext(contract, routeKey, authentication !== undefined);
@@ -336,8 +312,7 @@ function honoApp(
 
 		const honoMethod = route.method === "head" ? "GET" : method;
 		const executeRoute = createRequestExecutor(contract, {
-			validateResponses,
-			lifecycleHeaders: options.lifecycleHeaders,
+			application: settled,
 			createContext: route.createContext,
 			services,
 			authentication: prepared.authentication,
@@ -346,7 +321,6 @@ function honoApp(
 			route: routeKey,
 			path: route.path,
 			middlewareNames: route.middlewareNames,
-			report,
 		});
 
 		app.on(honoMethod, route.path, async (context, next) => {
@@ -634,12 +608,6 @@ function automaticOptionsHeaders(request: Request, allow: string): Headers {
 	}
 
 	return headers;
-}
-
-function shouldValidateResponses(options: CreateHonoAppOptions): boolean {
-	const policy = options.responseValidation ?? "development";
-	const runtimeMode = options.runtimeMode ?? "dev";
-	return policy === "always" || runtimeMode === "dev";
 }
 
 /**

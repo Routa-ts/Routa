@@ -16,12 +16,7 @@ import type {
 import { type HandlerOutputIssue, InvalidHandlerOutputError } from "./handler-output-error.js";
 import type { RoutaLogger } from "./logger.js";
 import type { FrameworkEvent } from "./logger-registry.js";
-import {
-	type ReportRequestError,
-	requestErrorCode,
-	thrownValue,
-	wrapThrown,
-} from "./request-errors.js";
+import { requestErrorCode, thrownValue, wrapThrown } from "./request-errors.js";
 import { loggedMethod, type RequestIdentity, type RequestState } from "./request-identity.js";
 import {
 	type CookieEntry,
@@ -29,6 +24,7 @@ import {
 	resolveCookieEffects,
 	serializeCookieEffect,
 } from "./response-cookies.js";
+import type { SettledOptions } from "./settled-options.js";
 import { lifecycleHeaders, resolveHeaders, serializeHeaders } from "./response-headers.js";
 import {
 	type CleanupScope,
@@ -94,8 +90,8 @@ type RuntimeMiddlewareContract = Omit<MiddlewareContract, "requiresServices"> & 
 };
 
 type RequestExecutorOptions = {
-	validateResponses: boolean;
-	lifecycleHeaders?: boolean | undefined;
+	/** The application's settled options this route reads. */
+	application: Pick<SettledOptions, "validateResponses" | "lifecycleHeaders" | "report">;
 	createContext?: (() => unknown | Promise<unknown>) | undefined;
 	/** The application instance's services, exposed as `ctx.services`. */
 	services?: ServiceMapping | undefined;
@@ -112,8 +108,6 @@ type RequestExecutorOptions = {
 	route?: string | undefined;
 	/** The route's path pattern, which framework events log instead of the request's path. */
 	path: string;
-	/** The application's `onRequestError`, already contained so it cannot affect the request. */
-	report?: ReportRequestError | undefined;
 	/** Names each middleware in messages, such as `withCache`, in chain order. */
 	middlewareNames?: readonly string[] | undefined;
 };
@@ -163,11 +157,14 @@ export function createRequestExecutor(
 	): Promise<Response> => {
 		// Reading the deprecation can run application getters; it prepares the response.
 		const lifecycle = failures.sync("response", () =>
-			lifecycleHeaders(contract.deprecation, options.lifecycleHeaders),
+			lifecycleHeaders(contract.deprecation, options.application.lifecycleHeaders),
 		);
 		const select = (produced: ProducedResult) =>
 			failures.sync("response", () =>
-				finalizeResponse(validateResult(produced, options.validateResponses), lifecycle),
+				finalizeResponse(
+					validateResult(produced, options.application.validateResponses),
+					lifecycle,
+				),
 			);
 		// Credentials resolve before negotiation, input, and middleware, so a request presenting an
 		// invalid credential fails the same way whatever else it gets wrong.
@@ -259,7 +256,7 @@ export function createRequestExecutor(
 					// A failing logger must not skip reporting or cleanup, or replace the error response.
 				}
 
-				options.report?.(thrown, diagnostic);
+				options.application.report?.(thrown, diagnostic);
 			}
 		} finally {
 			for (const scope of constructed.reverse()) {

@@ -1127,6 +1127,10 @@ const response = await app.fetch(new Request("http://localhost/time"));
 await app.dispose();
 ```
 
+It reads every other option once, before the factory runs, so the factory cannot change what
+requests use. It checks the logger, `correlation`, `onRequestError`, and `authentication` at that
+point, so an invalid one rejects without constructing any service.
+
 It rejects with the factory's error after running the factory's registered cleanup, with a
 `TypeError` when the returned names differ from `services.names`, and with any
 `createHonoApp` registration error after releasing the services.
