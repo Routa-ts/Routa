@@ -240,7 +240,10 @@ export function localBinding(
 				parser,
 				new Set(seen),
 			).find((item) => item.exportedName === importedName);
-		return found || { file, name };
+		const specifier = statement.moduleSpecifier.text;
+		// Keep the package an import names, so a barrel that imports then exports a binding
+		// reports it like a direct re-export does.
+		return found || { file, name, ...(isPackageSpecifier(specifier) && { package: specifier }) };
 	}
 
 	return { file, name };

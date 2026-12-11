@@ -1402,6 +1402,23 @@ import { ItemHeaders, NewItem, Search } from "../../schemas/shared.js";`,
 		});
 	});
 
+	it("names the package behind an imported then exported schema", () => {
+		const cwd = project({
+			"src/routes/orders/schemas.ts":
+				'import { Order } from "@orders/domain";\n\nexport { Order };\n',
+			"src/routes/orders/route.ts": routeFile("/orders", {
+				imports: 'import { Order } from "./schemas.js";',
+				responses: "ok: { status: 200, schema: Order }",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.file, item.message])).toContainEqual([
+			"src/routes/orders/route.ts",
+			`Schema Order is imported from "./schemas.js", which re-exports it from "@orders/domain", a package or path alias. Routa follows only relative imports to this project's source: Order`,
+		]);
+	});
+
 	it("names the workspace package behind a re-exported schema and imported middleware", () => {
 		const cwd = project({
 			"src/routes/orders/schemas.ts": 'export { Order } from "@orders/domain";\n',
