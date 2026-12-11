@@ -17,7 +17,7 @@ import { type AuthenticationMetadata, operationOutcomes } from "./authentication
 import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
-import { outcomeEntries, packageSource } from "./declarations.js";
+import { type OutcomeEntry, outcomeEntries, packageSource } from "./declarations.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
@@ -1083,6 +1083,67 @@ class SchemaProjector {
 	}
 
 	/**
+	 * The status of an outcome entry Routa can read, or `undefined` after reporting why it cannot:
+	 * a name it cannot follow to a const object, a status that is not a number literal, or a
+	 * spread or computed key in the object.
+	 */
+	private readableStatus(
+		entry: OutcomeEntry,
+		kind: "route" | "middleware",
+		context: Context,
+		outcomeContext: Context,
+	): number | undefined {
+		const { outcome, property: response } = entry;
+		const file = context.source.file;
+		const status = outcome && numericLiteral(propertyValue(outcome, "status"));
+		const label = kind === "route" ? "route outcome" : "middleware reject";
+		const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
+
+		if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
+			const specifier = packageSource(this.cwd, file, entry.reference, this.parser);
+			this.unsupported(
+				response,
+				context,
+				specifier
+					? `${label} "${entry.name}" is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`
+					: `${label} "${entry.name}" refers to ${entry.reference}, which is not a const object literal Routa can read`,
+				suggestion,
+			);
+			return undefined;
+		}
+
+		if (outcome && status === undefined && entry.name !== undefined) {
+			this.unsupported(
+				response,
+				context,
+				`${label} "${entry.name}" needs a number literal status, such as status: 404${entry.file === file ? "" : `, in ${entry.file}`}`,
+				suggestion,
+			);
+			return undefined;
+		}
+
+		if (
+			!outcome
+			|| status === undefined
+			|| outcome.properties.some(
+				(property) =>
+					(!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property))
+					|| ts.isComputedPropertyName(property.name),
+			)
+		) {
+			this.unsupported(
+				outcome && entry.file !== file ? outcome : response,
+				outcome ? outcomeContext : context,
+				`${label}s need static status and schema properties without spreads or computed keys`,
+				suggestion,
+			);
+			return undefined;
+		}
+
+		return status;
+	}
+
+	/**
 	 * Reads a record of named outcomes: a route's `responses`, or a middleware's `rejects` when
 	 * `middleware` names it. Both follow the same declaration rules, so a reject gets every check
 	 * a route outcome gets.
@@ -1116,48 +1177,9 @@ class SchemaProjector {
 			// A shared outcome's schema, headers, and cookies resolve in the file that declares it.
 			const outcomeContext: Context =
 				entry.file === source.file ? context : { ...context, source: this.source(entry.file) };
-			const status = outcome && numericLiteral(propertyValue(outcome, "status"));
-			const label = kind === "route" ? "route outcome" : "middleware reject";
-			const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
+			const status = this.readableStatus(entry, kind, context, outcomeContext);
 
-			if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
-				const specifier = packageSource(this.cwd, source.file, entry.reference, this.parser);
-				this.unsupported(
-					response,
-					context,
-					specifier
-						? `${label} "${entry.name}" is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`
-						: `${label} "${entry.name}" refers to ${entry.reference}, which is not a const object literal Routa can read`,
-					suggestion,
-				);
-				continue;
-			}
-
-			if (outcome && status === undefined && entry.name !== undefined) {
-				this.unsupported(
-					response,
-					context,
-					`${label} "${entry.name}" needs a number literal status, such as status: 404${entry.file === source.file ? "" : `, in ${entry.file}`}`,
-					suggestion,
-				);
-				continue;
-			}
-
-			if (
-				!outcome
-				|| status === undefined
-				|| outcome.properties.some(
-					(property) =>
-						(!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property))
-						|| ts.isComputedPropertyName(property.name),
-				)
-			) {
-				this.unsupported(
-					outcome && entry.file !== source.file ? outcome : response,
-					outcome ? outcomeContext : context,
-					`${label}s need static status and schema properties without spreads or computed keys`,
-					suggestion,
-				);
+			if (!outcome || status === undefined) {
 				continue;
 			}
 
