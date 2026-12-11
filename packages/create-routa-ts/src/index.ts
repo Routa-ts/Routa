@@ -393,7 +393,8 @@ function pnpmPackagePatterns(yaml: string): string[] {
 	const end = body.findIndex((line) => /^\S/.test(line) && !line.startsWith("#"));
 
 	return (end < 0 ? body : body.slice(0, end)).flatMap((line) => {
-		const item = /^\s+-\s*(['"]?)(.+?)\1\s*(#.*)?$/.exec(line);
+		// A comment needs whitespace before its #, so apps/api#archive stays one pattern.
+		const item = /^\s+-\s*(['"]?)(.+?)\1(\s+#.*)?\s*$/.exec(line);
 		return item?.[2] ? [item[2]] : [];
 	});
 }
