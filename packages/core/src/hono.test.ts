@@ -121,6 +121,61 @@ describe("createHonoApp", () => {
 		expect((await app.request("/c", { method: "POST" })).status).toBe(405);
 	});
 
+	it("orders mixed-depth paths the same way whatever unrelated routes exist", async () => {
+		const named = (name: string) =>
+			createRoute({
+				responses: { success: { status: 200, schema: z.object({ route: z.string() }) } },
+				run: () => ({ type: "success", data: { route: name } }),
+			});
+		const routes = [
+			{ method: "get" as const, path: "/a/:id/a", contract: named("a-id-a") },
+			{ method: "get" as const, path: "/b/a/b", contract: named("b-a-b") },
+			{ method: "get" as const, path: "/b", contract: named("b") },
+			{ method: "get" as const, path: "/a/:id/:tail", contract: named("a-id-tail") },
+		];
+		const orders = (items: typeof routes): (typeof routes)[] =>
+			items.length <= 1
+				? [items]
+				: items.flatMap((item, index) =>
+						orders([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [
+							item,
+							...rest,
+						]),
+					);
+
+		const head = createRoute({
+			responses: { success: { status: 204 } },
+			run: () => ({ type: "success" }),
+		});
+
+		// Explicit HEAD contracts add routes that sort beside each GET, which exposed the cycle.
+		for (const order of orders(routes)) {
+			const withHead = order.flatMap((route) => [
+				route,
+				{ method: "head" as const, path: route.path, contract: head },
+			]);
+			const response = await createHonoApp(withHead).request("/a/x/a");
+			await expect(response.json()).resolves.toEqual({ route: "a-id-a" });
+		}
+	});
+
+	it("answers every method of same-shape dynamic paths before their 405", async () => {
+		const ok = createRoute({
+			responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+			run: () => ({ type: "success", data: { ok: true } }),
+		});
+		const app = createHonoApp([
+			{ method: "get", path: "/:slug", contract: ok },
+			{ method: "post", path: "/:id", contract: ok },
+		]);
+
+		expect((await app.request("/x")).status).toBe(200);
+		expect((await app.request("/x", { method: "POST" })).status).toBe(200);
+		const put = await app.request("/x", { method: "PUT" });
+		expect(put.status).toBe(405);
+		expect(put.headers.get("allow")).toBe("GET, HEAD, OPTIONS, POST");
+	});
+
 	it("prefers an explicit HEAD contract over Hono's GET fallback", async () => {
 		const app = createHonoApp([
 			{

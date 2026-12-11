@@ -248,7 +248,7 @@ function honoApp(
 	services: ServiceMapping | undefined,
 ): Hono {
 	const app = new Hono();
-	const methodsByPath = new Map<string, Set<string>>();
+	const methodsByShape = new Map<string, Set<string>>();
 	const { authentication, correlationHeader, logger } = settled;
 	const requests = identifyRequests(app, logger, correlationHeader, settled.report);
 
@@ -264,20 +264,20 @@ function honoApp(
 
 	// Hono answers with the first registered route that matches, so register in precedence
 	// order: at the first segment where two paths differ in kind, the static one goes first.
-	// Within a path, Hono dispatches HEAD through its GET router, so explicit HEAD contracts
-	// go first as guarded GET handlers that win without intercepting real GETs.
+	// Paths with the same shape, such as /:slug and /:id, match the same requests, so they stay
+	// together. Within a shape, Hono dispatches HEAD through its GET router, so explicit HEAD
+	// contracts go first as guarded GET handlers that win without intercepting real GETs.
 	const registrationRoutes = routes
-		.map((route, index) => ({ route, index }))
+		.map((route, index) => ({ route, index, shape: pathShape(route.path) }))
 		.sort(
 			(left, right) =>
-				comparePathPrecedence(left.route.path, right.route.path)
-				|| Number(left.route.path > right.route.path) - Number(left.route.path < right.route.path)
+				compareShapes(left.shape, right.shape)
+				|| compareText(left.route.path, right.route.path)
 				|| Number(right.route.method === "head") - Number(left.route.method === "head")
 				|| left.index - right.index,
-		)
-		.map(({ route }) => route);
+		);
 
-	for (const [position, route] of registrationRoutes.entries()) {
+	for (const [position, { route, shape }] of registrationRoutes.entries()) {
 		const method = route.method.toUpperCase();
 		const routeKey = `${method} ${route.path}`;
 		const declared = route.contract as RuntimeRouteContract;
@@ -314,9 +314,9 @@ function honoApp(
 		assertReservedContext(contract, routeKey, authentication !== undefined);
 		assertRouteServices(route, routeKey, services);
 
-		const methods = methodsByPath.get(route.path) ?? new Set<string>();
+		const methods = methodsByShape.get(shape) ?? new Set<string>();
 		methods.add(method);
-		methodsByPath.set(route.path, methods);
+		methodsByShape.set(shape, methods);
 
 		const honoMethod = route.method === "head" ? "GET" : method;
 		const executeRoute = createRequestExecutor(contract, {
@@ -341,9 +341,9 @@ function honoApp(
 			);
 		});
 
-		// A path's OPTIONS and 405 answers follow its routes, so a request for a static path
-		// with an undeclared method stops there instead of reaching a dynamic path after it.
-		if (registrationRoutes[position + 1]?.path !== route.path) {
+		// A shape's OPTIONS and 405 answers follow all of its routes, so a request for a static
+		// path with an undeclared method stops there instead of reaching a dynamic path after it.
+		if (registrationRoutes[position + 1]?.shape !== shape) {
 			registerPathFallbacks(route.path, methods);
 		}
 	}
@@ -862,22 +862,34 @@ function assertUniqueOutcomeNames(
 	}
 }
 
+/** A path with every parameter name removed: `/users/:id` and `/users/:userId` share `/users/:`. */
+function pathShape(path: string): string {
+	return path
+		.split("/")
+		.map((segment) => (segment.startsWith(":") ? ":" : segment))
+		.join("/");
+}
+
 /**
- * Orders two route paths so the one with a static segment where the other has a parameter
- * comes first. Paths that never differ in segment kind keep their order.
+ * Orders path shapes so the one with a static segment where the other has a parameter comes
+ * first. Shapes that agree segment by segment put the shorter first, then compare as text, so
+ * the order is total and the same whatever other routes exist.
  */
-function comparePathPrecedence(left: string, right: string): number {
+function compareShapes(left: string, right: string): number {
 	const leftSegments = left.split("/");
 	const rightSegments = right.split("/");
 
 	for (let index = 0; index < Math.min(leftSegments.length, rightSegments.length); index++) {
-		const difference =
-			Number(leftSegments[index]?.startsWith(":")) - Number(rightSegments[index]?.startsWith(":"));
+		const difference = Number(leftSegments[index] === ":") - Number(rightSegments[index] === ":");
 
 		if (difference !== 0) {
 			return difference;
 		}
 	}
 
-	return 0;
+	return leftSegments.length - rightSegments.length || compareText(left, right);
+}
+
+function compareText(left: string, right: string): number {
+	return Number(left > right) - Number(left < right);
 }
