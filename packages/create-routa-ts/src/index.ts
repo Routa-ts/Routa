@@ -369,28 +369,7 @@ function workspacePatterns(directory: string): string[] | undefined {
 	const pnpm = join(directory, "pnpm-workspace.yaml");
 
 	if (existsSync(pnpm)) {
-		const lines = readFileSync(pnpm, "utf8").split(/\r?\n/);
-		const start = lines.findIndex((line) => /^packages:\s*$/.test(line));
-		const patterns: string[] = [];
-
-		// The list runs until the next top-level key; blank and comment lines can sit inside it.
-		for (const line of start < 0 ? [] : lines.slice(start + 1)) {
-			if (/^\s*(#.*)?$/.test(line)) {
-				continue;
-			}
-
-			if (!/^\s/.test(line)) {
-				break;
-			}
-
-			const item = /^\s+-\s*(['"]?)(.+?)\1\s*(#.*)?$/.exec(line);
-
-			if (item) {
-				patterns.push(item[2] ?? "");
-			}
-		}
-
-		return patterns;
+		return pnpmPackagePatterns(readFileSync(pnpm, "utf8"));
 	}
 
 	try {
@@ -401,6 +380,22 @@ function workspacePatterns(directory: string): string[] | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * Reads the `packages` list of a `pnpm-workspace.yaml`. The list runs until the next top-level
+ * key; blank and comment lines can sit inside it.
+ */
+function pnpmPackagePatterns(yaml: string): string[] {
+	const lines = yaml.split(/\r?\n/);
+	const start = lines.findIndex((line) => /^packages:\s*$/.test(line));
+	const body = start < 0 ? [] : lines.slice(start + 1);
+	const end = body.findIndex((line) => /^\S/.test(line) && !line.startsWith("#"));
+
+	return (end < 0 ? body : body.slice(0, end)).flatMap((line) => {
+		const item = /^\s+-\s*(['"]?)(.+?)\1\s*(#.*)?$/.exec(line);
+		return item?.[2] ? [item[2]] : [];
+	});
 }
 
 /** Whether workspace patterns, with `!` exclusions, include a folder relative to the root. */
