@@ -68,6 +68,30 @@ function usage(command: string): string {
 }
 
 /**
+ * Prints usage for `--help` or `-h`, or reports the first unknown option, before anything is
+ * written.
+ *
+ * @returns The exit code when the arguments end the command, or `undefined` to continue
+ */
+function helpOrUnknownOption(argv: readonly string[], command: string, ui: Ui): number | undefined {
+	if (argv.includes("--help") || argv.includes("-h")) {
+		process.stdout.write(usage(command));
+		return 0;
+	}
+
+	const unknown = argv.find((item) => item.startsWith("-") && !knownFlags.has(item));
+
+	if (unknown) {
+		process.stderr.write(
+			`${ui.error("Error:")} Unknown option "${unknown}". Run ${command} --help for the options.\n`,
+		);
+		return 1;
+	}
+
+	return undefined;
+}
+
+/**
  * Creates a new Routa app from the provided command-line arguments.
  *
  * @param argv - Command-line arguments to parse
@@ -82,19 +106,10 @@ export async function runCreate(
 	command = "create-routa-ts",
 ): Promise<number> {
 	const ui = createUi(shouldUseColor());
+	const handled = helpOrUnknownOption(argv, command, ui);
 
-	if (argv.includes("--help") || argv.includes("-h")) {
-		process.stdout.write(usage(command));
-		return 0;
-	}
-
-	const unknown = argv.find((item) => item.startsWith("-") && !knownFlags.has(item));
-
-	if (unknown) {
-		process.stderr.write(
-			`${ui.error("Error:")} Unknown option "${unknown}". Run ${command} --help for the options.\n`,
-		);
-		return 1;
+	if (handled !== undefined) {
+		return handled;
 	}
 
 	try {
