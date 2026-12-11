@@ -323,27 +323,11 @@ export function namedImportMap(
 ): Map<string, { file: string; name: string }> {
 	const imports = new Map<string, { file: string; name: string }>();
 
-	for (const statement of sourceFile.statements) {
-		if (
-			!ts.isImportDeclaration(statement)
-			|| !ts.isStringLiteral(statement.moduleSpecifier)
-			|| !statement.importClause?.namedBindings
-			|| !ts.isNamedImports(statement.importClause.namedBindings)
-		) {
-			continue;
-		}
+	for (const { local, imported, specifier } of namedImports(sourceFile)) {
+		const target = resolveImportFile(cwd, file, specifier);
 
-		const sourceFile = resolveImportFile(cwd, file, statement.moduleSpecifier.text);
-
-		if (!sourceFile) {
-			continue;
-		}
-
-		for (const specifier of statement.importClause.namedBindings.elements) {
-			imports.set(specifier.name.text, {
-				file: sourceFile,
-				name: specifier.propertyName?.text ?? specifier.name.text,
-			});
+		if (target) {
+			imports.set(local, { file: target, name: imported });
 		}
 	}
 
@@ -365,41 +349,42 @@ export function packageSource(
 	name: string,
 	parser: ts.SourceFileParser,
 ): string | undefined {
-	for (const statement of parseTypeScriptFile(join(cwd, file), parser).statements) {
-		if (
-			!ts.isImportDeclaration(statement)
-			|| !ts.isStringLiteral(statement.moduleSpecifier)
-			|| !statement.importClause?.namedBindings
-			|| !ts.isNamedImports(statement.importClause.namedBindings)
-		) {
-			continue;
-		}
+	const found = namedImports(parseTypeScriptFile(join(cwd, file), parser)).find(
+		(item) => item.local === name,
+	);
 
-		const element = statement.importClause.namedBindings.elements.find(
-			(item) => item.name.text === name,
-		);
-
-		if (!element) {
-			continue;
-		}
-
-		const specifier = statement.moduleSpecifier.text;
-
-		if (isPackageSpecifier(specifier)) {
-			return specifier;
-		}
-
-		const target = resolveImportFile(cwd, file, specifier);
-		const imported = element.propertyName?.text ?? name;
-
-		return target
-			? moduleExports(cwd, target, parseTypeScriptFile(join(cwd, target), parser), parser).find(
-					(item) => item.exportedName === imported,
-				)?.package
-			: undefined;
+	if (!found) {
+		return undefined;
 	}
 
-	return undefined;
+	if (isPackageSpecifier(found.specifier)) {
+		return found.specifier;
+	}
+
+	const target = resolveImportFile(cwd, file, found.specifier);
+	return target
+		? moduleExports(cwd, target, parseTypeScriptFile(join(cwd, target), parser), parser).find(
+				(item) => item.exportedName === found.imported,
+			)?.package
+		: undefined;
+}
+
+/** A module's named imports: each local name, the name it imports, and the module specifier. */
+function namedImports(
+	sourceFile: ts.SourceFile,
+): Array<{ local: string; imported: string; specifier: string }> {
+	return sourceFile.statements.flatMap((statement) =>
+		ts.isImportDeclaration(statement)
+		&& ts.isStringLiteral(statement.moduleSpecifier)
+		&& statement.importClause?.namedBindings
+		&& ts.isNamedImports(statement.importClause.namedBindings)
+			? statement.importClause.namedBindings.elements.map((element) => ({
+					local: element.name.text,
+					imported: element.propertyName?.text ?? element.name.text,
+					specifier: (statement.moduleSpecifier as ts.StringLiteral).text,
+				}))
+			: [],
+	);
 }
 
 function isPackageSpecifier(specifier: string): boolean {
