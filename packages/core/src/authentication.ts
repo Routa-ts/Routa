@@ -1,3 +1,11 @@
+import {
+	authenticationOutcomes,
+	challengeSchemes,
+	isRealm,
+	isSchemeName,
+	operationAuthenticationOutcomes,
+	type AuthenticationOutcomeName,
+} from "@routa-ts/contract-rules";
 import { z } from "zod";
 import type { MiddlewareContract, Register } from "./index.js";
 import type { RoutaLogger } from "./logger.js";
@@ -363,9 +371,9 @@ type SchemeKind = CredentialScheme["kind"];
 
 /** Each kind's constructor, and the auth-scheme its challenges name: for custom, the scheme name. */
 const kinds: Record<SchemeKind, { readonly call: string; readonly challenge?: string }> = {
-	bearer: { call: "bearer()", challenge: "Bearer" },
-	apiKey: { call: "apiKey()", challenge: "ApiKey" },
-	sessionCookie: { call: "sessionCookie()", challenge: "Session" },
+	bearer: { call: "bearer()", challenge: challengeSchemes.bearer },
+	apiKey: { call: "apiKey()", challenge: challengeSchemes.apiKey },
+	sessionCookie: { call: "sessionCookie()", challenge: challengeSchemes.sessionCookie },
 	custom: { call: "custom()" },
 };
 
@@ -474,9 +482,6 @@ function isTokenName(value: unknown): value is string {
 	return typeof value === "string" && tokenNamePattern.test(value);
 }
 
-/** Printable ASCII without `"` or `\`, so a realm never needs escaping in a quoted string. */
-const realmPattern = /^[\x20\x21\x23-\x5b\x5d-\x7e]+$/;
-
 /** Why a challenge override is invalid, or `undefined`. `routa check` reports the same rules. */
 function challengeProblem(challenge: unknown, kind: SchemeKind): string | undefined {
 	if (challenge === undefined) {
@@ -502,7 +507,7 @@ function challengeProblem(challenge: unknown, kind: SchemeKind): string | undefi
 		return 'challenge scheme must be an HTTP auth-scheme, such as "Basic".';
 	}
 
-	if (realm !== undefined && (typeof realm !== "string" || !realmPattern.test(realm))) {
+	if (realm !== undefined && (typeof realm !== "string" || !isRealm(realm))) {
 		return 'challenge realm must be a non-empty string of printable ASCII without " or \\.';
 	}
 
@@ -591,66 +596,61 @@ function openapiProblem(openapi: unknown, transport: CustomTransport): string | 
 	return undefined;
 }
 
+const { authenticationFailed, authenticationRequired, ambiguousCredentials } =
+	authenticationOutcomes;
+
+/** The problem body of an authentication outcome. */
+function problemBody<
+	const TType extends string,
+	const TTitle extends string,
+	const TStatus extends number,
+>({ type, title, status }: { type: TType; title: TTitle; status: TStatus }) {
+	return { type, title, status } as const;
+}
+
+/**
+ * The schema of an authentication outcome's problem body. Each field has its own type parameter,
+ * so the schema keeps the literal `type`, `title`, and `status` the public outcome types expose.
+ */
+function problemSchema<
+	const TType extends string,
+	const TTitle extends string,
+	const TStatus extends number,
+>({ type, title, status }: { type: TType; title: TTitle; status: TStatus }) {
+	return z.object({ type: z.literal(type), title: z.literal(title), status: z.literal(status) });
+}
+
 const challengeHeaders = z.object({ "www-authenticate": z.string() });
 
 /** The outcome `requireAuth` returns when a protected operation receives no credential. */
 export const authenticationRequiredOutcome = {
-	status: 401,
-	description: "Authentication is required: the request presented no credential.",
-	schema: z.object({
-		type: z.literal("https://routa-ts.dev/problems/authentication-required"),
-		title: z.literal("Authentication required"),
-		status: z.literal(401),
-	}),
+	status: authenticationRequired.status,
+	description: authenticationRequired.description,
+	schema: problemSchema(authenticationRequired),
 	headers: challengeHeaders,
 } as const;
 
 /** The outcome Routa returns for a presented credential that is malformed, unsupported, or rejected. */
 export const authenticationFailedOutcome = {
-	status: 401,
-	description:
-		"Authentication failed: the request presented a credential that is malformed, unsupported, or rejected.",
-	schema: z.object({
-		type: z.literal("https://routa-ts.dev/problems/authentication-failed"),
-		title: z.literal("Authentication failed"),
-		status: z.literal(401),
-	}),
+	status: authenticationFailed.status,
+	description: authenticationFailed.description,
+	schema: problemSchema(authenticationFailed),
 	headers: challengeHeaders,
-} as const;
-
-const authenticationRequiredBody = {
-	type: "https://routa-ts.dev/problems/authentication-required",
-	title: "Authentication required",
-	status: 401,
-} as const;
-
-const authenticationFailedBody = {
-	type: "https://routa-ts.dev/problems/authentication-failed",
-	title: "Authentication failed",
-	status: 401,
 } as const;
 
 /**
  * The outcome Routa returns, when `multipleCredentials` is `"reject"`, for a request presenting
- * credentials of more than one scheme the operation accepts. No challenge applies: the client
- * holds credentials and must send one.
+ * credentials of more than one scheme the operation accepts.
  */
 export const ambiguousCredentialsOutcome = {
-	status: 400,
-	description:
-		"Ambiguous credentials: the request presented credentials of more than one scheme the operation accepts.",
-	schema: z.object({
-		type: z.literal("https://routa-ts.dev/problems/ambiguous-credentials"),
-		title: z.literal("Ambiguous credentials"),
-		status: z.literal(400),
-	}),
+	status: ambiguousCredentials.status,
+	description: ambiguousCredentials.description,
+	schema: problemSchema(ambiguousCredentials),
 } as const;
 
-const ambiguousCredentialsBody = {
-	type: "https://routa-ts.dev/problems/ambiguous-credentials",
-	title: "Ambiguous credentials",
-	status: 400,
-} as const;
+const authenticationRequiredBody = problemBody(authenticationRequired);
+const authenticationFailedBody = problemBody(authenticationFailed);
+const ambiguousCredentialsBody = problemBody(ambiguousCredentials);
 
 type RegisteredSchemeName = Register extends { authentication: { schemes: infer TName } }
 	? TName & string
@@ -794,11 +794,6 @@ export type RuntimeAuthentication = {
 	readonly multipleCredentials: "priority" | "reject";
 };
 
-/** Scheme names are OpenAPI security scheme keys, so they follow the component key rule. */
-// A leading letter also keeps names out of JavaScript's integer-key ordering, so scheme order is
-// the same in source, at runtime, and in generated metadata.
-const schemeNamePattern = /^[a-zA-Z][a-zA-Z0-9.\-_]*$/;
-
 /**
  * Validates an `authentication` configuration before the application serves traffic.
  * TypeScript and `routa check` report the same rules earlier; this keeps hand-built configs honest.
@@ -838,7 +833,7 @@ export function runtimeAuthentication(config: unknown): RuntimeAuthentication {
 		const scheme = (isRecord(value) ? value : {}) as Record<string, unknown>;
 		const kind = scheme.kind as SchemeKind;
 
-		if (!schemeNamePattern.test(name)) {
+		if (!isSchemeName(name)) {
 			fail(
 				`scheme name "${name}" must start with a letter and use only letters, digits, ".", "-", and "_".`,
 			);
@@ -1032,6 +1027,8 @@ function prioritized(
 export type RouteAuthentication = {
 	readonly authentication: RuntimeAuthentication;
 	readonly allowed: readonly RuntimeScheme[];
+	/** The authentication outcomes Routa owns on the route. */
+	readonly outcomes: readonly AuthenticationOutcomeName[];
 };
 
 /**
@@ -1090,7 +1087,17 @@ export function routeAuthentication<TItem extends object>(
 		throw new Error(`requireAuth() guards on ${label} allow no scheme in common.`);
 	}
 
-	const route: RouteAuthentication = Object.freeze({ authentication, allowed });
+	const route: RouteAuthentication = Object.freeze({
+		authentication,
+		allowed,
+		outcomes: Object.freeze(
+			operationAuthenticationOutcomes({
+				guarded: guarded.length > 0,
+				multipleCredentials: authentication.multipleCredentials,
+				allowedSchemes: allowed.length,
+			}),
+		),
+	});
 
 	return {
 		middleware:
@@ -1104,14 +1111,6 @@ export function routeAuthentication<TItem extends object>(
 					}),
 		authentication: route,
 	};
-}
-
-/**
- * Whether an operation can answer `ambiguousCredentials`: strict multiple-credential mode, and
- * more than one scheme the operation accepts.
- */
-export function rejectsAmbiguousCredentials(route: RouteAuthentication): boolean {
-	return route.authentication.multipleCredentials === "reject" && route.allowed.length > 1;
 }
 
 /**

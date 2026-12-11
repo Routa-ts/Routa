@@ -1,5 +1,13 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import {
+	type AuthenticationOutcomeName,
+	authenticationOutcomes,
+	challengeSchemes,
+	isRealm,
+	isSchemeName,
+	operationAuthenticationOutcomes,
+} from "@routa-ts/contract-rules";
 import { coreCall, coreExportName, objectLiteral, propertyName, unwrapExpression } from "./ast.js";
 import { boundDeclaration, localBinding, type ModuleExport } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata } from "./project.js";
@@ -53,20 +61,6 @@ export type AuthenticationRequirementMetadata = {
 };
 
 const configFile = "src/routa.ts";
-/** Scheme names are OpenAPI security scheme keys, so they follow the component key rule. */
-// A leading letter also keeps names out of JavaScript's integer-key ordering, so scheme order is
-// the same in source, at runtime, and in generated metadata.
-const schemeNamePattern = /^[a-zA-Z][a-zA-Z0-9.\-_]*$/;
-/** Printable ASCII without `"` or `\`, as `bearer()` checks at runtime. */
-const realmPattern = /^[\x20\x21\x23-\x5b\x5d-\x7e]+$/;
-
-export const authenticationRequiredDescription =
-	"Authentication is required: the request presented no credential.";
-export const authenticationFailedDescription =
-	"Authentication failed: the request presented a credential that is malformed, unsupported, or rejected.";
-export const ambiguousCredentialsDescription =
-	"Ambiguous credentials: the request presented credentials of more than one scheme the operation accepts.";
-
 /** RFC 9110 `token`, the grammar of header names and, in RFC 6265, of cookie names. */
 const tokenNamePattern = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
 
@@ -74,9 +68,9 @@ type SchemeKind = AuthenticationSchemeMetadata["kind"];
 
 /** Each kind's constructor, and the auth-scheme its challenges name: for custom, the scheme name. */
 const kinds: Record<SchemeKind, { call: string; challenge?: string; article: string }> = {
-	bearer: { call: "bearer", challenge: "Bearer", article: "A" },
-	apiKey: { call: "apiKey", challenge: "ApiKey", article: "An" },
-	sessionCookie: { call: "sessionCookie", challenge: "Session", article: "A" },
+	bearer: { call: "bearer", challenge: challengeSchemes.bearer, article: "A" },
+	apiKey: { call: "apiKey", challenge: challengeSchemes.apiKey, article: "An" },
+	sessionCookie: { call: "sessionCookie", challenge: challengeSchemes.sessionCookie, article: "A" },
 	custom: { call: "custom", article: "A" },
 };
 
@@ -166,7 +160,7 @@ export function applicationAuthentication(
 		const name = propertyName(member.name) as string;
 		names.push(name);
 
-		if (!schemeNamePattern.test(name)) {
+		if (!isSchemeName(name)) {
 			report(
 				"ROUTA_AUTH_CONFIG_INVALID",
 				`Authentication scheme name "${name}" must start with a letter and use only letters, digits, ".", "-", and "_".`,
@@ -934,7 +928,7 @@ function schemeChallenge(
 			return { problem: "declares a challenge scheme that is not an HTTP auth-scheme." };
 		}
 
-		if (key === "realm" && !realmPattern.test(value)) {
+		if (key === "realm" && !isRealm(value)) {
 			return {
 				problem:
 					'declares a challenge realm that is empty or has a character outside printable ASCII, " or \\.',
@@ -1014,8 +1008,8 @@ export function requireAuthMiddleware(
 		rejects: [
 			{
 				type: "authenticationRequired",
-				status: 401,
-				description: authenticationRequiredDescription,
+				status: authenticationOutcomes.authenticationRequired.status,
+				description: authenticationOutcomes.authenticationRequired.description,
 			},
 		],
 		security: [],
@@ -1260,17 +1254,20 @@ export function allowedSchemes(
 }
 
 /**
- * Whether an operation can answer `ambiguousCredentials`: strict multiple-credential mode, and
- * more than one scheme the operation accepts.
+ * The authentication outcomes Routa owns on an operation, or none without application
+ * authentication. Route metadata, the routes command, and OpenAPI all read them from here.
  */
-export function rejectsAmbiguousCredentials(
+export function operationOutcomes(
 	chain: readonly MiddlewareMetadata[],
 	authentication: AuthenticationMetadata | undefined,
-): boolean {
-	return (
-		authentication?.multipleCredentials === "reject"
-		&& allowedSchemes(chain, authentication).length > 1
-	);
+): AuthenticationOutcomeName[] {
+	return authentication
+		? operationAuthenticationOutcomes({
+				guarded: chain.some((item) => item.authentication),
+				multipleCredentials: authentication.multipleCredentials,
+				allowedSchemes: allowedSchemes(chain, authentication).length,
+			})
+		: [];
 }
 
 /**

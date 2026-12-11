@@ -13,5 +13,14 @@ export {
 	requestIdHeader,
 	reservedResponseHeaders,
 } from "./headers.js";
+export {
+	type AuthenticationOutcomeName,
+	authenticationOutcomes,
+	challengeSchemes,
+	isRealm,
+	isSchemeName,
+	type OperationAuthentication,
+	operationAuthenticationOutcomes,
+} from "./authentication.js";
 export { reservedAuthContext, reservedContext, type ReservedContextKey } from "./context.js";
 export { requestErrorCodes, requestErrorStages } from "./request-errors.js";

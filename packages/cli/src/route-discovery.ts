@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { type AuthenticationMetadata, rejectsAmbiguousCredentials } from "./authentication.js";
+import { authenticationOutcomes } from "@routa-ts/contract-rules";
+import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
 import {
 	type FolderMiddleware,
 	parseMiddlewareFile,
@@ -136,19 +137,12 @@ export function discoverRoutes(
 					Object.entries(contract).map(([method, metadata]) => [
 						method,
 						methodResponseStatuses(
-							// Every operation can fail authentication once credentials are resolved.
-							authentication
-								? [
-										...metadata.responses,
-										401,
-										...(rejectsAmbiguousCredentials(
-											methodMiddleware[method] ?? middleware,
-											authentication,
-										)
-											? [400]
-											: []),
-									]
-								: metadata.responses,
+							[
+								...metadata.responses,
+								...operationOutcomes(methodMiddleware[method] ?? middleware, authentication).map(
+									(name) => authenticationOutcomes[name].status,
+								),
+							],
 							methodMiddleware[method] ?? middleware,
 						),
 					]),
