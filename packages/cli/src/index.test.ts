@@ -1622,6 +1622,36 @@ export default createRouteRoot("/:slug")({
 		}
 	});
 
+	it("reads statuses from outcomes, not from values nested inside them", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-nested-status-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/items"), { recursive: true });
+		writeFileSync(
+			join(cwd, "src/routes/items/route.ts"),
+			`import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/items")({
+\tget: createRoute({
+\t\tresponses: {
+\t\t\tnotFound: {
+\t\t\t\tstatus: 404,
+\t\t\t\tschema: z.object({ status: z.number() }).meta({ example: { status: 302 } }),
+\t\t\t},
+\t\t},
+\t\trun: ({ response }) => response.notFound({ status: 404 }),
+\t}),
+});
+`,
+		);
+
+		const result = await run(["generate"], { cwd });
+
+		expect(result.stderr).toContain(
+			"ROUTA_MISSING_SUCCESS_RESPONSE: src/routes/items/route.ts: GET /items is missing a 2xx success or redirect response.",
+		);
+	});
+
 	it("requires DELETE routes to declare a 2xx success response", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-missing-delete-success-"));
 		createTypeScriptProject(cwd);
