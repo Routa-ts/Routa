@@ -1088,6 +1088,33 @@ class SchemaProjector {
 	}
 
 	/**
+	 * Why an outcome name could not be followed to a const object: a default import, a package or
+	 * path-alias import, or anything else, with a suggestion when the generic one does not fit.
+	 */
+	private unreadableReference(
+		name: string,
+		reference: string,
+		file: string,
+		label: string,
+	): { detail: string; suggestion?: string } {
+		const defaultSource = defaultImportSource(this.cwd, file, reference, this.parser);
+
+		if (defaultSource?.startsWith(".")) {
+			return {
+				detail: `${label} "${name}" is a default import from "${defaultSource}". Routa follows shared outcomes only through named imports`,
+				suggestion: `Export the outcome by name, such as export const ${reference} = { status: 404, schema: Problem } as const, and import it with import { ${reference} } from a relative path.`,
+			};
+		}
+
+		const specifier = packageSource(this.cwd, file, reference, this.parser) ?? defaultSource;
+		return {
+			detail: specifier
+				? `${label} "${name}" is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`
+				: `${label} "${name}" refers to ${reference}, which is not a const object literal Routa can read`,
+		};
+	}
+
+	/**
 	 * The status of an outcome entry Routa can read, or `undefined` after reporting why it cannot:
 	 * a name it cannot follow to a const object, a status that is not a number literal, or a
 	 * spread or computed key in the object.
@@ -1105,31 +1132,8 @@ class SchemaProjector {
 		const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
 
 		if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
-			const defaultSource = defaultImportSource(this.cwd, file, entry.reference, this.parser);
-
-			if (defaultSource !== undefined && defaultSource.startsWith(".")) {
-				this.unsupported(
-					response,
-					context,
-					`${label} "${entry.name}" is a default import from "${defaultSource}". Routa follows shared outcomes only through named imports`,
-					`Export the outcome by name, such as export const ${entry.reference} = { status: 404, schema: Problem } as const, and import it with import { ${entry.reference} } from a relative path.`,
-				);
-				return undefined;
-			}
-
-			const specifier =
-				packageSource(this.cwd, file, entry.reference, this.parser)
-				?? (defaultSource !== undefined && !defaultSource.startsWith(".")
-					? defaultSource
-					: undefined);
-			this.unsupported(
-				response,
-				context,
-				specifier
-					? `${label} "${entry.name}" is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`
-					: `${label} "${entry.name}" refers to ${entry.reference}, which is not a const object literal Routa can read`,
-				suggestion,
-			);
+			const problem = this.unreadableReference(entry.name, entry.reference, file, label);
+			this.unsupported(response, context, problem.detail, problem.suggestion ?? suggestion);
 			return undefined;
 		}
 
