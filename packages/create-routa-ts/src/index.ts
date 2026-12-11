@@ -383,8 +383,8 @@ function workspacePatterns(directory: string): string[] | undefined {
 }
 
 /**
- * Reads the `packages` list of a `pnpm-workspace.yaml`. The list runs until the next top-level
- * key; blank and comment lines can sit inside it.
+ * Reads the `packages` list of a `pnpm-workspace.yaml`, in block style (`- apps/*` lines up to
+ * the next top-level key) or flow style (`[apps/*, 'libs/*']`, over one or more lines).
  */
 function pnpmPackagePatterns(yaml: string): string[] {
 	const lines = yaml.split(/\r?\n/);
@@ -396,38 +396,50 @@ function pnpmPackagePatterns(yaml: string): string[] {
 
 	const value = (lines[start] ?? "").slice("packages:".length).trimStart();
 
-	// Flow style, such as packages: ['apps/*', libs/*], possibly over several lines.
 	if (value.startsWith("[")) {
-		return flowSequence([value, ...lines.slice(start + 1)].join("\n"));
+		return yamlItems([value.slice(1), ...lines.slice(start + 1)].join("\n"), "]");
 	}
 
 	const body = lines.slice(start + 1);
 	const end = body.findIndex((line) => /^\S/.test(line) && !line.startsWith("#"));
 
 	return (end < 0 ? body : body.slice(0, end)).flatMap((line) => {
-		// A comment needs whitespace before its #, so apps/api#archive stays one pattern.
-		const item = /^\s+-\s*(['"]?)(.+?)\1(\s+#.*)?\s*$/.exec(line);
-		return item?.[2] ? [item[2]] : [];
+		const item = /^\s+-\s+(.*)$/.exec(line);
+		return item?.[1] ? yamlItems(item[1], "") : [];
 	});
 }
 
 /**
- * Reads the items of a YAML flow sequence that starts at `text[0]`, up to its closing bracket.
- * As in YAML, a quote opens only at the start of an item, so team's/* stays one plain pattern,
- * and quoted commas and brackets stay in their item. A # after whitespace, outside quotes,
- * starts a comment that runs to the end of the line.
+ * Reads comma-separated YAML scalars up to `close`, or to the end when `close` is empty,
+ * following YAML's rules: a quote opens only at the start of an item, `''` inside single quotes
+ * is one apostrophe, `\"` and `\\` escape inside double quotes, and a `#` after whitespace,
+ * outside quotes, starts a comment that runs to the end of the line.
  */
-function flowSequence(text: string): string[] {
+function yamlItems(text: string, close: string): string[] {
 	const items: string[] = [];
 	let item = "";
 	let quote = "";
 	let comment = false;
 
-	for (const char of text.slice(1)) {
+	for (let index = 0; index < text.length; index++) {
+		const char = text[index] ?? "";
+
 		if (comment) {
 			comment = char !== "\n";
-		} else if (quote) {
-			if (char === quote) {
+		} else if (quote === "'") {
+			if (char === "'" && text[index + 1] === "'") {
+				item += "'";
+				index++;
+			} else if (char === "'") {
+				quote = "";
+			} else {
+				item += char;
+			}
+		} else if (quote === '"') {
+			if (char === "\\") {
+				item += text[index + 1] ?? "";
+				index++;
+			} else if (char === '"') {
 				quote = "";
 			} else {
 				item += char;
@@ -436,19 +448,19 @@ function flowSequence(text: string): string[] {
 			quote = char;
 		} else if (char === "#" && (item === "" || /\s$/.test(item))) {
 			comment = true;
-		} else if (char === "," || char === "]") {
+		} else if (close !== "" && (char === "," || char === close)) {
 			items.push(item.trim());
 			item = "";
 
-			if (char === "]") {
-				break;
+			if (char === close) {
+				return items.filter((pattern) => pattern !== "");
 			}
 		} else {
 			item += char;
 		}
 	}
 
-	return items.filter((pattern) => pattern !== "");
+	return [...items, item.trim()].filter((pattern) => pattern !== "");
 }
 
 /** Whether workspace patterns, with `!` exclusions, include a folder relative to the root. */
