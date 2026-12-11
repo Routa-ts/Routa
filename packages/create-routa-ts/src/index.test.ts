@@ -321,6 +321,14 @@ describe("create-routa-ts", () => {
 		["pnpm-workspace.yaml", "packages: ['team''s/*']\n", "team's/api", true],
 		[
 			"pnpm-workspace.yaml",
+			"packages:\n- apps/*\nallowBuilds:\n  esbuild: true\n",
+			"apps/api",
+			true,
+		],
+		["pnpm-workspace.yaml", "packages:\n- libs/*\nother:\n- apps/*\n", "apps/api", false],
+		["pnpm-workspace.yaml", 'packages: ["\\x61pps/*"]\n', "apps/api", true],
+		[
+			"pnpm-workspace.yaml",
 			"packages:\n  - 'apps/*'\n  - '!apps/api' # retired\n",
 			"apps/api",
 			false,

@@ -400,11 +400,13 @@ function pnpmPackagePatterns(yaml: string): string[] {
 		return yamlItems([value.slice(1), ...lines.slice(start + 1)].join("\n"), "]");
 	}
 
+	// Entries may sit at the key's own indentation (`- apps/*` at column 0); the list ends at the
+	// next top-level key.
 	const body = lines.slice(start + 1);
-	const end = body.findIndex((line) => /^\S/.test(line) && !line.startsWith("#"));
+	const end = body.findIndex((line) => /^[^\s#-]/.test(line));
 
 	return (end < 0 ? body : body.slice(0, end)).flatMap((line) => {
-		const item = /^\s+-\s+(.*)$/.exec(line);
+		const item = /^\s*-\s+(.*)$/.exec(line);
 		return item?.[1] ? yamlItems(item[1], "") : [];
 	});
 }
@@ -437,8 +439,9 @@ function yamlItems(text: string, close: string): string[] {
 			}
 		} else if (quote === '"') {
 			if (char === "\\") {
-				item += text[index + 1] ?? "";
-				index++;
+				const [decoded, length] = yamlEscape(text, index + 1);
+				item += decoded;
+				index += length;
 			} else if (char === '"') {
 				quote = "";
 			} else {
@@ -461,6 +464,24 @@ function yamlItems(text: string, close: string): string[] {
 	}
 
 	return [...items, item.trim()].filter((pattern) => pattern !== "");
+}
+
+/**
+ * Decodes the YAML double-quoted escape that starts at `text[start]`, just after its backslash.
+ *
+ * @returns The decoded text and how many characters the escape used
+ */
+function yamlEscape(text: string, start: number): [string, number] {
+	const code = text[start] ?? "";
+	const hexLength = { x: 2, u: 4, U: 8 }[code];
+
+	if (hexLength !== undefined) {
+		const hex = text.slice(start + 1, start + 1 + hexLength);
+		return [String.fromCodePoint(Number.parseInt(hex, 16) || 0), 1 + hexLength];
+	}
+
+	const named: Record<string, string> = { "0": "\0", t: "\t", n: "\n", r: "\r", " ": " " };
+	return [named[code] ?? code, 1];
 }
 
 /** Whether workspace patterns, with `!` exclusions, include a folder relative to the root. */
