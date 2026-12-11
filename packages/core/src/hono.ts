@@ -265,15 +265,16 @@ function honoApp(
 	// Hono answers with the first registered route that matches, so register in precedence
 	// order: at the first segment where two paths differ in kind, the static one goes first.
 	// Paths with the same shape, such as /:slug and /:id, match the same requests, so they stay
-	// together. Within a shape, Hono dispatches HEAD through its GET router, so explicit HEAD
-	// contracts go first as guarded GET handlers that win without intercepting real GETs.
+	// together. Within a shape, whatever the parameter names, Hono dispatches HEAD through its GET
+	// router, so explicit HEAD contracts go first as guarded GET handlers that win without
+	// intercepting real GETs.
 	const registrationRoutes = routes
 		.map((route, index) => ({ route, index, shape: pathShape(route.path) }))
 		.sort(
 			(left, right) =>
 				compareShapes(left.shape, right.shape)
-				|| compareText(left.route.path, right.route.path)
 				|| Number(right.route.method === "head") - Number(left.route.method === "head")
+				|| compareText(left.route.path, right.route.path)
 				|| left.index - right.index,
 		);
 

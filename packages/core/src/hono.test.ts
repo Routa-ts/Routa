@@ -159,6 +159,30 @@ describe("createHonoApp", () => {
 		}
 	});
 
+	it("prefers an explicit HEAD contract over a same-shape GET with another parameter name", async () => {
+		const app = createHonoApp([
+			{
+				method: "get",
+				path: "/:a",
+				contract: createRoute({
+					responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+					run: () => ({ type: "success", data: { ok: true } }),
+				}),
+			},
+			{
+				method: "head",
+				path: "/:z",
+				contract: createRoute({
+					responses: { success: { status: 204 } },
+					run: () => ({ type: "success" }),
+				}),
+			},
+		]);
+
+		expect((await app.request("/x", { method: "HEAD" })).status).toBe(204);
+		expect((await app.request("/x")).status).toBe(200);
+	});
+
 	it("answers every method of same-shape dynamic paths before their 405", async () => {
 		const ok = createRoute({
 			responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
