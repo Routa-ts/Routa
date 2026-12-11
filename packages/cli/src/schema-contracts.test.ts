@@ -1471,6 +1471,26 @@ export const Event = z.object({ type: z.enum(eventTypes), priority: z.enum(prior
 		]);
 	});
 
+	it("reads z.enum() values only from a const binding", () => {
+		const cwd = project({
+			"src/routes/events/schemas.ts": schemasFile(`let kinds = ["a", "b"] as const;
+kinds = ["a", "b"] as const;
+
+export const Event = z.object({ kind: z.enum(kinds) });
+`),
+			"src/routes/events/route.ts": routeFile("/events", {
+				imports: 'import { Event } from "./schemas.js";',
+				responses: "ok: { status: 200, schema: Event }",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			"Unsupported schema for OpenAPI (z.enum() needs an array of string literals, inline or in a const declared in this project): z.enum(kinds)",
+		]);
+	});
+
 	it("names the package behind z.enum() values it cannot read", () => {
 		const cwd = project({
 			"src/routes/events/route.ts": routeFile("/events", {

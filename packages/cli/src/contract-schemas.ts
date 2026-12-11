@@ -1228,8 +1228,15 @@ class SchemaProjector {
 		while (ts.isIdentifier(current) && !seen.has(`${scope.file}#${current.text}`)) {
 			seen.add(`${scope.file}#${current.text}`);
 			const declaration = lookup(scope, current.text);
+			const binding = declaration?.initializer.parent;
 
-			if (!declaration) {
+			// A let or var can be reassigned, so its initializer may not be the values z.enum() gets.
+			if (
+				!declaration
+				|| !binding
+				|| !ts.isVariableDeclaration(binding)
+				|| (binding.parent.flags & ts.NodeFlags.Const) === 0
+			) {
 				return undefined;
 			}
 
