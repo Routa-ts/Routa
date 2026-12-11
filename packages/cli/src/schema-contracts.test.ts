@@ -1615,6 +1615,36 @@ export const notFound = { status: NOT_FOUND, schema: z.object({ message: z.strin
 		]);
 	});
 
+	it("follows shared outcomes through chained barrels without re-reading them per name", () => {
+		const names = Array.from({ length: 10 }, (_, index) => `outcome${index}`);
+		const barrels = Object.fromEntries(
+			Array.from({ length: 7 }, (_, depth) => [
+				`src/outcomes/barrel-${depth}.ts`,
+				`export { ${names.join(", ")} } from "./${depth === 6 ? "base" : `barrel-${depth + 1}`}.js";\n`,
+			]),
+		);
+		const cwd = project({
+			...barrels,
+			"src/outcomes/base.ts": schemasFile(
+				names
+					.map(
+						(name, index) =>
+							`export const ${name} = { status: ${400 + index}, schema: z.object({ message: z.string() }) } as const;`,
+					)
+					.join("\n"),
+			),
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { outcome4 } from "../../outcomes/barrel-0.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }, outcome4",
+			}),
+		});
+
+		const { diagnostics, routes } = validateProject(cwd, { write: false });
+
+		expect(diagnostics).toEqual([]);
+		expect(routes[0]?.responses.get).toEqual([200, 404]);
+	}, 10_000);
+
 	it("reads a shared outcome const declared in the route file", () => {
 		const cwd = project({
 			"src/routes/todos/route.ts": routeFile("/todos", {

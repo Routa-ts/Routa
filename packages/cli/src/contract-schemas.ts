@@ -1269,7 +1269,10 @@ class SchemaProjector {
 		const object = this.localObject(deprecation, source);
 
 		if (!object || object.properties.some((property) => ts.isSpreadAssignment(property))) {
-			return { owned: new Set(["deprecation", "sunset"]), unreadable: deprecation };
+			return {
+				owned: new Set(["deprecation", "sunset"]),
+				unreadable: { node: deprecation, source },
+			};
 		}
 
 		return {
@@ -1427,8 +1430,10 @@ class SchemaProjector {
 				);
 			}
 
+			// Reported in the route's file: a shared outcome's headers resolve elsewhere, but the
+			// deprecation that needs fixing belongs to the route.
 			if (lower === "link" && lifecycle.unreadable) {
-				this.report(context.source, lifecycle.unreadable, {
+				this.report(lifecycle.unreadable.source, lifecycle.unreadable.node, {
 					code: "ROUTA_SCHEMA_UNSUPPORTED",
 					message:
 						"Route deprecation needs a static object with literal properties, so Routa cannot tell whether lifecycle headers own the link header",
@@ -3224,7 +3229,11 @@ function signedNumber(expression: ts.Expression): number | undefined {
 }
 
 /** The header names the lifecycle owns on a route, and a deprecation expression that could not be read. */
-type LifecycleOwnership = { owned: ReadonlySet<string>; unreadable?: ts.Expression };
+type LifecycleOwnership = {
+	owned: ReadonlySet<string>;
+	/** A route deprecation Routa cannot read, with the route source that declares it. */
+	unreadable?: { node: ts.Expression; source: SchemaSource };
+};
 
 /** Header names Routa owns on every response. */
 const reservedHeaderNames: ReadonlySet<string> = new Set(reservedResponseHeaders);

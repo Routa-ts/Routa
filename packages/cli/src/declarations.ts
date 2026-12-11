@@ -73,14 +73,25 @@ export function moduleExports(
 
 	const explicit: ModuleExport[] = [];
 	const wildcard: ModuleExport[] = [];
-	const walk = (target: string) =>
-		moduleExports(
-			cwd,
-			target,
-			parseTypeScriptFile(join(cwd, target), parser),
-			parser,
-			new Set(seen),
-		);
+	// Every name an `export { … } from` forwards resolves from one export list per target, so a
+	// chain of barrels is read once per module instead of once per forwarded name.
+	const walked = new Map<string, ModuleExport[]>();
+	const walk = (target: string) => {
+		let exports = walked.get(target);
+
+		if (!exports) {
+			exports = moduleExports(
+				cwd,
+				target,
+				parseTypeScriptFile(join(cwd, target), parser),
+				parser,
+				new Set(seen),
+			);
+			walked.set(target, exports);
+		}
+
+		return exports;
+	};
 	const reexport = (
 		specifier: string,
 		target: string | undefined,
