@@ -123,18 +123,22 @@ resolves packages only from `node_modules`.
 
 ## Inside a Workspace
 
-When a directory above the new project has `pnpm-workspace.yaml` or a `package.json` with
-`workspaces`, the scaffolder creates a workspace package. It leaves `.nvmrc`, `.vscode/`, and
-`.yarnrc.yml` to the workspace root, does not offer `git init`, installs from the root, and
-prints commands to run from there:
+When the nearest directory above the new project with `pnpm-workspace.yaml` or a
+`package.json` with `workspaces` lists the project's folder in its package patterns, the
+scaffolder creates a workspace package. It leaves `.nvmrc`, `.vscode/`, and `.yarnrc.yml` to
+the workspace root, defaults to skipping `git init`, installs from the root, and prints
+commands to run from there:
 
 ```txt
 Use the following commands from the workspace root to start your app:
 cd ..
 npm install
 npm run dev -w services/api
-Make sure the workspace's package list includes services/api.
 ```
+
+A folder the patterns do not list gets a standalone project instead, because an install from
+the root would not install it. Add the folder to the workspace's packages first to create a
+workspace package.
 
 pnpm prints `pnpm --filter api dev`, Yarn `yarn workspace api dev`, and Bun
 `bun run --filter api dev`. The [monorepo guide](/docs/guides/monorepos/) covers where

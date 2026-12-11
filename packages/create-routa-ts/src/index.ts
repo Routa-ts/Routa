@@ -190,12 +190,6 @@ export async function runCreate(
 					: packageManagerRun(config.packageManager, "dev"),
 			)}\n`,
 		);
-
-		if (workspace) {
-			process.stdout.write(
-				`${ui.muted(`Make sure the workspace's package list includes ${relative(workspace, result.projectDir).split(sep).join("/")}.`)}\n`,
-			);
-		}
 		return postCreateFailed ? 1 : 0;
 	} catch (error) {
 		if (error instanceof UserCancelledError) {
@@ -284,7 +278,7 @@ async function resolveCreateConfig(argv: readonly string[], cwd: string): Promis
 		"Include a starter OpenAPI file?",
 		true,
 	);
-	const workspaceRoot = packageWorkspaceRoot(dirname(resolve(cwd, targetDir)));
+	const workspaceRoot = packageWorkspaceRoot(resolve(cwd, targetDir));
 	const git = await flagOrPrompt(
 		argv,
 		"--git",
@@ -349,13 +343,19 @@ function usesYarnBerry(): boolean {
 }
 
 /**
- * Finds the npm, pnpm, Yarn, or Bun workspace a directory belongs to: the nearest directory at or
- * above it with `pnpm-workspace.yaml` or a `package.json` that declares `workspaces`.
+ * Finds the npm, pnpm, Yarn, or Bun workspace that lists a new project: the nearest directory
+ * above it with `pnpm-workspace.yaml` or a `package.json` that declares `workspaces`, when its
+ * package patterns include the project's folder. Otherwise the project is standalone, because
+ * installing from that root would not install it.
  */
-function packageWorkspaceRoot(directory: string): string | undefined {
-	for (let current = directory; ; current = dirname(current)) {
-		if (existsSync(join(current, "pnpm-workspace.yaml")) || declaresWorkspaces(current)) {
-			return current;
+function packageWorkspaceRoot(projectDir: string): string | undefined {
+	for (let current = dirname(projectDir); ; current = dirname(current)) {
+		const patterns = workspacePatterns(current);
+
+		if (patterns) {
+			return listsFolder(patterns, relative(current, projectDir).split(sep).join("/"))
+				? current
+				: undefined;
 		}
 
 		if (dirname(current) === current) {
@@ -364,13 +364,59 @@ function packageWorkspaceRoot(directory: string): string | undefined {
 	}
 }
 
-function declaresWorkspaces(directory: string): boolean {
-	try {
-		const manifest: unknown = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
-		return typeof manifest === "object" && manifest !== null && "workspaces" in manifest;
-	} catch {
-		return false;
+/** The package patterns a directory's workspace declares, or `undefined` when it declares none. */
+function workspacePatterns(directory: string): string[] | undefined {
+	const pnpm = join(directory, "pnpm-workspace.yaml");
+
+	if (existsSync(pnpm)) {
+		const lines = readFileSync(pnpm, "utf8").split(/\r?\n/);
+		const start = lines.findIndex((line) => /^packages:\s*$/.test(line));
+		const patterns: string[] = [];
+
+		for (const line of start < 0 ? [] : lines.slice(start + 1)) {
+			const item = /^\s+-\s*(['"]?)(.+?)\1\s*$/.exec(line);
+
+			if (!item) {
+				break;
+			}
+
+			patterns.push(item[2] ?? "");
+		}
+
+		return patterns;
 	}
+
+	try {
+		const { workspaces } = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
+			workspaces?: string[] | { packages?: string[] };
+		};
+		return Array.isArray(workspaces) ? workspaces : workspaces?.packages;
+	} catch {
+		return undefined;
+	}
+}
+
+/** Whether workspace patterns, with `!` exclusions, include a folder relative to the root. */
+function listsFolder(patterns: readonly string[], folder: string): boolean {
+	const matches = (pattern: string) =>
+		new RegExp(
+			`^${pattern
+				.replace(/^\.\//, "")
+				.replace(/\/$/, "")
+				.split("**")
+				.map((part) =>
+					part
+						.split("*")
+						.map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&"))
+						.join("[^/]*"),
+				)
+				.join(".*")}$`,
+		).test(folder);
+
+	return (
+		patterns.some((pattern) => !pattern.startsWith("!") && matches(pattern))
+		&& !patterns.some((pattern) => pattern.startsWith("!") && matches(pattern.slice(1)))
+	);
 }
 
 /**

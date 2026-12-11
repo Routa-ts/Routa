@@ -63,7 +63,7 @@ export function createProject(
 		[".gitignore", gitignore()],
 		[".nvmrc", "24\n"],
 		[".vscode/settings.json", vscodeSettings()],
-		["README.md", readme(projectName, options.openApi ?? true)],
+		["README.md", readme(projectName, options.openApi ?? true, options.workspacePackage ?? false)],
 		[".oxfmtrc.json", oxfmtConfig()],
 		[".oxlintrc.json", oxlintConfig()],
 		[
@@ -484,14 +484,14 @@ function vscodeSettings(): string {
  * @param openApi - Whether to include OpenAPI-related instructions.
  * @returns The README markdown content.
  */
-function readme(name: string, openApi: boolean): string {
+function readme(name: string, openApi: boolean, workspacePackage: boolean): string {
 	return `# ${name}
 
 Routa API generated with \`<package-manager> create routa-ts@latest\`.
 
 ## Development
 
-Requires Node.js 24+. The included \`.nvmrc\` file helps version managers select the supported runtime.
+Requires Node.js 24+. ${workspacePackage ? "The workspace root selects the Node.js version for its packages." : "The included \`.nvmrc\` file helps version managers select the supported runtime."}
 
 \`\`\`sh
 # Use npm, pnpm, Yarn, Bun, or another compatible package manager.

@@ -264,9 +264,48 @@ describe("create-routa-ts", () => {
 		expect(existsSync(join(root, "services/api/.gitignore"))).toBe(true);
 		expect(existsSync(join(root, "services/api/.nvmrc"))).toBe(false);
 		expect(existsSync(join(root, "services/api/.vscode"))).toBe(false);
+		expect(readFileSync(join(root, "services/api/README.md"), "utf8")).not.toContain(".nvmrc");
 		expect(stdout).toContain(
 			"Use the following commands from the workspace root to start your app:\ncd ..\nnpm install\nnpm run dev -w services/api\n",
 		);
+	});
+
+	it("scaffolds a standalone project when the workspace does not list its folder", async () => {
+		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-outside-workspace-"));
+		writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+		mkdirSync(join(root, "scratch"));
+		vi.stubEnv("npm_config_user_agent", "npm/11.6.0 node/v24.11.0 darwin arm64");
+
+		const { code, stdout } = await captureCreate(
+			["scratch/api", "--no-openapi", "--no-git", "--no-install"],
+			root,
+		);
+
+		expect(code).toBe(0);
+		expect(existsSync(join(root, "scratch/api/.nvmrc"))).toBe(true);
+		expect(stdout).toContain(
+			"Use the following commands to start your app:\ncd scratch/api\nnpm install\nnpm run dev\n",
+		);
+		expect(stdout).not.toContain("from the workspace root");
+	});
+
+	it.each([
+		["pnpm-workspace.yaml", "packages:\n  - 'apps/**'\n  - '!apps/legacy'\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages:\n  - 'apps/**'\n  - '!apps/legacy'\n", "apps/legacy", false],
+		[
+			"package.json",
+			JSON.stringify({ workspaces: { packages: ["./services/*"] } }),
+			"services/api",
+			true,
+		],
+	])("reads %s to decide whether %s lists the folder", async (file, content, target, member) => {
+		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-workspace-patterns-"));
+		writeFileSync(join(root, file), content);
+		vi.stubEnv("npm_config_user_agent", "pnpm/11.9.0 npm/? node/v24.11.0 darwin arm64");
+
+		await captureCreate([target, "--no-openapi", "--no-git", "--no-install"], root);
+
+		expect(existsSync(join(root, target, ".nvmrc"))).toBe(!member);
 	});
 
 	it.each([
