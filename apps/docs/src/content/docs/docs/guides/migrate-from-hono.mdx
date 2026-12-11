@@ -88,6 +88,22 @@ serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) });
    the client can see becomes a named outcome. Declaring the old error body keeps it for
    that outcome.
 
+   ```ts title="src/routes/quotes/route.ts"
+   import { createRoute, createRouteRoot } from "@routa-ts/core";
+   import { z } from "zod";
+
+   const Quote = z.object({ id: z.number().int(), text: z.string(), author: z.string() });
+
+   export default createRouteRoot("/quotes")({
+   	get: createRoute({
+   		input: { query: z.object({ author: z.string().optional() }) },
+   		responses: { success: { status: 200, schema: z.array(Quote) } },
+   		run: ({ input, ctx, response }) =>
+   			response.success(ctx.services.quotes.list(input.query.author)),
+   	}),
+   });
+   ```
+
    ```ts title="src/routes/quotes/$id/route.ts"
    import { createRoute, createRouteRoot } from "@routa-ts/core";
    import { z } from "zod";
@@ -144,13 +160,13 @@ serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) });
 
 Send the same requests to the old and new servers. These responses change:
 
-| Request                                                 | Hono                  | Routa                                           |
-| ------------------------------------------------------- | --------------------- | ----------------------------------------------- |
-| Invalid body or parameter                               | `400 {"error":"..."}` | `400` validation problem with `issues`          |
-| Invalid JSON body on a route that declares `input.body` | `400 {"error":"..."}` | `400` `invalid-json` problem                    |
-| Unknown path                                            | Your `notFound` body  | `404 Not Found`, `text/plain`                   |
-| Declared path, undeclared method other than `OPTIONS`   | Your `notFound` body  | `405 Method Not Allowed` with an `allow` header |
-| `OPTIONS` on a declared path                            | Your `notFound` body  | `204` with an `allow` header                    |
+| Request                                                                              | Hono                  | Routa                                           |
+| ------------------------------------------------------------------------------------ | --------------------- | ----------------------------------------------- |
+| Invalid body or parameter                                                            | `400 {"error":"..."}` | `400` validation problem with `issues`          |
+| Invalid JSON body on a route that declares `input.body`                              | `400 {"error":"..."}` | `400` `invalid-json` problem                    |
+| Unknown path                                                                         | Your `notFound` body  | `404 Not Found`, `text/plain`                   |
+| Declared path, undeclared method (except `OPTIONS`, and `HEAD` on a path with `GET`) | Your `notFound` body  | `405 Method Not Allowed` with an `allow` header |
+| `OPTIONS` on a declared path                                                         | Your `notFound` body  | `204` with an `allow` header                    |
 
 Declared outcomes, including a `404` with the old `{"error": ...}` body, answer as before.
 
