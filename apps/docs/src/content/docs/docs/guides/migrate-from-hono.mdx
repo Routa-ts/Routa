@@ -149,7 +149,8 @@ Send the same requests to the old and new servers. These responses change:
 | Invalid body or parameter                               | `400 {"error":"..."}` | `400` validation problem with `issues`          |
 | Invalid JSON body on a route that declares `input.body` | `400 {"error":"..."}` | `400` `invalid-json` problem                    |
 | Unknown path                                            | Your `notFound` body  | `404 Not Found`, `text/plain`                   |
-| Declared path, undeclared method                        | Your `notFound` body  | `405 Method Not Allowed` with an `allow` header |
+| Declared path, undeclared method other than `OPTIONS`   | Your `notFound` body  | `405 Method Not Allowed` with an `allow` header |
+| `OPTIONS` on a declared path                            | Your `notFound` body  | `204` with an `allow` header                    |
 
 Declared outcomes, including a `404` with the old `{"error": ...}` body, answer as before.
 
