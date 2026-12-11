@@ -1,10 +1,9 @@
-import { isAuthenticationGuard, runtimeAuthentication } from "./authentication.js";
-import type { CreateApplicationOptions, HonoRoute, RoutaApplication } from "./hono.js";
-import type { RoutaConfig } from "./index.js";
+import { isAuthenticationGuard, type RuntimeAuthentication } from "./authentication.js";
+import type { HonoRoute, RoutaApplication } from "./hono.js";
+import type { RequestErrorReporter, RoutaConfig } from "./index.js";
 import { createLogger, type RoutaLogger } from "./logger.js";
-import { assertCreatedLogger } from "./logger-registry.js";
-import { correlationHeaderOf } from "./request-identity.js";
 import type { ApplicationServicesDeclaration } from "./services.js";
+import { type SettledOptions, settleOptions } from "./settled-options.js";
 
 /**
  * Imports one of a project's modules by its path from the project root, such as `src/routa.ts`
@@ -35,6 +34,11 @@ export type CreateProjectApplicationOptions = {
 	/** The explicit runtime command mode. */
 	runtimeMode: "dev" | "start";
 	replacements?: ServiceReplacements;
+	/**
+	 * Reports request failures when `src/routa.ts` sets no `onRequestError`. `routa dev` passes
+	 * one that prints each error to the terminal.
+	 */
+	defaultOnRequestError?: RequestErrorReporter;
 };
 
 /** A project's application instance, with the configuration and logger it was built from. */
@@ -85,18 +89,24 @@ type RouteModule = {
 	};
 };
 
+/** A project's routes and configuration, loaded and checked against its generated metadata. */
+export type LoadedProject = {
+	readonly config: RoutaConfig;
+	/** The logger `src/routa.ts` configures, or `undefined` when it sets `logger: false`. */
+	readonly logger: RoutaLogger | undefined;
+	readonly routes: readonly HonoRoute[];
+	readonly settled: SettledOptions;
+	readonly services: ApplicationServicesDeclaration | undefined;
+};
+
 /**
- * Builds a project's application instance with `createApplication`; `createProjectApplication`
- * in `./hono.js` passes it in, so this module needs only types from there.
+ * Loads a project's generated metadata, `src/routa.ts`, its route modules, and their middleware,
+ * and settles its configuration once, checked against the metadata, before any service is built.
  */
-export async function buildProjectApplication(
+export async function loadProject(
 	load: ProjectModuleLoader,
 	options: CreateProjectApplicationOptions,
-	createApplication: (
-		routes: readonly HonoRoute[],
-		options: CreateApplicationOptions,
-	) => Promise<RoutaApplication>,
-): Promise<ProjectApplication> {
+): Promise<LoadedProject> {
 	const metadata = (await load(".routa/routes.gen.ts")) as MetadataModule;
 	const replacements = options.replacements ?? {};
 	assertReplacements(replacements, metadata);
@@ -106,44 +116,45 @@ export async function buildProjectApplication(
 		checkFolderGuards: metadata.routaAuthenticationSchemes !== undefined,
 	});
 	const config = ((await load("src/routa.ts")) as { default?: RoutaConfig }).default ?? {};
-	// Read once, so the logger checked here is the one the application uses.
+	// Read once, so the logger checked here is the one the application uses. An omitted logger is
+	// the JSON console logger at info; `false` leaves the application's loggers as no-ops without
+	// touching any logger the project shares elsewhere. Any other value, `null` included, goes to
+	// settleOptions as written, which rejects it unless createLogger created it.
 	const configured = config.logger;
-	if (configured !== undefined && configured !== false) {
-		assertCreatedLogger(
-			configured,
-			"src/routa.ts configures",
-			"Set logger: false to turn logging off.",
-		);
-	}
-	// An omitted logger is the JSON console logger at info; `false` leaves the application's
-	// loggers as no-ops without touching any logger the project shares elsewhere.
-	const logger = configured === false ? undefined : (configured ?? createLogger());
+	const logger =
+		configured === false ? undefined : configured === undefined ? createLogger() : configured;
+	// Read once, like every option below: only an omitted reporter falls back to the default, so
+	// settleOptions still rejects one that is not a function.
+	const reporter = config.onRequestError;
+	// Each option is read once here, so what the metadata checks below compare is what requests use.
+	const settled = settleOptions(
+		{
+			runtimeMode: options.runtimeMode,
+			authentication: config.authentication,
+			correlation: config.correlation,
+			lifecycleHeaders: config.lifecycleHeaders,
+			logger,
+			onRequestError: reporter === undefined ? options.defaultOnRequestError : reporter,
+			responseValidation: config.responseValidation,
+		},
+		{ where: "src/routa.ts configures", turnOff: "Set logger: false to turn logging off." },
+	);
 	const services = pairServices(config.services, metadata.routaApplicationServices, {
 		file: "src/routa.ts",
 		scope: "application services",
 		declare: "Declare services in the createRouta object with defineServices<Contract>()",
 		replacement: replacements.services,
 	});
-	assertAuthenticationMetadata(config.authentication, metadata);
-	// Read once into a value of Routa's own, so the header checked here is the one requests use,
-	// whatever code changes the config later.
-	const correlationHeader = correlationHeaderOf(config.correlation);
-	assertCorrelationMetadata(correlationHeader, metadata);
-	// Read once, so the value createApplication checks is the one requests report to.
-	const { onRequestError } = config;
-	const application = await createApplication(routes, {
-		runtimeMode: options.runtimeMode,
-		...(config.authentication && { authentication: config.authentication }),
-		...(correlationHeader !== undefined && { correlation: { header: correlationHeader } }),
-		...(logger && { logger }),
-		// Passed whatever the logger is, so `logger: false` keeps it. createApplication checks it.
-		...(onRequestError !== undefined && { onRequestError }),
-		...(config.lifecycleHeaders !== undefined && { lifecycleHeaders: config.lifecycleHeaders }),
-		...(config.responseValidation && { responseValidation: config.responseValidation }),
-		...(services && { services: services as ApplicationServicesDeclaration }),
-	});
+	assertAuthenticationMetadata(settled.authentication, metadata);
+	assertCorrelationMetadata(settled.correlationHeader, metadata);
 
-	return { application, config, logger, routes };
+	return {
+		config,
+		logger,
+		routes,
+		settled,
+		services: services as ApplicationServicesDeclaration | undefined,
+	};
 }
 
 /**
@@ -155,12 +166,12 @@ export async function buildProjectApplication(
  *   scheme names, priority, or multiple-credential mode differ
  */
 function assertAuthenticationMetadata(
-	authentication: RoutaConfig["authentication"],
+	runtime: RuntimeAuthentication | undefined,
 	metadata: MetadataModule,
 ): void {
 	const generated = metadata.routaAuthenticationSchemes;
 
-	if (authentication === undefined) {
+	if (runtime === undefined) {
 		if (generated) {
 			throw new Error(
 				".routa/routes.gen.ts declares authentication schemes, but src/routa.ts configures no authentication. Run routa generate.",
@@ -176,7 +187,6 @@ function assertAuthenticationMetadata(
 		);
 	}
 
-	const runtime = runtimeAuthentication(authentication);
 	const configured = runtime.schemes.map((scheme) => scheme.name);
 	const quoted = (names: readonly string[]) => names.map((name) => JSON.stringify(name)).join(", ");
 

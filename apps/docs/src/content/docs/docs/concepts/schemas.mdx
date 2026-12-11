@@ -92,14 +92,14 @@ tsconfig path alias, or one returned by your own function, fails `routa check` w
 
 Composition follows Zod's meaning, not a fixed keyword:
 
-| Zod                                   | OpenAPI 3.1                                               |
-| ------------------------------------- | --------------------------------------------------------- |
-| `z.union([...])`, `.or()`             | `anyOf`                                                   |
-| `z.discriminatedUnion("kind", [...])` | `oneOf` with `discriminator.propertyName: "kind"`         |
-| `z.intersection(a, b)`, `.and()`      | `allOf`, or one object when both sides are objects        |
-| `z.record(key, value)`                | `additionalProperties`, with key rules in `propertyNames` |
-| `.nullable()`                         | `anyOf` with `{ type: "null" }`                           |
-| `.optional()`, `.nullish()`           | The property leaves `required`                            |
+| Zod                                             | OpenAPI 3.1                                               |
+| ----------------------------------------------- | --------------------------------------------------------- |
+| `z.union([...])`, `.or()`                       | `anyOf`                                                   |
+| `z.discriminatedUnion("kind", [...])`           | `oneOf` with `discriminator.propertyName: "kind"`         |
+| `z.intersection(a, b)`, `.and()`                | `allOf`, or one object when both sides are objects        |
+| `z.record(key, value)`                          | `additionalProperties`, with key rules in `propertyNames` |
+| `.nullable()`                                   | `anyOf` with `{ type: "null" }`                           |
+| `.optional()`, `.exactOptional()`, `.nullish()` | The property leaves `required`                            |
 
 Like Zod, an intersection rejects unknown keys only when every member is strict. A strict
 member that stays in `allOf` is documented open, so the combined object stays possible.
@@ -338,7 +338,7 @@ strings clients send.
 ## Limits
 
 Zod is the only supported schema library in v0, and Routa requires Zod `^4.6.7`. Routa
-reads primitives, string formats, `z.literal`, `z.enum` with inline values, `z.object`,
+reads primitives, string formats, `z.literal`, `z.enum` with an array of string literals written inline or in a `const` declared in the project (such as `["a", "b"] as const`, imported through a relative path), `z.object`,
 `z.array`, `z.record`, unions, intersections, wrappers such as `.optional()` and
 `.nullable()`, checks such as `.min()` and `.refine()`, and metadata. Any other construct,
 such as `z.tuple()`, `.extend()`, or a schema built by your own function, fails

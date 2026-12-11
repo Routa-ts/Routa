@@ -8,6 +8,7 @@ import {
 	runProjectCheck,
 	runProjectDev,
 	runProjectDevProcess,
+	runProjectStartProcess,
 	runProjectGenerate,
 	runProjectRoutes,
 	runProjectStart,
@@ -164,7 +165,7 @@ async function runCreateCommand(argv: readonly string[], cwd: string): Promise<C
 	}) as typeof process.stderr.write;
 
 	try {
-		const code = await runCreate([...argv], cwd);
+		const code = await runCreate([...argv], cwd, "routa create");
 		return {
 			code,
 			stdout: stdout || undefined,
@@ -229,13 +230,36 @@ function previewMarker(status: ScaffoldPreviewChange["status"], ui: Ui): string 
 }
 
 /**
+ * Why the CLI cannot run under the current runtime, or `undefined` when it can. TypeScript's
+ * native API, which every command that reads source uses, needs Node's child process internals.
+ *
+ * @param versions - The runtime's `process.versions`
+ */
+export function unsupportedRuntimeMessage(
+	versions: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+	return versions.bun === undefined
+		? undefined
+		: `Routa's CLI runs on Node.js 24 or later, and Bun ${versions.bun} is running it. Run it without bun --bun, for example bun run dev, so the routa script starts under Node.\n`;
+}
+
+/**
  * Runs the CLI command and writes its output to the process streams.
  *
  * @param argv - Command-line arguments to process
  */
 export function main(argv = process.argv.slice(2)): void {
+	const unsupported =
+		argv[0] === "create" ? undefined : unsupportedRuntimeMessage(process.versions);
+
+	if (unsupported) {
+		process.stderr.write(unsupported);
+		process.exitCode = 1;
+		return;
+	}
+
 	if (argv[0] === "create") {
-		runCreate(argv.slice(1))
+		runCreate(argv.slice(1), process.cwd(), "routa create")
 			.then((code) => {
 				process.exitCode = code;
 			})
@@ -248,6 +272,11 @@ export function main(argv = process.argv.slice(2)): void {
 
 	if (argv[0] === "dev") {
 		runProjectDevProcess(argv.slice(1));
+		return;
+	}
+
+	if (argv[0] === "start") {
+		runProjectStartProcess(argv.slice(1));
 		return;
 	}
 

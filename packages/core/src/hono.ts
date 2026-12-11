@@ -2,10 +2,8 @@ import { reservedAuthContext, reservedContext, requestIdHeader } from "@routa-ts
 import { type Context, Hono } from "hono";
 import {
 	isAuthenticationGuard,
-	rejectsAmbiguousCredentials,
 	type RouteAuthentication,
 	routeAuthentication,
-	runtimeAuthentication,
 } from "./authentication.js";
 import type {
 	AnyRouteContract,
@@ -16,8 +14,8 @@ import type {
 	RequestErrorReporter,
 	ResponseValidation,
 } from "./index.js";
-import { createLogger, type RoutaLogger } from "./logger.js";
-import { assertCreatedLogger, requestLoggers } from "./logger-registry.js";
+import type { RoutaLogger } from "./logger.js";
+import { requestLoggers } from "./logger-registry.js";
 import {
 	createRequestExecutor,
 	internalErrorResponse,
@@ -27,16 +25,14 @@ import {
 	type RuntimeRouteContract,
 } from "./request-execution.js";
 import {
-	buildProjectApplication,
 	type CreateProjectApplicationOptions,
+	loadProject,
 	type ProjectApplication,
 	type ProjectModuleLoader,
 } from "./project.js";
-import { type ReportRequestError, requestErrorReporterOf } from "./request-errors.js";
+import type { ReportRequestError } from "./request-errors.js";
 import {
 	acceptedCorrelation,
-	assertCorrelationReadsNoCredential,
-	correlationHeaderOf,
 	loggedMethod,
 	type RequestIdentity,
 	type RequestState,
@@ -56,6 +52,7 @@ import {
 	type RequestServicesDeclaration,
 	type ServiceMapping,
 } from "./services.js";
+import { type SettledOptions, settleOptions } from "./settled-options.js";
 
 export { isBodylessStatus };
 export type { ApplicationServicesDeclaration, RequestServicesDeclaration };
@@ -147,19 +144,20 @@ export async function createApplication(
 	options: CreateApplicationOptions = {},
 ): Promise<RoutaApplication> {
 	const { services: declaration, ...appOptions } = options;
-	const requestLogger = appOptions.logger;
-	if (requestLogger !== undefined) {
-		assertCreatedLogger(
-			requestLogger,
-			"createApplication received",
-			"Omit logger to turn logging off.",
-		);
-	}
-	// Read before the services factory runs, so the factory cannot change the header requests use,
-	// or the reporter.
-	const correlationHeader = correlationHeaderOf(appOptions.correlation);
-	const report = requestErrorReporterOf(appOptions.onRequestError);
-	const logger = requestLogger ?? createLogger({ enabled: false });
+	// Settled before the services factory runs, so the factory cannot change what requests use.
+	const settled = settleOptions(appOptions, {
+		where: "createApplication received",
+		turnOff: "Omit logger to turn logging off.",
+	});
+	return startApplication(routes, settled, declaration);
+}
+
+async function startApplication(
+	routes: readonly HonoRoute[],
+	settled: SettledOptions,
+	declaration: ApplicationServicesDeclaration | undefined,
+): Promise<RoutaApplication> {
+	const { logger } = settled;
 	const scope = createCleanupScope();
 	const services =
 		declaration
@@ -173,7 +171,7 @@ export async function createApplication(
 	let app: Hono;
 
 	try {
-		app = honoApp(routes, appOptions, services, { requestLogger, correlationHeader, report });
+		app = honoApp(routes, settled, services);
 	} catch (error) {
 		await scope.release().catch((cleanupError: unknown) => logCleanupFailure(logger, cleanupError));
 		throw error;
@@ -215,11 +213,13 @@ export async function createApplication(
  *   `src/routa.ts` or a route file and the generated metadata disagree about services, or when
  *   the application services factory fails
  */
-export function createProjectApplication(
+export async function createProjectApplication(
 	load: ProjectModuleLoader,
 	options: CreateProjectApplicationOptions,
 ): Promise<ProjectApplication> {
-	return buildProjectApplication(load, options, createApplication);
+	const { config, logger, routes, settled, services } = await loadProject(load, options);
+	const application = await startApplication(routes, settled, services);
+	return { application, config, logger, routes };
 }
 
 /**
@@ -235,47 +235,22 @@ export function createHonoApp(
 	routes: readonly HonoRoute[],
 	options: CreateHonoAppOptions = {},
 ): Hono {
-	// Read the logger once, so the logger checked here is the one every request uses.
-	const logger = options.logger;
-	if (logger !== undefined) {
-		assertCreatedLogger(logger, "createHonoApp received", "Omit logger to turn logging off.");
-	}
-	return honoApp(routes, options, undefined, {
-		requestLogger: logger,
-		correlationHeader: correlationHeaderOf(options.correlation),
-		report: requestErrorReporterOf(options.onRequestError),
+	const settled = settleOptions(options, {
+		where: "createHonoApp received",
+		turnOff: "Omit logger to turn logging off.",
 	});
+	return honoApp(routes, settled, undefined);
 }
 
-/**
- * The options read once and checked at startup, so a later change to the options cannot replace
- * them: the logger, the correlation header, and the contained `onRequestError`.
- */
-type CheckedOptions = {
-	readonly requestLogger: RoutaLogger | undefined;
-	readonly correlationHeader: string | undefined;
-	readonly report: ReportRequestError | undefined;
-};
-
-/**
- * @param options - Read as given, except for the options `checked` holds
- */
 function honoApp(
 	routes: readonly HonoRoute[],
-	options: Omit<CreateHonoAppOptions, "logger" | "correlation" | "onRequestError">,
+	settled: SettledOptions,
 	services: ServiceMapping | undefined,
-	{ requestLogger, correlationHeader, report }: CheckedOptions,
 ): Hono {
 	const app = new Hono();
-	const methodsByPath = new Map<string, Set<string>>();
-	const routeLogger = requestLogger ?? createLogger({ enabled: false });
-	const validateResponses = shouldValidateResponses(options);
-	const authentication =
-		options.authentication === undefined
-			? undefined
-			: runtimeAuthentication(options.authentication);
-	assertCorrelationReadsNoCredential(correlationHeader, authentication);
-	const requests = identifyRequests(app, routeLogger, correlationHeader, report);
+	const methodsByShape = new Map<string, Set<string>>();
+	const { authentication, correlationHeader, logger } = settled;
+	const requests = identifyRequests(app, logger, correlationHeader, settled.report);
 
 	const registeredRoutes = new Set<string>();
 
@@ -287,14 +262,23 @@ function honoApp(
 		}
 	}
 
-	const registrationRoutes = [
-		...routes.filter((route) => route.method === "head"),
-		...routes.filter((route) => route.method !== "head"),
-	];
+	// Hono answers with the first registered route that matches, so register in precedence
+	// order: at the first segment where two paths differ in kind, the static one goes first.
+	// Paths with the same shape, such as /:slug and /:id, match the same requests, so they stay
+	// together. Within a shape, whatever the parameter names, Hono dispatches HEAD through its GET
+	// router, so explicit HEAD contracts go first as guarded GET handlers that win without
+	// intercepting real GETs.
+	const registrationRoutes = routes
+		.map((route, index) => ({ route, index, shape: pathShape(route.path) }))
+		.sort(
+			(left, right) =>
+				compareShapes(left.shape, right.shape)
+				|| Number(right.route.method === "head") - Number(left.route.method === "head")
+				|| compareText(left.route.path, right.route.path)
+				|| left.index - right.index,
+		);
 
-	// Hono dispatches HEAD through its GET router. Register explicit HEAD contracts
-	// first as guarded GET handlers so they win without intercepting real GETs.
-	for (const route of registrationRoutes) {
+	for (const [position, { route, shape }] of registrationRoutes.entries()) {
 		const method = route.method.toUpperCase();
 		const routeKey = `${method} ${route.path}`;
 		const declared = route.contract as RuntimeRouteContract;
@@ -323,22 +307,21 @@ function honoApp(
 			contract,
 			route.path,
 			route.method,
-			options.lifecycleHeaders,
+			settled.lifecycleHeaders,
 			correlationHeader,
-			routeLogger,
+			logger,
 		);
 		assertUniqueOutcomeNames(contract, route.path, method, prepared.authentication);
 		assertReservedContext(contract, routeKey, authentication !== undefined);
 		assertRouteServices(route, routeKey, services);
 
-		const methods = methodsByPath.get(route.path) ?? new Set<string>();
+		const methods = methodsByShape.get(shape) ?? new Set<string>();
 		methods.add(method);
-		methodsByPath.set(route.path, methods);
+		methodsByShape.set(shape, methods);
 
 		const honoMethod = route.method === "head" ? "GET" : method;
 		const executeRoute = createRequestExecutor(contract, {
-			validateResponses,
-			lifecycleHeaders: options.lifecycleHeaders,
+			application: settled,
 			createContext: route.createContext,
 			services,
 			authentication: prepared.authentication,
@@ -347,7 +330,6 @@ function honoApp(
 			route: routeKey,
 			path: route.path,
 			middlewareNames: route.middlewareNames,
-			report,
 		});
 
 		app.on(honoMethod, route.path, async (context, next) => {
@@ -359,9 +341,17 @@ function honoApp(
 				executeRoute(context.req.raw, context.req.param(), state),
 			);
 		});
+
+		// A shape's OPTIONS and 405 answers follow all of its routes, so a request for a static
+		// path with an undeclared method stops there instead of reaching a dynamic path after it.
+		if (registrationRoutes[position + 1]?.shape !== shape) {
+			registerPathFallbacks(route.path, methods);
+		}
 	}
 
-	for (const [path, methods] of methodsByPath) {
+	return app;
+
+	function registerPathFallbacks(path: string, methods: ReadonlySet<string>): void {
 		const allowedMethods = new Set(methods);
 
 		if (allowedMethods.has("GET")) {
@@ -397,8 +387,6 @@ function honoApp(
 			),
 		);
 	}
-
-	return app;
 }
 
 /** A request's identity, the route pattern that matched it, and the response Routa prepared for it. */
@@ -637,12 +625,6 @@ function automaticOptionsHeaders(request: Request, allow: string): Headers {
 	return headers;
 }
 
-function shouldValidateResponses(options: CreateHonoAppOptions): boolean {
-	const policy = options.responseValidation ?? "development";
-	const runtimeMode = options.runtimeMode ?? "dev";
-	return policy === "always" || runtimeMode === "dev";
-}
-
 /**
  * Rejects outcome declarations that HTTP or the route method forbids, before the app serves traffic.
  *
@@ -848,15 +830,7 @@ function assertUniqueOutcomeNames(
 		Object.keys(contract.responses).map((type) => [type, "the route"]),
 	);
 	// Routa owns the authentication outcomes. Every requireAuth guard shares one.
-	const framework = [
-		...(authentication ? ["authenticationFailed"] : []),
-		...(authentication && rejectsAmbiguousCredentials(authentication)
-			? ["ambiguousCredentials"]
-			: []),
-		...((contract.middleware ?? []).some(isAuthenticationGuard) ? ["authenticationRequired"] : []),
-	];
-
-	for (const type of framework) {
+	for (const type of authentication?.outcomes ?? []) {
 		const previous = seen.get(type);
 
 		if (previous) {
@@ -887,4 +861,36 @@ function assertUniqueOutcomeNames(
 			seen.set(type, label);
 		}
 	}
+}
+
+/** A path with every parameter name removed: `/users/:id` and `/users/:userId` share `/users/:`. */
+function pathShape(path: string): string {
+	return path
+		.split("/")
+		.map((segment) => (segment.startsWith(":") ? ":" : segment))
+		.join("/");
+}
+
+/**
+ * Orders path shapes so the one with a static segment where the other has a parameter comes
+ * first. Shapes that agree segment by segment put the shorter first, then compare as text, so
+ * the order is total and the same whatever other routes exist.
+ */
+function compareShapes(left: string, right: string): number {
+	const leftSegments = left.split("/");
+	const rightSegments = right.split("/");
+
+	for (let index = 0; index < Math.min(leftSegments.length, rightSegments.length); index++) {
+		const difference = Number(leftSegments[index] === ":") - Number(rightSegments[index] === ":");
+
+		if (difference !== 0) {
+			return difference;
+		}
+	}
+
+	return leftSegments.length - rightSegments.length || compareText(left, right);
+}
+
+function compareText(left: string, right: string): number {
+	return Number(left > right) - Number(left < right);
 }

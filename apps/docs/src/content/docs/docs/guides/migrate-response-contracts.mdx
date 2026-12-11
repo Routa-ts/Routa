@@ -37,9 +37,16 @@ validation at runtime and OpenAPI metadata that `openapi check` does not compare
    validation now fails a value the response schema would change, including an extra key
    it would strip, instead of sending the changed value.
 
-5. Compare the generated OpenAPI document with your baseline.
+5. Compare the generated OpenAPI document with your baseline. A baseline written by an older
+   Routa reports the `x-request-id` header on every response of every operation, along with
+   the differences below:
 
    <PackageManagers type="exec" args="openapi check" />
+
+   ```txt
+   OPENAPI_DRIFT: GET /status schema changed: response 200 headers (x-request-id added)
+   OPENAPI_DRIFT: GET /books/{isbn} schema changed: response 200 headers (x-request-id added); response 404 headers (x-request-id added)
+   ```
 
 6. Review each reported difference against [OpenAPI Comes From Source](#openapi-comes-from-source),
    then accept the new contract and commit the baseline.
@@ -465,6 +472,10 @@ first `openapi check` after upgrading reports these differences:
   send, and schema-less outcomes have no `content`. Exported schemas a route uses become
   `components.schemas` entries named after their exports; a `$ref` and an equal inline
   schema are not drift.
+- Every response documents the `x-request-id` header Routa sends with it, which a baseline
+  from an older Routa lacks. Each such line reads `response 200 headers (x-request-id added)`.
+  An added response header does not break clients, so `openapi breaking` passes and
+  `routa openapi breaking --update-baseline` accepts it.
 
 `openapi check` ignores `operationId`, `info`, `servers`, and prose descriptions, so these
 changes appear only in the baseline diff that `--update-baseline` writes:

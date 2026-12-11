@@ -15,6 +15,14 @@ list.
 
 Generated apps keep the CLI in `dependencies` so `routa start` is available at runtime.
 
+The CLI runs on Node.js 24 or later. Bun can install packages and run your scripts, because
+`bun run dev` starts the `routa` script under Node. `bun --bun run` runs the CLI on Bun instead,
+which Routa does not support. Every command except `create` then stops with:
+
+```txt
+Routa's CLI runs on Node.js 24 or later, and Bun 1.4.5 is running it. Run it without bun --bun, for example bun run dev, so the routa script starts under Node.
+```
+
 ## `routa create`
 
 Creates a new Routa app. Shares its implementation with `create-routa-ts`.
@@ -39,13 +47,16 @@ npm run dev
 | `--openapi`, `--no-openapi` | Include or omit the starter OpenAPI document | Include                     |
 | `--git`, `--no-git`         | Initialize or skip a git repository          | Initialize when interactive |
 | `--install`, `--no-install` | Run or skip dependency installation          | Install when interactive    |
+| `--help`, `-h`              | Print usage and create nothing               |                             |
 
 `dir` defaults to `routa-app`. The package manager is detected from
 `npm_config_user_agent` and used for installation and for the printed next-step commands
 only; it is never written into the generated project.
 
-**Exit codes:** `0` on success or user cancellation, `1` when creation, `git init`, or
-installation fails.
+An unknown option fails before anything is written.
+
+**Exit codes:** `0` on success, user cancellation, or `--help`; `1` for an unknown option or
+when creation, `git init`, or installation fails.
 
 ## `routa scaffold`
 
@@ -81,7 +92,9 @@ Preview markers are `+ add`, `~ update`, `= unchanged`, `! conflict`, and `- rem
 
 Validates the route graph, writes `.routa/routes.gen.ts`, typechecks, and starts the
 development server through `tsx`. Watches every `.ts` file under `src/` plus the generated
-metadata, and restarts the runtime when one changes.
+metadata, and restarts the runtime when one changes. It does not watch workspace packages the
+project depends on; restart it through your monorepo tool, as the
+[monorepo guide](/docs/guides/monorepos/) shows.
 
 ```sh
 routa dev
@@ -97,6 +110,11 @@ running.
 
 `--print` resolves the runtime entry point, prints its path, and exits without starting a
 server. It exists for tooling and tests.
+
+The server's environment has `ROUTA_MODE=dev`, and `routa start` sets `ROUTA_MODE=start`, so
+`src/routa.ts` and its imports can branch on the command, for example to print pretty logs in
+development. The CLI always sets it, replacing any value you exported. Routa does not set
+`ROUTA_MODE` for tests or any other command; they see it only if your shell exports it.
 
 ## `routa start`
 
@@ -114,6 +132,11 @@ routa start
 Before starting, Routa checks that every runtime source file has a compiled counterpart in
 `dist/` that is not older than its source, and reports the first file that fails.
 `--print` behaves as it does for `dev`.
+
+The server runs in a child process of the CLI. SIGTERM or SIGINT sent to the CLI's process
+alone, as `docker stop`, systemd, and `kill <pid>` do, stops the server too. The CLI exits as
+the server does: with its exit code, or `128` plus the signal number, so SIGTERM exits `143`.
+The server does not drain in-flight requests before it stops.
 
 ## `routa check`
 
@@ -211,8 +234,17 @@ routa openapi check
 OpenAPI check passed. No drift detected.
 ```
 
-Fails with `Missing .routa/openapi-baseline.json. Run routa scaffold first.` when no
-baseline exists.
+Each difference is one line. A changed operation names what changed: `parameters`,
+`request body`, a response's headers by name, or the rest of a response as its `body`:
+
+```txt
+OPENAPI_DRIFT: GET /users/{id} schema changed: response 200 headers (x-request-id added); response 404 body
+OPENAPI_DRIFT: GET /users/{id} response 422 added
+OPENAPI_DRIFT: DELETE /users/{id} response 404 removed
+OPENAPI_DRIFT: GET /users/{id} security changed
+```
+
+Fails with `Missing .routa/openapi-baseline.json. Run routa openapi breaking --update-baseline to accept the current contract as the first baseline.` when no baseline exists.
 
 ## `routa openapi breaking`
 
@@ -223,9 +255,9 @@ required. This is the check to gate merges on.
 routa openapi breaking [--update-baseline]
 ```
 
-| Flag                | Effect                                                                |
-| ------------------- | --------------------------------------------------------------------- |
-| `--update-baseline` | Write the current generated document as the new baseline and exit `0` |
+| Flag                | Effect                                                                                           |
+| ------------------- | ------------------------------------------------------------------------------------------------ |
+| `--update-baseline` | Write the current generated document as the baseline, creating it when none exists, and exit `0` |
 
 ```txt
 OpenAPI breaking check passed. No breaking changes detected.

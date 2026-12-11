@@ -134,7 +134,7 @@ schema before serializing it with the declared status.
 | Problem                                  | Fix                                                                                                                                                                          |
 | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ROUTA_ROUTE_CONFIG_UNRESOLVED`          | The file must have a default export produced by the `createRouteRoot(path)` helper. Assigning the config to a variable that is exported later cannot be resolved statically. |
-| `ROUTA_MISSING_SUCCESS_RESPONSE`         | Every method needs at least one response with a 2xx status.                                                                                                                  |
+| `ROUTA_MISSING_SUCCESS_RESPONSE`         | Every method needs at least one response with a 2xx status or a redirect (`301`, `302`, `303`, `307`, `308`).                                                                |
 | `ROUTA_RESULT_TYPE`                      | The handler returned a name that is not a key of `responses`. Check for a typo or add the outcome.                                                                           |
 | The route returns 404 for every request. | Metadata is stale. Run `routa generate` and restart the server.                                                                                                              |
 

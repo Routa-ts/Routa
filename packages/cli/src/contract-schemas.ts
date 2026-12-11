@@ -1,27 +1,34 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { isHeaderName, requestIdHeader, reservedResponseHeaders } from "@routa-ts/contract-rules";
 import {
-	createRouteObject,
+	authenticationOutcomes,
+	isHeaderName,
+	requestIdHeader,
+	reservedResponseHeaders,
+} from "@routa-ts/contract-rules";
+import {
 	objectLiteral,
 	propertyName,
 	propertyValue,
 	resolveImportFile,
-	routeConfigObject,
 	unwrapExpression,
 } from "./ast.js";
-import {
-	ambiguousCredentialsDescription,
-	type AuthenticationMetadata,
-	authenticationFailedDescription,
-	authenticationRequiredDescription,
-	rejectsAmbiguousCredentials,
-} from "./authentication.js";
+import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
 import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
+import {
+	defaultImportSource,
+	type OutcomeEntry,
+	outcomeEntries,
+	packageSource,
+} from "./declarations.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
+import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
+
+const packageSchemaSuggestion =
+	"Declare the schema in this project and import it through a relative path. A workspace package can keep the types and logic: end the project's schema with satisfies z.ZodType<T>, using the package's type.";
 
 /**
  * An OpenAPI 3.1 Schema Object projected from a Zod schema.
@@ -165,7 +172,9 @@ export function projectContractSchemas(
 				contract?.lifecycle ?? { owned: new Set() },
 			);
 			const authentication = options.authentication
-				? projector.routaOutcomes(authenticationOutcomes(chain, method, options.authentication))
+				? projector.routaOutcomes(
+						projectedAuthenticationOutcomes(chain, method, options.authentication),
+					)
 				: [];
 			methods[method] = {
 				input: contract?.input ?? {},
@@ -189,73 +198,37 @@ export function projectContractSchemas(
 }
 
 /**
- * The authentication outcomes Routa owns on an operation: `authenticationFailed` everywhere,
- * `authenticationRequired` behind a `requireAuth` guard, and `ambiguousCredentials` in strict
- * multiple-credential mode where more than one scheme is accepted. Each has a stable problem body;
- * the `401` outcomes require a `WWW-Authenticate` challenge. HEAD responses have no body, so a
- * HEAD operation documents each status as one bodyless response.
+ * The authentication outcomes Routa owns on an operation, each with its stable problem body and,
+ * for a challenge outcome, a required `WWW-Authenticate` header. HEAD responses have no body, so
+ * a HEAD operation documents each status as one bodyless response.
  */
-function authenticationOutcomes(
+function projectedAuthenticationOutcomes(
 	chain: readonly MiddlewareMetadata[],
 	method: string,
 	authentication: AuthenticationMetadata,
 ): ProjectedOutcome[] {
-	const outcome = (
-		name: string,
-		status: number,
-		problem: string,
-		title: string,
-		description: string,
-	): ProjectedOutcome => ({
-		name,
-		status,
-		producer: "Routa authentication",
-		label: `"${name}"`,
-		description,
-		schema: {
-			type: "object",
-			required: ["type", "title", "status"],
-			properties: {
-				type: { type: "string", const: `https://routa-ts.dev/problems/${problem}` },
-				title: { type: "string", const: title },
-				status: { type: "number", const: status },
+	const outcomes = operationOutcomes(chain, authentication).map((name): ProjectedOutcome => {
+		const { status, type, title, description, challenge } = authenticationOutcomes[name];
+		return {
+			name,
+			status,
+			producer: "Routa authentication",
+			label: `"${name}"`,
+			description,
+			schema: {
+				type: "object",
+				required: ["type", "title", "status"],
+				properties: {
+					type: { type: "string", const: type },
+					title: { type: "string", const: title },
+					status: { type: "number", const: status },
+				},
 			},
-		},
-		...(status === 401
-			? { headers: { "www-authenticate": { required: true, schema: { type: "string" } } } }
-			: {}),
+			...(challenge
+				? { headers: { "www-authenticate": { required: true, schema: { type: "string" } } } }
+				: {}),
+		};
 	});
-	const outcomes: ProjectedOutcome[] = [
-		outcome(
-			"authenticationFailed",
-			401,
-			"authentication-failed",
-			"Authentication failed",
-			authenticationFailedDescription,
-		),
-		...(chain.some((item) => item.authentication)
-			? [
-					outcome(
-						"authenticationRequired",
-						401,
-						"authentication-required",
-						"Authentication required",
-						authenticationRequiredDescription,
-					),
-				]
-			: []),
-		...(rejectsAmbiguousCredentials(chain, authentication)
-			? [
-					outcome(
-						"ambiguousCredentials",
-						400,
-						"ambiguous-credentials",
-						"Ambiguous credentials",
-						ambiguousCredentialsDescription,
-					),
-				]
-			: []),
-	];
 
 	if (method !== "head") {
 		return outcomes;
@@ -585,7 +558,7 @@ function literalText(schema: JsonSchema): string | undefined {
 }
 
 const unsupportedSuggestion =
-	"Use a supported Zod construct: primitives, z.literal, z.enum, z.object, z.array, z.record, z.union, z.discriminatedUnion, z.intersection or .and(), .optional(), .nullable(), checks such as .min(), and .meta() or .describe().";
+	"Use a supported Zod construct: primitives, z.literal, z.enum, z.object, z.array, z.record, z.union, z.discriminatedUnion, z.intersection or .and(), .optional(), .exactOptional(), .nullable(), checks such as .min(), and .meta() or .describe().";
 
 class SchemaProjector {
 	readonly diagnostics: Diagnostic[] = [];
@@ -619,12 +592,11 @@ class SchemaProjector {
 		const schemasFile = join(dirname(routeFile), "schemas.ts");
 		const schemas = existsSync(join(this.cwd, schemasFile)) ? this.source(schemasFile) : undefined;
 		const route = this.source(routeFile, schemas);
-		const config = routeConfigObject(this.parse(routeFile));
+		const parsed = readRouteFile(this.parse(routeFile));
 		const contracts: ReturnType<SchemaProjector["routeContracts"]> = {};
 
 		for (const method of methods) {
-			const value = config && propertyValue(config, method);
-			const contract = value && createRouteObject(value);
+			const contract = parsed?.contracts.get(method);
 
 			if (!contract) {
 				continue;
@@ -1116,6 +1088,87 @@ class SchemaProjector {
 	}
 
 	/**
+	 * Why an outcome name could not be followed to a const object: a default import, a package or
+	 * path-alias import, or anything else, with a suggestion when the generic one does not fit.
+	 */
+	private unreadableReference(
+		name: string,
+		reference: string,
+		file: string,
+		label: string,
+	): { detail: string; suggestion?: string } {
+		const defaultSource = defaultImportSource(this.cwd, file, reference, this.parser);
+
+		if (defaultSource?.startsWith(".")) {
+			return {
+				detail: `${label} "${name}" is a default import from "${defaultSource}". Routa follows shared outcomes only through named imports`,
+				suggestion: `Export the outcome by name, such as export const ${reference} = { status: 404, schema: Problem } as const, and import it with import { ${reference} } from a relative path.`,
+			};
+		}
+
+		const specifier = packageSource(this.cwd, file, reference, this.parser) ?? defaultSource;
+		return {
+			detail: specifier
+				? `${label} "${name}" is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`
+				: `${label} "${name}" refers to ${reference}, which is not a const object literal Routa can read`,
+		};
+	}
+
+	/**
+	 * The status of an outcome entry Routa can read, or `undefined` after reporting why it cannot:
+	 * a name it cannot follow to a const object, a status that is not a number literal, or a
+	 * spread or computed key in the object.
+	 */
+	private readableStatus(
+		entry: OutcomeEntry,
+		kind: "route" | "middleware",
+		context: Context,
+		outcomeContext: Context,
+	): number | undefined {
+		const { outcome, property: response } = entry;
+		const file = context.source.file;
+		const status = outcome && numericLiteral(propertyValue(outcome, "status"));
+		const label = kind === "route" ? "route outcome" : "middleware reject";
+		const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
+
+		if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
+			const problem = this.unreadableReference(entry.name, entry.reference, file, label);
+			this.unsupported(response, context, problem.detail, problem.suggestion ?? suggestion);
+			return undefined;
+		}
+
+		if (outcome && status === undefined && entry.name !== undefined) {
+			this.unsupported(
+				response,
+				context,
+				`${label} "${entry.name}" needs a number literal status, such as status: 404${entry.file === file ? "" : `, in ${entry.file}`}`,
+				suggestion,
+			);
+			return undefined;
+		}
+
+		if (
+			!outcome
+			|| status === undefined
+			|| outcome.properties.some(
+				(property) =>
+					(!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property))
+					|| ts.isComputedPropertyName(property.name),
+			)
+		) {
+			this.unsupported(
+				outcome && entry.file !== file ? outcome : response,
+				outcome ? outcomeContext : context,
+				`${label}s need static status and schema properties without spreads or computed keys`,
+				suggestion,
+			);
+			return undefined;
+		}
+
+		return status;
+	}
+
+	/**
 	 * Reads a record of named outcomes: a route's `responses`, or a middleware's `rejects` when
 	 * `middleware` names it. Both follow the same declaration rules, so a reject gets every check
 	 * a route outcome gets.
@@ -1142,26 +1195,16 @@ class SchemaProjector {
 			);
 		}
 
-		for (const response of responses?.properties ?? []) {
-			const outcome = ts.isPropertyAssignment(response)
-				? objectLiteral(response.initializer)
-				: undefined;
-			const status = outcome && numericLiteral(propertyValue(outcome, "status"));
+		for (const entry of responses
+			? outcomeEntries(this.cwd, source.file, responses, this.parser)
+			: []) {
+			const { outcome, property: response } = entry;
+			// A shared outcome's schema, headers, and cookies resolve in the file that declares it.
+			const outcomeContext: Context =
+				entry.file === source.file ? context : { ...context, source: this.source(entry.file) };
+			const status = this.readableStatus(entry, kind, context, outcomeContext);
 
-			if (
-				!outcome
-				|| status === undefined
-				|| outcome.properties.some(
-					(property) =>
-						(!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property))
-						|| ts.isComputedPropertyName(property.name),
-				)
-			) {
-				this.unsupported(
-					response,
-					context,
-					`${kind === "route" ? "route outcomes" : "middleware rejects"} need static status and schema properties without spreads or computed keys`,
-				);
+			if (!outcome || status === undefined) {
 				continue;
 			}
 
@@ -1169,10 +1212,10 @@ class SchemaProjector {
 			const text = description && stringLiteral(description);
 
 			if (description && text === undefined) {
-				this.unsupported(description, context, "outcome descriptions need a string literal");
+				this.unsupported(description, outcomeContext, "outcome descriptions need a string literal");
 			}
 
-			const name = ts.isPropertyAssignment(response) ? propertyName(response.name) : undefined;
+			const name = entry.name;
 
 			if (name === undefined) {
 				this.unsupported(response, context, "outcome names need an identifier or string literal");
@@ -1182,10 +1225,10 @@ class SchemaProjector {
 			const schema = propertyValue(outcome, "schema");
 			const headers = propertyValue(outcome, "headers");
 			const projectedHeaders = headers
-				? this.responseHeaders(headers, context, lifecycleOwned)
+				? this.responseHeaders(headers, outcomeContext, lifecycleOwned)
 				: undefined;
 			const cookies = propertyValue(outcome, "cookies");
-			const projectedCookies = cookies ? this.responseCookies(cookies, context) : undefined;
+			const projectedCookies = cookies ? this.responseCookies(cookies, outcomeContext) : undefined;
 
 			result.push({
 				name,
@@ -1196,7 +1239,7 @@ class SchemaProjector {
 						? `"${name}"`
 						: `"${name}" (a reject of middleware ${middleware})`,
 				description: text ?? humanizeOutcomeName(name),
-				...(schema ? { schema: this.materialize(this.node(schema, context)) } : {}),
+				...(schema ? { schema: this.materialize(this.node(schema, outcomeContext)) } : {}),
 				...(projectedHeaders ? { headers: projectedHeaders } : {}),
 				...(projectedCookies?.length ? { cookies: projectedCookies } : {}),
 			});
@@ -1226,7 +1269,10 @@ class SchemaProjector {
 		const object = this.localObject(deprecation, source);
 
 		if (!object || object.properties.some((property) => ts.isSpreadAssignment(property))) {
-			return { owned: new Set(["deprecation", "sunset"]), unreadable: deprecation };
+			return {
+				owned: new Set(["deprecation", "sunset"]),
+				unreadable: { node: deprecation, source },
+			};
 		}
 
 		return {
@@ -1236,6 +1282,40 @@ class SchemaProjector {
 				...(propertyValue(object, "replacement") ? ["link"] : []),
 			]),
 		};
+	}
+
+	/**
+	 * Resolves an expression to an array literal, following constants the file declares or imports
+	 * by name through a relative path, such as `const types = ["a", "b"] as const`.
+	 */
+	private constArray(
+		expression: ts.Expression,
+		source: SchemaSource,
+	): ts.ArrayLiteralExpression | undefined {
+		const seen = new Set<string>();
+		let current = unwrapExpression(expression);
+		let scope = source;
+
+		while (ts.isIdentifier(current) && !seen.has(`${scope.file}#${current.text}`)) {
+			seen.add(`${scope.file}#${current.text}`);
+			const declaration = lookup(scope, current.text);
+			const binding = declaration?.initializer.parent;
+
+			// A let or var can be reassigned, so its initializer may not be the values z.enum() gets.
+			if (
+				!declaration
+				|| !binding
+				|| !ts.isVariableDeclaration(binding)
+				|| (binding.parent.flags & ts.NodeFlags.Const) === 0
+			) {
+				return undefined;
+			}
+
+			current = unwrapExpression(declaration.initializer);
+			scope = declaration.source;
+		}
+
+		return ts.isArrayLiteralExpression(current) ? current : undefined;
 	}
 
 	/** Resolves an expression to an object literal, following local constants in the same file. */
@@ -1350,8 +1430,10 @@ class SchemaProjector {
 				);
 			}
 
+			// Reported in the route's file: a shared outcome's headers resolve elsewhere, but the
+			// deprecation that needs fixing belongs to the route.
 			if (lower === "link" && lifecycle.unreadable) {
-				this.report(context.source, lifecycle.unreadable, {
+				this.report(lifecycle.unreadable.source, lifecycle.unreadable.node, {
 					code: "ROUTA_SCHEMA_UNSUPPORTED",
 					message:
 						"Route deprecation needs a static object with literal properties, so Routa cannot tell whether lifecycle headers own the link header",
@@ -2112,9 +2194,8 @@ class SchemaProjector {
 		if (!specifier.startsWith(".")) {
 			return {
 				code,
-				message: `Schema ${name} is imported from "${specifier}", and Routa follows only relative imports`,
-				suggestion:
-					"Import the schema through a relative path. Routa does not resolve packages or tsconfig paths.",
+				message: `Schema ${name} is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`,
+				suggestion: packageSchemaSuggestion,
 			};
 		}
 
@@ -2123,6 +2204,16 @@ class SchemaProjector {
 				code,
 				message: `Schema ${name} is imported from "${specifier}", which Routa could not find`,
 				suggestion: "Point the import at a TypeScript module in the project.",
+			};
+		}
+
+		const reexported = packageSource(this.cwd, source.file, name, this.parser);
+
+		if (reexported) {
+			return {
+				code,
+				message: `Schema ${name} is imported from "${specifier}", which re-exports it from "${reexported}", a package or path alias. Routa follows only relative imports to this project's source`,
+				suggestion: packageSchemaSuggestion,
 			};
 		}
 
@@ -2193,9 +2284,12 @@ class SchemaProjector {
 					? this.intersection([this.node(first, context), this.node(second, context)], context)
 					: this.missing(call, context);
 			case "optional":
+			case "exactOptional":
 			case "nullable":
 			case "nullish":
-				return first ? this.wrapper(name, this.node(first, context)) : this.missing(call, context);
+				return first
+					? this.wrapper(name === "exactOptional" ? "optional" : name, this.node(first, context))
+					: this.missing(call, context);
 			case "stringbool":
 				// Parameters follow the convention where `type: boolean` means the
 				// strings "true" and "false". A JSON body receives the string itself.
@@ -2247,6 +2341,11 @@ class SchemaProjector {
 
 		if (name === "optional" || name === "nullable" || name === "nullish" || name === "readonly") {
 			return this.wrapper(name, receiver());
+		}
+
+		// JSON has no undefined, so an exact optional property documents like an optional one.
+		if (name === "exactOptional") {
+			return this.wrapper("optional", receiver());
 		}
 
 		if (name === "nonoptional") {
@@ -2385,14 +2484,28 @@ class SchemaProjector {
 	}
 
 	private enumeration(call: ts.CallExpression, context: Context): SchemaNode {
-		const argument = call.arguments[0] && unwrapExpression(call.arguments[0]);
-		const values =
-			argument && ts.isArrayLiteralExpression(argument)
-				? argument.elements.map((element) => stringLiteral(element))
-				: undefined;
+		const argument = call.arguments[0] && this.constArray(call.arguments[0], context.source);
+		const values = argument?.elements.map((element) => stringLiteral(element));
 
 		if (!values || values.some((value) => value === undefined)) {
-			return this.unsupported(call, context, "z.enum() needs an inline array of string literals");
+			const first = call.arguments[0] && unwrapExpression(call.arguments[0]);
+			const specifier =
+				first && ts.isIdentifier(first) ? (context.source.imports.get(first.text) ?? "") : "";
+
+			if (first && ts.isIdentifier(first) && specifier !== "" && !specifier.startsWith(".")) {
+				return this.unsupported(
+					call,
+					context,
+					`z.enum() values ${first.text} are imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`,
+					`Declare the values in this project, such as export const ${first.text} = ["created", "deleted"] as const, and import them through a relative path.`,
+				);
+			}
+
+			return this.unsupported(
+				call,
+				context,
+				"z.enum() needs an array of string literals, inline or in a const declared in this project",
+			);
 		}
 
 		return plainNode({ type: "string", enum: values });
@@ -3116,7 +3229,11 @@ function signedNumber(expression: ts.Expression): number | undefined {
 }
 
 /** The header names the lifecycle owns on a route, and a deprecation expression that could not be read. */
-type LifecycleOwnership = { owned: ReadonlySet<string>; unreadable?: ts.Expression };
+type LifecycleOwnership = {
+	owned: ReadonlySet<string>;
+	/** A route deprecation Routa cannot read, with the route source that declares it. */
+	unreadable?: { node: ts.Expression; source: SchemaSource };
+};
 
 /** Header names Routa owns on every response. */
 const reservedHeaderNames: ReadonlySet<string> = new Set(reservedResponseHeaders);

@@ -33,8 +33,33 @@ Suggestion: Parse the incoming value with a declarative schema first, then use .
 A required file or directory is missing: `package.json`, `tsconfig.json`, `src/`, or
 `src/routa.ts`.
 
-**Fix:** run the command from the project root. If you are adding Routa to an existing
-project, create `src/routa.ts` with a default `createRouta()` export.
+**Fix:** run the command from the project root. Run from a workspace root, the suggestion names
+the Routa projects it finds up to three directories down:
+
+```txt
+ROUTA_PROJECT_REQUIRED: tsconfig.json: Missing tsconfig.json. Routa commands must run inside a TypeScript Routa project.
+Suggestion: Run this command in the Routa project at services/api, or through your package manager's workspace filter.
+```
+
+If you are adding Routa to an existing project, create `src/routa.ts` with a default
+`createRouta()` export.
+
+### `ROUTA_PNP_UNSUPPORTED`
+
+The project, or a workspace above it, was installed with Plug'n'Play: Routa found a
+`.pnp.cjs` file. `check`, `dev`, and `build` report it instead of running TypeScript,
+because the TypeScript 7 compiler resolves packages only from `node_modules`. Routa looks from
+the project upward. A directory with `.pnp.cjs` reports it, even when it also has
+`node_modules`. A directory with `node_modules` and no `.pnp.cjs` ends the search, so a project
+with its own install inside an unrelated Plug'n'Play folder is checked as usual.
+
+```txt
+ROUTA_PNP_UNSUPPORTED: .pnp.cjs: Routa does not support Plug'n'Play installs. TypeScript 7 resolves packages only from node_modules.
+Suggestion: With Yarn, set nodeLinker: node-modules in .yarnrc.yml. With pnpm, remove node-linker=pnp. Then reinstall.
+```
+
+**Fix:** with Yarn 2 or later, add `nodeLinker: node-modules` to `.yarnrc.yml`. With pnpm,
+remove `node-linker=pnp`. Reinstall, which removes `.pnp.cjs` and writes `node_modules`.
 
 ## Route Discovery
 
@@ -49,6 +74,34 @@ building the config through a variable, a function, or a conditional cannot be r
 ```ts
 // Resolvable
 export default route({ get: createRoute({ /* ... */ }) });
+```
+
+Routa recognizes `createRouteRoot` imported from `@routa-ts/core`, under its own name, an alias,
+or a namespace import such as `core.createRouteRoot`.
+
+### `ROUTA_ROUTE_METHOD_UNRESOLVED`
+
+A route file declares an HTTP method whose value is not a `createRoute({ ... })` call Routa can
+read, so the method would be missing from generated metadata, checks, and OpenAPI.
+
+```txt
+ROUTA_ROUTE_METHOD_UNRESOLVED: src/routes/status/route.ts: GET /status in src/routes/status/route.ts is not a createRoute({ ... }) call Routa can read, so it would not be generated, checked, or documented.
+Suggestion: Call createRoute from @routa-ts/core directly as the method's value, with the contract as an object literal. An aliased or namespace import works; a createRoute re-exported from another module or a contract built elsewhere does not.
+```
+
+**Fix:** import `createRoute` from `@routa-ts/core`, under any name or through a namespace
+import, and call it with the contract object written in place.
+
+```ts title="src/routes/status/route.ts"
+import { createRoute as defineRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/status")({
+	get: defineRoute({
+		responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+		run: () => ({ type: "success", data: { ok: true } }),
+	}),
+});
 ```
 
 ### `ROUTA_DUPLICATE_ROUTE`
@@ -79,7 +132,9 @@ in sync with the declared methods.
 
 ### `ROUTA_MISSING_SUCCESS_RESPONSE`
 
-A method declares no response with a 2xx status.
+A method declares no response with a 2xx status and no redirect: `301`, `302`, `303`, `307`,
+or `308`. A redirect-only route, such as a short link that answers `302` or `404`, passes.
+`304` and other `3xx` statuses do not count.
 
 **Fix:** add one. `204` counts, which is the usual answer for `DELETE`.
 
@@ -302,6 +357,17 @@ another array or computes an entry.
 typed helper's, such as `defineRateLimitMiddleware({ ... })` where the helper is a `const` or
 relative import bound to `createMiddleware<Requirements>()`. Unresolvable middleware would run
 without contract checks, so Routa refuses it.
+
+Middleware imported from a package or tsconfig path alias, such as a workspace package,
+reports that specifier:
+
+```txt
+ROUTA_MIDDLEWARE_UNRESOLVED: src/routes/users/route.ts: Middleware withTenant is imported from "@svc/auth", a package or path alias. Routa reads middleware contracts only through relative imports, so it would run without contract checks.
+Suggestion: Declare the createMiddleware contract in this project, such as in src/middleware/, and import it through a relative path. Its run can call the package's functions.
+```
+
+Declare the contract in the project and call the package from its `run`, as the
+[monorepo guide](/docs/guides/monorepos/) shows.
 
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`
 
@@ -707,25 +773,46 @@ and a `schema` written in place, not spread in. A `createMiddleware` config cann
 in properties after its `rejects`, or anywhere when it has no `rejects`, because the spread
 could hide or replace them.
 
+An outcome can name a `const` object declared in the project, as `notFound` or
+`missing: notFound`. One that names something else, or a constant imported from a package or
+path alias, reports which outcome:
+
+```txt
+ROUTA_SCHEMA_UNSUPPORTED: src/routes/todos/route.ts: Unsupported schema for OpenAPI (route outcome "notFound" is imported from "@acme/outcomes", a package or path alias. Routa follows only relative imports to this project's source): notFound
+```
+
 In response schemas, Routa also reports a `.check()` argument it cannot classify, such as
 a check built by your own function, and URL options whose `normalize` value it cannot read.
 
 **Fix:** write the schema with supported Zod constructs. Compose objects with
 `z.intersection()` or `.and()`, and describe dates on the wire with `z.iso.datetime()` or
 `z.iso.date()`. Pass `.check()` a Zod check such as `z.minLength(1)` or an inline function,
-and write URL options as an object literal.
+and write URL options as an object literal. For an outcome Routa cannot read, write it in
+place, or declare it as an `export const` object with `as const` in a project file and
+import it by name, such as `import { notFound } from "../../errors.js"`, through a relative
+path. A default import or a package import reports this code.
 
 ### `ROUTA_SCHEMA_UNRESOLVED`
 
 A schema identifier does not name a declaration Routa can read. Routa reads route schemas
 from the route file and its sibling `schemas.ts`, middleware reject schemas from the file
-that declares the middleware, and schemas those files import by name through a relative
+that declares the middleware, a shared outcome's schema from the file that declares the
+outcome, and schemas those files import by name through a relative
 path, following aliases and re-exports. It does not resolve package imports, tsconfig path
 aliases, default imports, or modules it cannot find. A namespace member such as
 `schemas.User` reports `ROUTA_SCHEMA_UNSUPPORTED` instead.
 
 **Fix:** declare the schema in one of those files, or export it with `export const` from a
-project module and import it by name through a relative path.
+project module and import it by name through a relative path. For a shared outcome, that is
+the outcome's own file, such as `src/errors.ts`, not the route that uses it. A schema from a workspace package, imported directly or
+re-exported by a `schemas.ts`, names the package:
+
+```txt
+ROUTA_SCHEMA_UNRESOLVED: src/routes/orders/route.ts: Schema Order is imported from "./schemas.js", which re-exports it from "@orders/domain", a package or path alias. Routa follows only relative imports to this project's source: Order
+Suggestion: Declare the schema in this project and import it through a relative path. A workspace package can keep the types and logic: end the project's schema with satisfies z.ZodType<T>, using the package's type.
+```
+
+The [monorepo guide](/docs/guides/monorepos/) shows that split.
 
 ### `ROUTA_RESPONSE_SCHEMA_MUTATION`
 
@@ -1050,19 +1137,19 @@ Scaffolding computed a file path outside the project root and refused to touch i
 Some conditions fail without a `ROUTA_*` code because they are detected at registration or
 in the OpenAPI commands rather than during route validation:
 
-| Message                                                                 | Meaning                                                    |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------- |
-| `Missing .routa/openapi-baseline.json. Run routa scaffold first.`       | No accepted contract exists yet                            |
-| `Regeneration requires preview or confirmation.`                        | Scaffolding again without `--preview` or `--yes`           |
-| `Outcome "…" on … is declared by … and by …`                            | A route outcome and a reject, or two rejects, share a name |
-| `Duplicate route registration: …`                                       | The same method and path registered twice at runtime       |
-| `Middleware requires ctx.… but it was not provided.`                    | A required context key was missing at request time         |
-| `Middleware … on … requires service "…", but ctx.services does not …`   | A required service was missing at request time             |
-| `… provides ctx.services, which Routa reserves …`                       | A `provides` schema cast past TypeScript names `services`  |
-| `src/routa.ts configures services that routa generate could not read …` | A spread or computed config hides `services`               |
-| `.routa/routes.gen.ts declares application services, but …`             | Metadata is stale after removing `services`; regenerate    |
-| `The application services factory must return exactly …`                | The factory returned missing or extra service names        |
-| `Missing compiled runtime output for …`                                 | `routa start` without a current `routa build`              |
+| Message                                                                                                                                    | Meaning                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------- |
+| `Missing .routa/openapi-baseline.json. Run routa openapi breaking --update-baseline to accept the current contract as the first baseline.` | No accepted contract exists yet                            |
+| `Regeneration requires preview or confirmation.`                                                                                           | Scaffolding again without `--preview` or `--yes`           |
+| `Outcome "…" on … is declared by … and by …`                                                                                               | A route outcome and a reject, or two rejects, share a name |
+| `Duplicate route registration: …`                                                                                                          | The same method and path registered twice at runtime       |
+| `Middleware requires ctx.… but it was not provided.`                                                                                       | A required context key was missing at request time         |
+| `Middleware … on … requires service "…", but ctx.services does not …`                                                                      | A required service was missing at request time             |
+| `… provides ctx.services, which Routa reserves …`                                                                                          | A `provides` schema cast past TypeScript names `services`  |
+| `src/routa.ts configures services that routa generate could not read …`                                                                    | A spread or computed config hides `services`               |
+| `.routa/routes.gen.ts declares application services, but …`                                                                                | Metadata is stale after removing `services`; regenerate    |
+| `The application services factory must return exactly …`                                                                                   | The factory returned missing or extra service names        |
+| `Missing compiled runtime output for …`                                                                                                    | `routa start` without a current `routa build`              |
 
 <Aside type="note" title="Generated documents carry diagnostics">
 	When OpenAPI generation runs against a project that does not validate, the output

@@ -132,6 +132,26 @@ comes from source alone, and `--update-baseline` overwrites the file with it.
 - Generation is deterministic. Identical source produces identical output, so an unexpected
   diff means an unexpected contract change.
 
+## Build Caches
+
+Build tools such as Turborepo restore a task's declared outputs on a cache hit. Only
+`routes.gen.ts` and `testing.gen.ts` are outputs of `routa check`, `routa build`, `routa dev`,
+and `routa generate`: Routa rewrites them from source on every run. `manifest.json` and
+`openapi-baseline.json` are accepted state that only `routa scaffold` and
+`routa openapi breaking --update-baseline` change. Caching `.routa/**` as an output restores an
+older baseline over one you accepted, so list the two generated files instead, along with
+`dist/**` for `routa build`:
+
+```json title="turbo.json"
+{
+	"tasks": {
+		"build": {
+			"outputs": ["dist/**", ".routa/routes.gen.ts", ".routa/testing.gen.ts"]
+		}
+	}
+}
+```
+
 ## Limits
 
 Generated metadata is only as fresh as the last successful command. A stale

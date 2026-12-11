@@ -3,6 +3,7 @@
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve } from "@hono/node-server";
+import type { RequestErrorDiagnostic } from "@routa-ts/core";
 import {
 	createProjectApplication as createApplicationFromModules,
 	type ProjectApplication,
@@ -77,6 +78,13 @@ export async function startRuntime(
 		} catch {
 			// A throw here would end the process before the release above finishes.
 		}
+
+		// Outside the logger, so the cause reads plainly even with logging off or redirected.
+		if ((error as NodeJS.ErrnoException).code === "EADDRINUSE") {
+			console.error(
+				`Port ${port} on ${hostname} is already in use. Stop the process using it, or set PORT to another port.`,
+			);
+		}
 	});
 }
 
@@ -97,7 +105,20 @@ export function createProjectApplication(
 ): Promise<ProjectApplication> {
 	return createApplicationFromModules(
 		(file) => import(pathToFileURL(runtimePath(cwd, runtimeRoot, file)).href),
-		{ runtimeMode },
+		runtimeMode === "dev"
+			? { runtimeMode, defaultOnRequestError: printRequestError }
+			: { runtimeMode },
+	);
+}
+
+/**
+ * Prints a failed request and the value it threw, stack included, in `routa dev`, where Routa's
+ * logs leave the error's text out. `onRequestError` in `src/routa.ts` replaces it.
+ */
+function printRequestError(error: unknown, diagnostic: RequestErrorDiagnostic): void {
+	console.error(
+		`${diagnostic.method} ${diagnostic.route} failed with ${diagnostic.status} (${diagnostic.code} in ${diagnostic.stage}). Routa dev prints this because src/routa.ts sets no onRequestError.`,
+		error,
 	);
 }
 

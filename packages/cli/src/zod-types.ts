@@ -42,6 +42,10 @@ export function zodType(expression: ts.Expression): string {
 		return `${zodType(callee.expression)} | undefined`;
 	}
 
+	if (call === "exactOptional" && ts.isPropertyAccessExpression(callee)) {
+		return zodType(callee.expression);
+	}
+
 	if (call === "object") {
 		const shape = objectLiteral(unwrapped.arguments[0]);
 
@@ -120,7 +124,8 @@ function isZodOptional(expression: ts.Expression): boolean {
 		return false;
 	}
 
-	return callName(unwrapped) === "optional";
+	const name = callName(unwrapped);
+	return name === "optional" || name === "exactOptional";
 }
 
 /**

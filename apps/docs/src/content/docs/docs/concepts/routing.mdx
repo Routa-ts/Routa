@@ -128,8 +128,12 @@ Any other `.ts` file is a route file.
 ## Limits
 
 Routa v0 has no catch-all or optional segments, no regex constraints in path syntax, and
-no explicit route priority. Constrain a parameter with its Zod schema instead. Matching is
-handled by Hono's router, so static segments take precedence over dynamic ones.
+no explicit route priority. Constrain a parameter with its Zod schema instead. Static segments
+take precedence over dynamic ones, whatever order the files sort in: with `src/routes/$slug/`
+beside `src/routes/status/`, `GET /status` reaches the status route and `GET /anything-else`
+reaches `/:slug`. Routa compares paths segment by segment, and the first segment where one path
+is static and the other is a parameter decides, so `/links/:id` answers `/links/stats` before
+`/:slug/stats` does.
 
 <Aside type="caution" title="v0 status">
 	Directory style, flat style, dynamic segments, and route groups are all implemented in

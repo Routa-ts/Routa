@@ -219,7 +219,45 @@ describe("OpenAPI generated from source", () => {
 			const result = await run(["openapi", "check"], { cwd });
 
 			expect(result.code).toBe(1);
-			expect(result.stderr).toContain("OPENAPI_DRIFT: GET /users/{id} schema changed");
+			expect(result.stderr).toBe(
+				"OPENAPI_DRIFT: GET /users/{id} schema changed: response 200 body\n",
+			);
+		});
+
+		it("names a response header a Routa upgrade added", async () => {
+			const cwd = project({
+				"src/routes/users/$id/schemas.ts": userSchemas,
+				"src/routes/users/$id/route.ts": userRoute(),
+			});
+			const accepted = generateOpenApi(cwd) as Json;
+			const get = operation(accepted, "/users/{id}", "get") as {
+				responses: Record<string, { headers?: Record<string, unknown> }>;
+			};
+			// A baseline written before Routa documented x-request-id on every response.
+			for (const response of Object.values(get.responses)) {
+				delete response.headers?.["x-request-id"];
+			}
+			writeBaseline(cwd, accepted);
+
+			const result = await run(["openapi", "check"], { cwd });
+
+			expect(result.code).toBe(1);
+			expect(result.stderr).toBe(
+				"OPENAPI_DRIFT: GET /users/{id} schema changed: response 200 headers (x-request-id added); response 404 headers (x-request-id added)\n",
+			);
+		});
+
+		it("says a response status was added", async () => {
+			const cwd = project({
+				"src/routes/users/$id/schemas.ts": userSchemas,
+				"src/routes/users/$id/route.ts": userRoute({ notFound: false }),
+			});
+			acceptedBaseline(cwd);
+			writeFileSync(join(cwd, "src/routes/users/$id/route.ts"), userRoute());
+
+			const result = await run(["openapi", "check"], { cwd });
+
+			expect(result.stderr).toBe("OPENAPI_DRIFT: GET /users/{id} response 404 added\n");
 		});
 	});
 

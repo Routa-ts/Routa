@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { expectNoLeak } from "@routa-ts/contract-rules/testing";
 import { z } from "zod";
 import type * as AuthenticationModule from "./authentication.js";
+import { ambiguousCredentialsOutcome, authenticationFailedOutcome } from "./authentication.js";
 import {
 	createApplication,
 	createHonoApp,
@@ -959,6 +960,49 @@ describe("project applications", () => {
 		}
 	});
 
+	it("serves the schemes it checked against the metadata, even when the services factory changes them", async () => {
+		let factoryRan = false;
+		const { "src/routa.ts": _config, ...modules } = project({
+			metadata: { routaApplicationServices: [] },
+		});
+		const load = (file: string) =>
+			file === "src/routa.ts"
+				? Promise.resolve({
+						default: {
+							logger: false,
+							services: () => {
+								factoryRan = true;
+								return {};
+							},
+							authentication: {
+								principal: Principal,
+								// A scheme the generated metadata does not declare appears once the factory runs.
+								get schemes() {
+									return factoryRan ? { userToken, serviceKey } : { userToken };
+								},
+							},
+						},
+					})
+				: modules[file as keyof typeof modules]!();
+		const { application } = await createProjectApplication(load, { runtimeMode: "start" });
+		const post = (headers: Record<string, string>) =>
+			application.fetch(
+				new Request("http://localhost/projects", {
+					method: "POST",
+					headers: { "content-type": "application/json", ...headers },
+					body: JSON.stringify({ name: "Atlas" }),
+				}),
+			);
+
+		try {
+			expect(factoryRan).toBe(true);
+			expect((await post({ "x-api-key": "service-key" })).status).toBe(401);
+			expect((await post({ authorization: "Bearer valid-user" })).status).toBe(201);
+		} finally {
+			await application.dispose();
+		}
+	});
+
 	it("asks to regenerate metadata that lists no folder middleware files", async () => {
 		await expect(
 			createTestApplication(
@@ -980,6 +1024,18 @@ describe("project applications", () => {
 function typesOnly(_check: () => void): void {}
 
 describe("authentication configuration (types)", () => {
+	it("keeps the literal problem fields of the authentication outcomes", () => {
+		typesOnly(() => {
+			const body: unknown = undefined;
+			const required = requireAuth().rejects!.authenticationRequired.schema.parse(body);
+			const status: 401 = required.status;
+			const type: "https://routa-ts.dev/problems/authentication-required" = required.type;
+			const failed: "Authentication failed" = authenticationFailedOutcome.schema.parse(body).title;
+			const ambiguous: 400 = ambiguousCredentialsOutcome.schema.parse(body).status;
+			void [status, type, failed, ambiguous];
+		});
+	});
+
 	it("checks each scheme's principal against the principal schema input", () => {
 		typesOnly(() => {
 			createRouta({

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { resolveImportFile } from "./ast.js";
+import { objectLiteral, propertyName, resolveImportFile, unwrapExpression } from "./ast.js";
 import * as ts from "./typescript.js";
 
 /**
@@ -39,6 +39,8 @@ export type ModuleExport = {
 	value?: ts.Node;
 	/** For a destructured or uninitialized binding, the declaration it comes from. */
 	from?: ts.VariableDeclaration;
+	/** The package or path-alias specifier a re-export names, such as `@acme/domain`, which Routa does not follow. */
+	package?: string;
 };
 
 /**
@@ -71,17 +73,35 @@ export function moduleExports(
 
 	const explicit: ModuleExport[] = [];
 	const wildcard: ModuleExport[] = [];
-	const walk = (target: string) =>
-		moduleExports(
-			cwd,
-			target,
-			parseTypeScriptFile(join(cwd, target), parser),
-			parser,
-			new Set(seen),
-		);
-	const reexport = (target: string | undefined, name: string, exportedName: string) => {
+	// Every name an `export { … } from` forwards resolves from one export list per target, so a
+	// chain of barrels is read once per module instead of once per forwarded name.
+	const walked = new Map<string, ModuleExport[]>();
+	const walk = (target: string) => {
+		let exports = walked.get(target);
+
+		if (!exports) {
+			exports = moduleExports(
+				cwd,
+				target,
+				parseTypeScriptFile(join(cwd, target), parser),
+				parser,
+				new Set(seen),
+			);
+			walked.set(target, exports);
+		}
+
+		return exports;
+	};
+	const reexport = (
+		specifier: string,
+		target: string | undefined,
+		name: string,
+		exportedName: string,
+	): ModuleExport => {
 		const found = target && walk(target).find((item) => item.exportedName === name);
-		return found ? { ...found, exportedName } : { file, name, exportedName };
+		return found
+			? { ...found, exportedName }
+			: { file, name, exportedName, ...(isPackageSpecifier(specifier) && { package: specifier }) };
 	};
 
 	for (const statement of sourceFile.statements) {
@@ -136,7 +156,7 @@ export function moduleExports(
 			const name = element.propertyName?.text ?? exportedName;
 
 			if (specifier !== undefined) {
-				explicit.push(reexport(target, name, exportedName));
+				explicit.push(reexport(specifier, target, name, exportedName));
 				continue;
 			}
 
@@ -231,7 +251,10 @@ export function localBinding(
 				parser,
 				new Set(seen),
 			).find((item) => item.exportedName === importedName);
-		return found || { file, name };
+		const specifier = statement.moduleSpecifier.text;
+		// Keep the package an import names, so a barrel that imports then exports a binding
+		// reports it like a direct re-export does.
+		return found || { file, name, ...(isPackageSpecifier(specifier) && { package: specifier }) };
 	}
 
 	return { file, name };
@@ -314,31 +337,95 @@ export function namedImportMap(
 ): Map<string, { file: string; name: string }> {
 	const imports = new Map<string, { file: string; name: string }>();
 
-	for (const statement of sourceFile.statements) {
-		if (
-			!ts.isImportDeclaration(statement)
-			|| !ts.isStringLiteral(statement.moduleSpecifier)
-			|| !statement.importClause?.namedBindings
-			|| !ts.isNamedImports(statement.importClause.namedBindings)
-		) {
-			continue;
-		}
+	for (const { local, imported, specifier } of namedImports(sourceFile)) {
+		const target = resolveImportFile(cwd, file, specifier);
 
-		const sourceFile = resolveImportFile(cwd, file, statement.moduleSpecifier.text);
-
-		if (!sourceFile) {
-			continue;
-		}
-
-		for (const specifier of statement.importClause.namedBindings.elements) {
-			imports.set(specifier.name.text, {
-				file: sourceFile,
-				name: specifier.propertyName?.text ?? specifier.name.text,
-			});
+		if (target) {
+			imports.set(local, { file: target, name: imported });
 		}
 	}
 
 	return imports;
+}
+
+/**
+ * Names the package or path alias a module's local binding comes from, when the module imports it
+ * from one directly or from a relative module whose re-exports lead to one. Routa reads contracts from the project's
+ * source and follows only relative imports, so diagnostics name this specifier as the cause.
+ *
+ * @param file - The module that uses the name, relative to `cwd`
+ * @param name - The local name in `file`
+ * @returns The specifier, such as `@acme/domain`, or `undefined`
+ */
+export function packageSource(
+	cwd: string,
+	file: string,
+	name: string,
+	parser: ts.SourceFileParser,
+): string | undefined {
+	const found = namedImports(parseTypeScriptFile(join(cwd, file), parser)).find(
+		(item) => item.local === name,
+	);
+
+	if (!found) {
+		return undefined;
+	}
+
+	if (isPackageSpecifier(found.specifier)) {
+		return found.specifier;
+	}
+
+	const target = resolveImportFile(cwd, file, found.specifier);
+	return target
+		? moduleExports(cwd, target, parseTypeScriptFile(join(cwd, target), parser), parser).find(
+				(item) => item.exportedName === found.imported,
+			)?.package
+		: undefined;
+}
+
+/** A module's named imports: each local name, the name it imports, and the module specifier. */
+function namedImports(
+	sourceFile: ts.SourceFile,
+): Array<{ local: string; imported: string; specifier: string }> {
+	return sourceFile.statements.flatMap((statement) =>
+		ts.isImportDeclaration(statement)
+		&& ts.isStringLiteral(statement.moduleSpecifier)
+		&& statement.importClause?.namedBindings
+		&& ts.isNamedImports(statement.importClause.namedBindings)
+			? statement.importClause.namedBindings.elements.map((element) => ({
+					local: element.name.text,
+					imported: element.propertyName?.text ?? element.name.text,
+					specifier: (statement.moduleSpecifier as ts.StringLiteral).text,
+				}))
+			: [],
+	);
+}
+
+/**
+ * The module specifier a default import binds `name` from in `file`, such as `../errors.js` for
+ * `import notFound from "../errors.js"`, or `undefined` when `name` is not a default import.
+ */
+export function defaultImportSource(
+	cwd: string,
+	file: string,
+	name: string,
+	parser: ts.SourceFileParser,
+): string | undefined {
+	for (const statement of parseTypeScriptFile(join(cwd, file), parser).statements) {
+		if (
+			ts.isImportDeclaration(statement)
+			&& ts.isStringLiteral(statement.moduleSpecifier)
+			&& statement.importClause?.name?.text === name
+		) {
+			return statement.moduleSpecifier.text;
+		}
+	}
+
+	return undefined;
+}
+
+function isPackageSpecifier(specifier: string): boolean {
+	return !specifier.startsWith(".") && !specifier.startsWith("/");
 }
 
 /**
@@ -448,4 +535,84 @@ function hasModifier(
 	kind: ts.SyntaxKind,
 ): boolean {
 	return statement.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
+}
+
+/** One named entry of a `responses` or `rejects` object. */
+export type OutcomeEntry = {
+	/** Missing for a spread or a computed key. */
+	name: string | undefined;
+	/** The entry as written, where diagnostics point. */
+	property: ts.ObjectLiteralElementLike;
+	/** The outcome object: written in place, or the `const` object literal the entry names. */
+	outcome: ts.ObjectLiteralExpression | undefined;
+	/** The file that declares `outcome`, relative to `cwd`; schemas inside it resolve there. */
+	file: string;
+	/** The name the entry refers to, when it is not written in place. */
+	reference?: string;
+};
+
+/**
+ * Lists the entries of a route's `responses` or a middleware's `rejects`. An entry is written in
+ * place, or names a `const` object literal, as `notFound` or `missing: notFound`, declared in the
+ * same file or exported from a project module imported through a relative path. `outcome` is
+ * missing when Routa cannot follow the name, such as a package import, or the entry is not an
+ * object.
+ *
+ * @param file - The module that declares the record, relative to `cwd`
+ * @param record - The `responses` or `rejects` object literal
+ */
+export function outcomeEntries(
+	cwd: string,
+	file: string,
+	record: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+): OutcomeEntry[] {
+	const named = (
+		name: string,
+		property: ts.ObjectLiteralElementLike,
+		reference: string,
+	): OutcomeEntry => {
+		// Only a const binding keeps the object Routa read; let and var can be reassigned.
+		const found = boundDeclaration(cwd, file, reference, parser, (expression) =>
+			ts.isVariableDeclaration(expression.parent)
+			&& (expression.parent.parent.flags & ts.NodeFlags.Const) !== 0
+				? objectLiteral(expression)
+				: undefined,
+		);
+		return { name, property, outcome: found?.contract, file: found?.file ?? file, reference };
+	};
+
+	return record.properties.flatMap((property): OutcomeEntry[] => {
+		if (ts.isShorthandPropertyAssignment(property)) {
+			const shorthand = propertyName(property.name);
+			return [
+				shorthand === undefined
+					? { name: undefined, property, outcome: undefined, file }
+					: named(shorthand, property, shorthand),
+			];
+		}
+
+		const name = ts.isPropertyAssignment(property) ? propertyName(property.name) : undefined;
+
+		if (!ts.isPropertyAssignment(property)) {
+			return [{ name: undefined, property, outcome: undefined, file }];
+		}
+
+		if (name === undefined) {
+			return [{ name, property, outcome: objectLiteral(property.initializer), file }];
+		}
+
+		const inline = objectLiteral(property.initializer);
+
+		if (inline) {
+			return [{ name, property, outcome: inline, file }];
+		}
+
+		const target = unwrapExpression(property.initializer);
+		return [
+			ts.isIdentifier(target)
+				? named(name, property, target.text)
+				: { name, property, outcome: undefined, file },
+		];
+	});
 }

@@ -362,6 +362,17 @@ describe("project logger configuration", () => {
 		expect(built).toEqual([]);
 	});
 
+	it("LOG-AC-01 refuses a src/routa.ts logger of null instead of logging to the console", async () => {
+		const { modules, built } = projectModules({ config: { logger: null } });
+
+		await expect(createTestApplication(modules)).rejects.toThrow(
+			new TypeError(
+				"src/routa.ts configures a logger that createLogger did not create. Routa accepts only loggers from createLogger, so redaction runs before any output. Forward events to your backend from a sink instead: logger: createLogger({ sink: (event) => backend.write(event) }). Set logger: false to turn logging off.",
+			),
+		);
+		expect(built).toEqual([]);
+	});
+
 	it("LOG-AC-01 reads the src/routa.ts logger once, so the logger it checked is the one used", async () => {
 		const events: string[] = [];
 		const checked = createLogger({ sink: (event) => events.push(event.event) });

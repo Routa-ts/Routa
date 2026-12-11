@@ -14,6 +14,8 @@ checks Routa expects before you ship. The generated app already contains a worki
 
 - Node.js 24 or later. Check with `node --version`.
 - npm, pnpm, Yarn, or Bun. Routa does not write a lockfile or a `packageManager` field.
+  Plug'n'Play installs are not supported; Yarn 2 and later need `nodeLinker: node-modules`,
+  which the scaffolder writes for you.
 
 ## Steps
 
@@ -102,12 +104,12 @@ Routa check passed.
 
 ## Troubleshooting
 
-| Problem                                                               | Fix                                                                                                                                                 |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Routa commands must run inside a TypeScript Routa project.`          | Run the command from the project root, the directory holding `package.json` and `src/routes`.                                                       |
-| The server starts on a port already in use.                           | Set `PORT` for one run, or change `port` in `src/routa.ts`.                                                                                         |
-| `routa openapi check` reports missing `.routa/openapi-baseline.json`. | You created the project without the starter OpenAPI file. Run `routa scaffold openapi.yaml` or skip the OpenAPI check.                              |
-| Editing a route does not change the response.                         | `routa dev` restarts on changes under `src/`. If validation failed, the diagnostics appear in the dev output and the previous server keeps running. |
+| Problem                                                               | Fix                                                                                                                                                         |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Routa commands must run inside a TypeScript Routa project.`          | Run the command from the project root, the directory holding `package.json` and `src/routes`.                                                               |
+| The server starts on a port already in use.                           | Set `PORT` for one run, or change `port` in `src/routa.ts`.                                                                                                 |
+| `routa openapi check` reports missing `.routa/openapi-baseline.json`. | You created the project without the starter OpenAPI file. Run `routa openapi breaking --update-baseline` once to accept the current routes as the baseline. |
+| Editing a route does not change the response.                         | `routa dev` restarts on changes under `src/`. If validation failed, the diagnostics appear in the dev output and the previous server keeps running.         |
 
 <Aside type="caution" title="v0 status">
 	Routa is at a v0 implementation baseline. Everything in this quickstart is implemented

@@ -1,9 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { EventEmitter, once } from "node:events";
 import {
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	rmSync,
 	symlinkSync,
 	unlinkSync,
 	writeFileSync,
@@ -13,13 +15,16 @@ import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
+	devRuntimeExitMessage,
+	relayRuntimeExit,
 	runtimeArgs,
+	runtimeEnv,
 	sourceSnapshot,
 	sourceSnapshotChanged,
 	stubEmptyRouteFiles,
 } from "./commands.js";
 import { routesMetadataSource } from "./generate.js";
-import { run } from "./index.js";
+import { run, unsupportedRuntimeMessage } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
 import { createProjectApplication } from "./runtime.js";
@@ -53,6 +58,55 @@ describe("routa cli", () => {
 			"/app/dist",
 			"start",
 		]);
+	});
+
+	it("says when the dev server exits on its own and that a change restarts it", () => {
+		expect(devRuntimeExitMessage(1, null)).toBe(
+			"The Routa dev server exited with code 1. Fix the cause above; Routa restarts it when a file changes.\n",
+		);
+		expect(devRuntimeExitMessage(0, null)).toBeUndefined();
+		expect(devRuntimeExitMessage(null, "SIGTERM")).toBeUndefined();
+	});
+
+	it.each(["dev", "start"] as const)("tells the %s runtime its mode through ROUTA_MODE", (mode) => {
+		vi.stubEnv("ROUTA_MODE", "stale");
+		vi.stubEnv("PORT", "4000");
+
+		expect(runtimeEnv(mode)).toMatchObject({ ROUTA_MODE: mode, PORT: "4000" });
+	});
+
+	it.each(["SIGTERM", "SIGINT"] as const)(
+		"stops the start runtime when the CLI receives %s",
+		async (signal) => {
+			const runtime = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
+			const cli = Object.assign(new EventEmitter(), { exit: vi.fn<(code: number) => void>() });
+			relayRuntimeExit(runtime, cli);
+			await once(runtime, "spawn");
+
+			cli.emit(signal, signal);
+			await once(runtime, "exit");
+
+			expect(runtime.signalCode).toBe(signal);
+			expect(cli.exit).toHaveBeenCalledWith(signal === "SIGTERM" ? 143 : 130);
+			expect(cli.listenerCount(signal)).toBe(0);
+		},
+	);
+
+	it("exits the start CLI with the runtime's exit code", async () => {
+		const runtime = spawn(process.execPath, ["-e", "process.exit(3)"]);
+		const cli = Object.assign(new EventEmitter(), { exit: vi.fn<(code: number) => void>() });
+		relayRuntimeExit(runtime, cli);
+
+		await once(runtime, "exit");
+
+		expect(cli.exit).toHaveBeenCalledWith(3);
+	});
+
+	it("explains that the CLI needs Node when Bun runs it", () => {
+		expect(unsupportedRuntimeMessage({ node: "24.11.0", bun: "1.4.5" })).toBe(
+			"Routa's CLI runs on Node.js 24 or later, and Bun 1.4.5 is running it. Run it without bun --bun, for example bun run dev, so the routa script starts under Node.\n",
+		);
+		expect(unsupportedRuntimeMessage({ node: "24.11.0" })).toBeUndefined();
 	});
 
 	it("prints help by default", async () => {
@@ -132,6 +186,102 @@ describe("routa cli", () => {
 		expect(result.stdout).toContain("Previewed");
 		expect(existsSync(join(cwd, "src/routes/users/route.ts"))).toBe(false);
 	});
+
+	it("stops check before TypeScript in a Plug'n'Play project", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-check-pnp-"));
+		createTypeScriptProject(cwd);
+		writeFileSync(join(cwd, ".pnp.cjs"), "");
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"ROUTA_PNP_UNSUPPORTED: .pnp.cjs: Routa does not support Plug'n'Play installs.",
+		);
+		expect(result.stderr).toContain("nodeLinker: node-modules");
+		expect(result.stderr).not.toContain("TS2688");
+		expect(result.stderr).not.toContain("TypeScript check failed.");
+		expect(result.stdout).not.toContain("Running TypeScript check");
+	});
+
+	it("finds a workspace's Plug'n'Play file above the project for build", async () => {
+		const root = mkdtempSync(join(tmpdir(), "routa-build-pnp-"));
+		const cwd = join(root, "apps/api");
+		mkdirSync(cwd, { recursive: true });
+		createTypeScriptProject(cwd);
+		// A Plug'n'Play workspace member has no node_modules of its own.
+		rmSync(join(cwd, "node_modules"), { recursive: true });
+		writeFileSync(join(root, ".pnp.cjs"), "");
+
+		const result = await run(["build"], { cwd });
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("ROUTA_PNP_UNSUPPORTED: ../../.pnp.cjs:");
+		expect(existsSync(join(cwd, "dist"))).toBe(false);
+	});
+
+	it("checks a project with its own node_modules below an unrelated Plug'n'Play file", async () => {
+		const root = mkdtempSync(join(tmpdir(), "routa-independent-under-pnp-"));
+		const cwd = join(root, "api");
+		mkdirSync(cwd, { recursive: true });
+		createTypeScriptProject(cwd);
+		writeFileSync(join(root, ".pnp.cjs"), "");
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.stderr ?? "").not.toContain("ROUTA_PNP_UNSUPPORTED");
+		expect(result.stdout).toContain("Running TypeScript check");
+	});
+
+	it.each([
+		["dev", true],
+		["start", false],
+	] as const)(
+		"prints unexpected request errors in %s when onRequestError is omitted: %s",
+		async (mode, printed) => {
+			const cwd = mkdtempSync(join(tmpdir(), "routa-dev-request-error-"));
+			createTypeScriptProject(cwd);
+			writeFileSync(
+				join(cwd, "src/routa.ts"),
+				`import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({ logger: false });\n`,
+			);
+			mkdirSync(join(cwd, "src/routes/boom"), { recursive: true });
+			writeFileSync(
+				join(cwd, "src/routes/boom/route.ts"),
+				`import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/boom")({
+\tget: createRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => {
+\t\t\tthrow new Error("database unreachable");
+\t\t},
+\t}),
+});
+`,
+			);
+			expect((await run(["generate"], { cwd })).code).toBe(0);
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+			try {
+				const { application } = await createProjectApplication(cwd, cwd, mode);
+				const response = await application.fetch(new Request("http://localhost/boom"));
+
+				expect(response.status).toBe(500);
+				if (printed) {
+					expect(consoleError).toHaveBeenCalledWith(
+						"GET /boom failed with 500 (unexpected_failure in handler). Routa dev prints this because src/routa.ts sets no onRequestError.",
+						expect.objectContaining({ message: "database unreachable" }),
+					);
+				} else {
+					expect(consoleError).not.toHaveBeenCalled();
+				}
+			} finally {
+				consoleError.mockRestore();
+			}
+		},
+	);
 
 	it("generates route metadata after validating a route graph", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-check-"));
@@ -1390,6 +1540,42 @@ export default createRouteRoot("/status")({
 		expect(sourceSnapshotChanged(after, after)).toBe(false);
 	});
 
+	it("points a workspace root at the Routa project below it", async () => {
+		const root = mkdtempSync(join(tmpdir(), "routa-workspace-root-"));
+		writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["services/*"] }));
+		mkdirSync(join(root, "services/api/src"), { recursive: true });
+		writeFileSync(join(root, "services/api/src/routa.ts"), "");
+
+		const result = await run(["check"], { cwd: root });
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain(
+			"Suggestion: Run this command in the Routa project at services/api, or through your package manager's workspace filter.",
+		);
+	});
+
+	it("suggests pnpm's create command when no package manager ran Routa", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-no-project-default-"));
+		vi.stubEnv("npm_config_user_agent", "");
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.stderr).toContain(
+			"Suggestion: Create a project with pnpm create routa-ts@latest, or run this command at the project root.",
+		);
+	});
+
+	it("suggests the detected package manager's create command", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-no-project-"));
+		vi.stubEnv("npm_config_user_agent", "npm/11.6.0 node/v24.11.0 darwin arm64");
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.stderr).toContain(
+			"Suggestion: Create a project with npm create routa-ts@latest, or run this command at the project root.",
+		);
+	});
+
 	it("reports missing success responses before typechecking", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-missing-success-"));
 		createTypeScriptProject(cwd);
@@ -1412,6 +1598,74 @@ export default createRouteRoot("/users")({
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain("ROUTA_MISSING_SUCCESS_RESPONSE");
 		expect(result.stderr).toContain("GET /users");
+	});
+
+	it.each([
+		[302, true],
+		[308, true],
+		[304, false],
+		[300, false],
+	])("accepts a %s-only route as successful: %s", async (status, accepted) => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-redirect-only-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/$slug"), { recursive: true });
+		writeFileSync(
+			join(cwd, "src/routes/$slug/route.ts"),
+			`import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/:slug")({
+\tget: createRoute({
+\t\tinput: { params: z.object({ slug: z.string() }) },
+\t\tresponses: {
+\t\t\tredirect: { status: ${status}, headers: z.object({ location: z.url() }) },
+\t\t\tnotFound: { status: 404, schema: z.object({ message: z.string() }) },
+\t\t},
+\t\trun: ({ response }) => response.notFound({ message: "Link not found." }),
+\t}),
+});
+`,
+		);
+
+		const result = await run(["generate"], { cwd });
+
+		if (accepted) {
+			expect(result.code).toBe(0);
+		} else {
+			expect(result.stderr).toContain(
+				`ROUTA_MISSING_SUCCESS_RESPONSE: src/routes/$slug/route.ts: GET /:slug is missing a 2xx success or redirect response.`,
+			);
+		}
+	});
+
+	it("reads statuses from outcomes, not from values nested inside them", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-nested-status-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/items"), { recursive: true });
+		writeFileSync(
+			join(cwd, "src/routes/items/route.ts"),
+			`import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/items")({
+\tget: createRoute({
+\t\tresponses: {
+\t\t\tnotFound: {
+\t\t\t\tstatus: 404,
+\t\t\t\tschema: z.object({ status: z.number() }).meta({ example: { status: 302 } }),
+\t\t\t},
+\t\t},
+\t\trun: ({ response }) => response.notFound({ status: 404 }),
+\t}),
+});
+`,
+		);
+
+		const result = await run(["generate"], { cwd });
+
+		expect(result.stderr).toContain(
+			"ROUTA_MISSING_SUCCESS_RESPONSE: src/routes/items/route.ts: GET /items is missing a 2xx success or redirect response.",
+		);
 	});
 
 	it("requires DELETE routes to declare a 2xx success response", async () => {
@@ -1619,6 +1873,68 @@ export default route;
 
 		expect(result.code).toBe(0);
 		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain('"/status"');
+	});
+
+	it("keeps the methods of a route file that imports createRoute under another name", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-route-alias-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
+		writeFileSync(
+			join(cwd, "src/routes/status/route.ts"),
+			`import { createRoute as defineRoute, createRouteRoot } from "@routa-ts/core";
+import * as core from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/status")({
+\tget: defineRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => ({ type: "success", data: { ok: true } }),
+\t}),
+\tpost: core.createRoute({
+\t\tresponses: { created: { status: 201, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => ({ type: "created", data: { ok: true } }),
+\t}),
+});
+`,
+		);
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.code, result.stderr).toBe(0);
+		const routes = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
+		expect(routes).toMatch(/"methods": \[\s*"GET",\s*"POST"\s*\]/);
+		const openapi = generateOpenApi(cwd) as {
+			paths: Record<string, Record<string, { responses: Record<string, unknown> }>>;
+		};
+		expect(Object.keys(openapi.paths["/status"] ?? {}).sort()).toEqual(["get", "post"]);
+		expect(Object.keys(openapi.paths["/status"]?.get?.responses ?? {})).toContain("200");
+	});
+
+	it("reports a route method whose contract Routa cannot read", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-route-method-unresolved-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
+		writeFileSync(join(cwd, "src/routing.ts"), `export { createRoute } from "@routa-ts/core";\n`);
+		writeFileSync(
+			join(cwd, "src/routes/status/route.ts"),
+			`import { createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+import { createRoute } from "../../routing.js";
+
+export default createRouteRoot("/status")({
+\tget: createRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => ({ type: "success", data: { ok: true } }),
+\t}),
+});
+`,
+		);
+
+		const result = await run(["check"], { cwd });
+
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("ROUTA_ROUTE_METHOD_UNRESOLVED");
+		expect(result.stderr).toContain("GET /status");
 	});
 
 	it("reports unresolved route configs", async () => {
@@ -2230,6 +2546,41 @@ paths:
 		const drift = await run(["openapi", "check"], { cwd });
 		expect(drift.code).toBe(0);
 		expect(drift.stdout).toContain("No drift detected");
+	});
+
+	it("creates the first OpenAPI baseline with --update-baseline", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-openapi-first-baseline-"));
+		createTypeScriptProject(cwd);
+		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
+		writeFileSync(
+			join(cwd, "src/routes/status/route.ts"),
+			`import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/status")({
+\tget: createRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+\t\trun: () => ({ type: "success", data: { ok: true } }),
+\t}),
+});
+`,
+		);
+
+		const missing = await run(["openapi", "check"], { cwd });
+		expect(missing.code).toBe(1);
+		expect(missing.stderr).toBe(
+			"Missing .routa/openapi-baseline.json. Run routa openapi breaking --update-baseline to accept the current contract as the first baseline.\n",
+		);
+
+		const created = await run(["openapi", "breaking", "--update-baseline"], { cwd });
+		expect(created).toEqual({ code: 0, stdout: "OpenAPI baseline created.\n" });
+
+		const check = await run(["openapi", "check"], { cwd });
+		expect(check.code).toBe(0);
+		expect(check.stdout).toContain("No drift detected");
+
+		const updated = await run(["openapi", "breaking", "--update-baseline"], { cwd });
+		expect(updated).toEqual({ code: 0, stdout: "OpenAPI baseline updated.\n" });
 	});
 
 	it("keeps one x-request-id when the source documents it in another case", async () => {

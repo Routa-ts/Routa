@@ -1,39 +1,33 @@
-import { join } from "node:path";
-import {
-	callName,
-	createRouteObject,
-	objectLiteral,
-	objectProperties,
-	objectProperty,
-	propertyName,
-	propertyValue,
-	routeConfigObject,
-	unwrapExpression,
-} from "./ast.js";
+import { join, relative } from "node:path";
+import { callName, objectLiteral, objectProperty, propertyValue, unwrapExpression } from "./ast.js";
 import {
 	boundDeclaration,
 	exportedDeclaration,
 	type ModuleDeclaration,
 	namedImportMap,
+	type OutcomeEntry,
+	outcomeEntries,
 	parseTypeScriptFile,
 } from "./declarations.js";
 import type { RouteDeprecationMetadata, RouteMethodInputMetadata } from "./project.js";
+import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
-
-export const httpMethods = new Set(["get", "post", "put", "patch", "delete", "head"]);
 
 /**
  * Extracts route method contract metadata from a route file.
  *
  * @param file - Path to the route file
- * @returns Parsed contract metadata and whether a route config object was found
+ * @returns Parsed contract metadata, whether a route config object was found, and the methods
+ *   whose contract Routa cannot read
  */
 export function parseRouteContract(
 	file: string,
 	parser: ts.SourceFileParser,
+	cwd: string,
 ): {
 	configFound: boolean;
 	explicitOptions: boolean;
+	unresolvedMethods: readonly string[];
 	contract: Record<
 		string,
 		{
@@ -55,42 +49,33 @@ export function parseRouteContract(
 			deprecation?: RouteDeprecationMetadata | undefined;
 		}
 	> = {};
-	const sourceFile = parseTypeScriptFile(file, parser);
-	const routeConfig = routeConfigObject(sourceFile);
-	let explicitOptions = false;
+	const routeFile = readRouteFile(parseTypeScriptFile(file, parser));
 
-	if (!routeConfig) {
-		return { configFound: false, explicitOptions, contract };
+	if (!routeFile) {
+		return { configFound: false, explicitOptions: false, unresolvedMethods: [], contract };
 	}
 
-	for (const property of objectProperties(routeConfig)) {
-		const method = propertyName(property.name);
-
-		if (method === "options") {
-			explicitOptions = true;
-			continue;
-		}
-
-		if (!method || !httpMethods.has(method)) {
-			continue;
-		}
-
-		const routeContract = createRouteObject(property.initializer);
-
-		if (!routeContract) {
-			continue;
-		}
-
+	for (const [method, routeContract] of routeFile.contracts) {
+		const entries = responseEntries(cwd, relative(cwd, file), routeContract, parser);
 		contract[method] = {
-			responses: responseStatuses(routeContract),
-			responseTypes: responseTypeKeys(routeContract),
-			outcomes: responseOutcomes(routeContract),
+			responses: entries.flatMap(({ outcome }) => {
+				const status = outcome && objectProperty(outcome, "status");
+				const value = status && numericValue(status.initializer);
+				return value === undefined ? [] : [value];
+			}),
+			responseTypes: entries.flatMap(({ name }) => (name === undefined ? [] : [name])),
+			outcomes: responseOutcomes(entries),
 			inputs: routeInputs(routeContract),
 			deprecation: routeDeprecation(routeContract),
 		};
 	}
 
-	return { configFound: true, explicitOptions, contract };
+	return {
+		configFound: true,
+		explicitOptions: routeFile.explicitOptions,
+		unresolvedMethods: routeFile.unresolvedMethods,
+		contract,
+	};
 }
 
 function routeDeprecation(
@@ -105,24 +90,16 @@ function routeDeprecation(
 		: undefined;
 }
 
-/**
- * Collects the declared response type keys from a route contract.
- *
- * @param routeContract - The route contract object literal
- * @returns The property names declared under `responses`
- */
-function responseTypeKeys(routeContract: ts.ObjectLiteralExpression): string[] {
+/** The entries of a route contract's `responses`, following shared outcome consts. */
+function responseEntries(
+	cwd: string,
+	file: string,
+	routeContract: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+): OutcomeEntry[] {
 	const responses = objectProperty(routeContract, "responses");
-	const responsesObject = responses ? objectLiteral(responses.initializer) : undefined;
-
-	if (!responsesObject) {
-		return [];
-	}
-
-	return objectProperties(responsesObject).flatMap((property) => {
-		const name = propertyName(property.name);
-		return name ? [name] : [];
-	});
+	const record = responses ? objectLiteral(responses.initializer) : undefined;
+	return record ? outcomeEntries(cwd, file, record, parser) : [];
 }
 
 /** A named route outcome as written in source. `status` is set only for a numeric literal. */
@@ -132,19 +109,9 @@ export type ResponseOutcomeDeclaration = {
 	hasSchema: boolean;
 };
 
-function responseOutcomes(routeContract: ts.ObjectLiteralExpression): ResponseOutcomeDeclaration[] {
-	const responses = objectProperty(routeContract, "responses");
-	const responsesObject = responses ? objectLiteral(responses.initializer) : undefined;
-
-	if (!responsesObject) {
-		return [];
-	}
-
-	return objectProperties(responsesObject).flatMap((property) => {
-		const name = propertyName(property.name);
-		const outcome = objectLiteral(property.initializer);
-
-		if (!name || !outcome) {
+function responseOutcomes(entries: readonly OutcomeEntry[]): ResponseOutcomeDeclaration[] {
+	return entries.flatMap(({ name, outcome }) => {
+		if (!outcome || name === undefined) {
 			return [];
 		}
 
@@ -226,36 +193,6 @@ function routeInputs(routeContract: ts.ObjectLiteralExpression): RouteMethodInpu
 		cookies: Boolean(inputObject && propertyValue(inputObject, "cookies")),
 		body: Boolean(inputObject && propertyValue(inputObject, "body")),
 	};
-}
-
-/**
- * Collects declared response status codes from a route contract.
- *
- * @param routeContract - The route contract object literal
- * @returns The numeric status codes declared under `responses`
- */
-function responseStatuses(routeContract: ts.ObjectLiteralExpression): number[] {
-	const responses = objectProperty(routeContract, "responses");
-
-	if (!responses) {
-		return [];
-	}
-
-	const statuses: number[] = [];
-	const visit = (node: ts.Node) => {
-		if (ts.isPropertyAssignment(node) && propertyName(node.name) === "status") {
-			const status = numericValue(node.initializer);
-
-			if (status !== undefined) {
-				statuses.push(status);
-			}
-		}
-
-		ts.forEachChild(node, visit);
-	};
-	visit(responses.initializer);
-
-	return statuses;
 }
 
 /**

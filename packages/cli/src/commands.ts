@@ -1,13 +1,10 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { constants as osConstants } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-	ambiguousCredentialsDescription,
-	type AuthenticationMetadata,
-	authenticationFailedDescription,
-	rejectsAmbiguousCredentials,
-} from "./authentication.js";
+import { authenticationOutcomes } from "@routa-ts/contract-rules";
+import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
 import { compareText } from "./compare-text.js";
 import {
 	formatDiagnostics,
@@ -66,11 +63,17 @@ export function runProjectCheck(cwd = process.cwd()): {
 		};
 	}
 
-	const stdout = [
-		`Routa validation passed for ${validation.routes.length} route file(s).`,
-		"Running TypeScript check: tsc -p tsconfig.json --noEmit",
-	];
+	const passed = `Routa validation passed for ${validation.routes.length} route file(s).`;
+	const stdout = [passed, "Running TypeScript check: tsc -p tsconfig.json --noEmit"];
 	const typecheck = runTypeScript(cwd, ["-p", "tsconfig.json", "--noEmit"]);
+
+	if (typecheck.notRun) {
+		return {
+			code: typecheck.code,
+			stdout: appendOutput([passed]),
+			stderr: warnings.length > 0 ? appendOutput(warnings, typecheck.stderr) : typecheck.stderr,
+		};
+	}
 
 	if (typecheck.code !== 0) {
 		return {
@@ -250,12 +253,67 @@ function runProjectServer(
 		runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, mode),
 		{
 			cwd,
+			env: runtimeEnv(mode),
 			encoding: "utf8",
 			stdio: "inherit",
 		},
 	);
 
 	return { code: server.status ?? 1 };
+}
+
+/**
+ * Starts the production runtime and stays attached to it.
+ *
+ * Prepares the start runtime, writes any preparation output on failure or when printing the
+ * runtime command, and otherwise runs the runtime as a child that stops when the CLI is signalled.
+ *
+ * @param argv - Command-line arguments to pass to server preparation
+ * @param cwd - Project root directory
+ */
+export function runProjectStartProcess(argv: readonly string[] = [], cwd = process.cwd()): void {
+	const result = prepareProjectServer("start", argv, cwd);
+
+	if (result.code !== 0 || result.print) {
+		writeCommandResult(result);
+		process.exitCode = result.code;
+		return;
+	}
+
+	const runtime = spawn(
+		process.execPath,
+		runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
+		{ cwd, env: runtimeEnv("start"), stdio: "inherit" },
+	);
+	runtime.once("error", (error) => {
+		process.stderr.write(`${error.message}\n`);
+		process.exit(1);
+	});
+	relayRuntimeExit(runtime);
+}
+
+/** The part of `process` that {@link relayRuntimeExit} signals through. */
+type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number): void };
+
+/**
+ * Forwards SIGTERM and SIGINT from the CLI to the runtime child and exits the CLI as the child
+ * exits: with its exit code, or 128 plus the signal number when a signal ended it. A signal sent
+ * only to the CLI's pid, as `docker stop`, systemd, and `kill` do, then stops the server too.
+ *
+ * @param runtime - The runtime child process
+ * @param host - The CLI process
+ */
+export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
+	const forward = (signal: NodeJS.Signals) => {
+		runtime.kill(signal);
+	};
+	host.on("SIGTERM", forward);
+	host.on("SIGINT", forward);
+	runtime.once("exit", (code, signal) => {
+		host.off("SIGTERM", forward);
+		host.off("SIGINT", forward);
+		host.exit(signal ? 128 + osConstants.signals[signal] : (code ?? 1));
+	});
 }
 
 type PreparedServer = {
@@ -422,6 +480,16 @@ export function runtimeArgs(
 }
 
 /**
+ * The runtime's environment: the CLI's own, with `ROUTA_MODE` set to the command, so
+ * `src/routa.ts` can tell `routa dev` from `routa start`.
+ *
+ * @param mode - The command the runtime serves
+ */
+export function runtimeEnv(mode: "dev" | "start"): NodeJS.ProcessEnv {
+	return { ...process.env, ROUTA_MODE: mode };
+}
+
+/**
  * Supervises the Routa dev runtime and restarts it when source files change.
  *
  * Re-stubs empty route files before each validation, reports validation diagnostics, and exits cleanly on termination signals.
@@ -525,10 +593,33 @@ function waitForChildExit(child: ChildProcess): Promise<void> {
  * @returns The spawned child process
  */
 function startRuntimeProcess(cwd: string, runtimeFile: string): ChildProcess {
-	return spawn(process.execPath, runtimeArgs(runtimeFile, cwd, cwd, true, "dev"), {
+	const child = spawn(process.execPath, runtimeArgs(runtimeFile, cwd, cwd, true, "dev"), {
 		cwd,
+		env: runtimeEnv("dev"),
 		stdio: "inherit",
 	});
+	child.once("exit", (code, signal) => {
+		const message = devRuntimeExitMessage(code, signal);
+
+		if (message) {
+			process.stderr.write(message);
+		}
+	});
+	return child;
+}
+
+/**
+ * What `routa dev` prints when its server exits by itself, such as when the port is taken, so
+ * the supervisor that keeps watching does not look like a running server. A restart stops the
+ * server with a signal, which prints nothing.
+ */
+export function devRuntimeExitMessage(
+	code: number | null,
+	signal: NodeJS.Signals | null,
+): string | undefined {
+	return signal === null && code !== null && code !== 0
+		? `The Routa dev server exited with code ${code}. Fix the cause above; Routa restarts it when a file changes.\n`
+		: undefined;
 }
 
 export type SourceSnapshot = Map<string, number>;
@@ -691,24 +782,11 @@ function routeReferenceMethod(
 	const middleware = route.methodMiddleware[key] ?? route.middleware;
 	const ctx = Array.from(new Set(middleware.flatMap((item) => item.provides))).sort();
 	const rejects = uniqueRejects([
-		...(authentication
-			? [
-					{
-						type: "authenticationFailed",
-						status: 401,
-						description: authenticationFailedDescription,
-					},
-				]
-			: []),
-		...(rejectsAmbiguousCredentials(middleware, authentication)
-			? [
-					{
-						type: "ambiguousCredentials",
-						status: 400,
-						description: ambiguousCredentialsDescription,
-					},
-				]
-			: []),
+		...operationOutcomes(middleware, authentication).map((type) => ({
+			type,
+			status: authenticationOutcomes[type].status,
+			description: authenticationOutcomes[type].description,
+		})),
 		...middleware.flatMap((item) => item.rejects),
 	]);
 

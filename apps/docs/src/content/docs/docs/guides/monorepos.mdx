@@ -1,0 +1,241 @@
+---
+title: Monorepos
+description: Run a Routa API inside a workspace and share types and logic with other packages.
+---
+
+import { Aside, CardGrid, FileTree, LinkCard, Steps } from "@astrojs/starlight/components";
+import PackageManagers from "@components/PackageManagers.astro";
+
+A Routa API can be one package in an npm, pnpm, Yarn, or Bun workspace. Routa reads route
+contracts from the API's own source and follows only relative imports, so the HTTP contract
+lives in the API package and the other packages share types and logic. This guide sets up that
+split and keeps the two in step.
+
+## Before You Start
+
+- A workspace whose package manager installs into `node_modules`. Plug'n'Play is not
+  supported.
+- A Routa project in its own workspace package, such as `apps/api`, with its own
+  `package.json`, `tsconfig.json`, and `src/routa.ts`.
+
+<FileTree>
+- package.json workspace root
+- apps/
+  - api/ the Routa project
+    - package.json
+    - tsconfig.json
+    - src/
+      - routa.ts
+      - orders/
+        - schemas.ts HTTP contract, checked against @acme/domain
+      - middleware/
+        - tenant.ts createMiddleware contract that calls @acme/auth
+      - routes/
+        - orders/
+          - route.ts
+- packages/
+  - domain/ types and business logic
+  - auth/ plain functions
+</FileTree>
+
+Each shared package builds to JavaScript and exports it, because the API imports it at
+runtime:
+
+```json title="packages/domain/package.json"
+{
+	"name": "@acme/domain",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+	},
+	"scripts": { "build": "tsc -p tsconfig.json" },
+	"devDependencies": { "typescript": "^7.0.2" }
+}
+```
+
+```json title="packages/domain/tsconfig.json"
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"strict": true,
+		"rootDir": "src",
+		"outDir": "dist",
+		"declaration": true
+	},
+	"include": ["src/**/*.ts"]
+}
+```
+
+Each package declares `typescript` so its `build` script finds `tsc`, which a package's
+scripts do not take from a sibling such as `apps/api`. `packages/auth` has the same two files
+with `"name": "@acme/auth"`. The API depends on both,
+with `"workspace:*"` for pnpm, Yarn, and Bun, or `"*"` for npm:
+
+```json title="apps/api/package.json"
+{
+	"dependencies": {
+		"@acme/auth": "workspace:*",
+		"@acme/domain": "workspace:*"
+	}
+}
+```
+
+Install from the workspace root and build the packages once, so `dist/` exists before the API
+typechecks against it.
+
+The shared packages export types and logic, not the Zod schemas a route uses:
+
+```ts title="packages/auth/src/index.ts"
+// Plain functions the API's middleware calls. No Routa contracts.
+export async function resolveTenant(header: string): Promise<{ id: string }> {
+	return { id: header };
+}
+```
+
+```ts title="packages/domain/src/index.ts"
+// Types and logic the API and other packages share. No Zod schemas.
+export type OrderStatus = "pending" | "cancelled";
+
+export interface Order {
+	id: string;
+	status: OrderStatus;
+	totalCents: number;
+}
+
+export function isCancellable(order: Order): boolean {
+	return order.status === "pending";
+}
+```
+
+## Steps
+
+<Steps>
+1. Declare the HTTP contract in the API and check it against the package's types with
+   `satisfies z.ZodType<T>`. When the domain type changes, `routa check` fails on the schema
+   that no longer matches it.
+
+    ```ts title="apps/api/src/orders/schemas.ts"
+    import type { Order as DomainOrder } from "@acme/domain";
+    import { z } from "zod";
+
+    export const Order = z.object({
+    	id: z.string(),
+    	status: z.enum(["pending", "cancelled"]),
+    	totalCents: z.number().int(),
+    }) satisfies z.ZodType<DomainOrder>;
+    ```
+
+2. Declare middleware contracts in the API too. Their `run` can call the shared package.
+
+   ```ts title="apps/api/src/middleware/tenant.ts"
+   import { resolveTenant } from "@acme/auth";
+   import { createMiddleware } from "@routa-ts/core";
+   import { z } from "zod";
+
+   export const withTenant = createMiddleware({
+   	input: { headers: z.object({ "x-tenant": z.string() }) },
+   	provides: { tenant: z.object({ id: z.string() }) },
+   	run: async ({ input, next }) =>
+   		next({ tenant: await resolveTenant(input.headers["x-tenant"]) }),
+   });
+   ```
+
+3. Import both through relative paths from route files.
+
+   ```ts title="apps/api/src/routes/orders/route.ts"
+   import { createRoute, createRouteRoot } from "@routa-ts/core";
+   import { z } from "zod";
+   import { withTenant } from "../../middleware/tenant.js";
+   import { Order } from "../../orders/schemas.js";
+
+   export default createRouteRoot("/orders")({
+   	middleware: [withTenant],
+   	get: createRoute({
+   		responses: { success: { status: 200, schema: z.array(Order) } },
+   		run: () => ({ type: "success", data: [] }),
+   	}),
+   });
+   ```
+
+4. Run Routa commands in the API package. Its scripts call `routa`, so run them there or
+   through your package manager's workspace filter.
+
+   <PackageManagers type="run" args="check" />
+
+5. Restart `routa dev` through your monorepo tool when a package changes. `routa dev` watches
+   only the API's own source, so a rebuilt package reaches the API on the next restart. With
+   Turborepo, build the packages before `dev` and mark `dev` interruptible, so `turbo watch`
+   rebuilds a changed package and then restarts the API:
+
+   ```json title="turbo.json"
+   {
+   	"tasks": {
+   		"build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
+   		"dev": { "dependsOn": ["^build"], "persistent": true, "interruptible": true, "cache": false }
+   	}
+   }
+   ```
+
+   ```sh
+   turbo watch dev --filter=@acme/api
+   ```
+
+   Each restart prints the API's `api.started` event again. Turborepo also restarts the task
+   when a file in the API itself changes, so an edit there can
+   restart the server once more after `routa dev`'s own restart, and adding a route twice. It
+   settles on its own. Vite+ `vp run` has no watch mode; restart `routa dev` after rebuilding a
+   package.
+
+</Steps>
+
+## Verify
+
+`routa check` in `apps/api` validates the routes and typechecks the project:
+
+```txt
+Routa validation passed for 1 route file(s).
+Running TypeScript check: tsc -p tsconfig.json --noEmit
+TypeScript check passed.
+Routa check passed.
+```
+
+## Troubleshooting
+
+| Problem                                                                                                        | Fix                                                                                                                                                           |
+| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ROUTA_SCHEMA_UNRESOLVED`: `Schema Order is imported from "@acme/domain", a package or path alias.`            | Declare the schema in the API, as in step 1. A `schemas.ts` that re-exports a package schema reports the same cause for each route that imports it.           |
+| `ROUTA_MIDDLEWARE_UNRESOLVED`: `Middleware withTenant is imported from "@acme/auth", a package or path alias.` | Declare the `createMiddleware` contract in the API, as in step 2.                                                                                             |
+| `TS6059: File '…/packages/domain/src/index.ts' is not under 'rootDir'`                                         | Import the package by its name, not through a relative path into its source. `routa build` keeps `rootDir` at the project so `routa start` finds `dist/src/`. |
+| `routa dev` keeps running old package code                                                                     | `routa dev` watches only the API's source. Restart it after the package rebuilds, or let `turbo watch` restart it, as in step 5.                              |
+| `routa start` cannot import a workspace package                                                                | Build the package first. At runtime Node loads the package's own `exports`, which must point at JavaScript.                                                   |
+| `ROUTA_PNP_UNSUPPORTED`                                                                                        | Install into `node_modules`. With Yarn, set `nodeLinker: node-modules` in `.yarnrc.yml`.                                                                      |
+
+<Aside type="caution" title="v0 status">
+	Routa reads route schemas and middleware contracts only from the Routa project's source,
+	through relative imports. It does not follow workspace packages or tsconfig path aliases to
+	contracts. Handlers, services, authenticators, and middleware `run` functions can import
+	anything.
+</Aside>
+
+## Next Steps
+
+<CardGrid>
+	<LinkCard
+		title="Diagnostics"
+		href="/docs/reference/diagnostics/"
+		description="Every validation error, its cause, and its fix."
+	/>
+	<LinkCard
+		title="Check and build"
+		href="/docs/guides/check-build/"
+		description="Validate and compile the API package."
+	/>
+	<LinkCard
+		title="Deploy"
+		href="/docs/guides/deploy/"
+		description="Ship the built API to production."
+	/>
+</CardGrid>

@@ -1,6 +1,11 @@
 import { describe, it } from "vite-plus/test";
 import { z } from "zod";
-import { createMiddleware, createRoute, createRouteRootFactory } from "./index.js";
+import {
+	createMiddleware,
+	createRoute,
+	createRouteRootFactory,
+	type RouteOutcome,
+} from "./index.js";
 
 const routeRoot = createRouteRootFactory<{
 	"/items": Record<never, never>;
@@ -37,6 +42,55 @@ describe("body outcomes", () => {
 				ok: { status: 200, schema: z.object({ id: z.string() }) },
 			},
 			run: () => ({ type: "ok", data: { id: "1" } }),
+		});
+	});
+
+	it("requires a literal status, so a shared outcome needs as const", () => {
+		const Problem = z.object({ message: z.string() });
+		const widened = { status: 404, schema: Problem };
+		const shared = { status: 404, schema: Problem } as const;
+		const annotated: RouteOutcome = { status: 404, schema: Problem };
+		const checked = { status: 404, schema: Problem } as const satisfies RouteOutcome;
+
+		createRoute({
+			responses: {
+				ok: { status: 200, schema: z.object({ id: z.string() }) },
+				// @ts-expect-error A widened status: the shared outcome lacks as const.
+				notFound: widened,
+			},
+			run: ({ response }) => response.ok({ id: "1" }),
+		});
+
+		createRoute({
+			responses: { ok: { status: 200, schema: z.object({ id: z.string() }) }, notFound: shared },
+			run: ({ response }) => response.notFound({ message: "No such item." }),
+		});
+
+		createRoute({
+			responses: {
+				ok: { status: 200, schema: z.object({ id: z.string() }) },
+				// @ts-expect-error A RouteOutcome annotation widens the status.
+				notFound: annotated,
+			},
+			run: ({ response }) => response.ok({ id: "1" }),
+		});
+
+		createRoute({
+			responses: { ok: { status: 200, schema: z.object({ id: z.string() }) }, notFound: checked },
+			run: ({ response }) => response.notFound({ message: "No such item." }),
+		});
+
+		createMiddleware({
+			rejects: {
+				// @ts-expect-error A widened status: the shared reject lacks as const.
+				notFound: widened,
+			},
+			run: ({ next }) => next(),
+		});
+
+		createMiddleware({
+			rejects: { notFound: shared },
+			run: ({ next }) => next(),
 		});
 	});
 

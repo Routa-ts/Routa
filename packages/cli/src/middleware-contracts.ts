@@ -2,13 +2,11 @@ import { join } from "node:path";
 import {
 	callName,
 	coreCall,
-	createRouteObject,
 	objectLiteral,
 	objectProperties,
 	objectProperty,
 	propertyName,
 	propertyValue,
-	routeConfigObject,
 	unwrapExpression,
 } from "./ast.js";
 import {
@@ -22,11 +20,13 @@ import {
 	exportedDeclaration,
 	moduleExports,
 	namedImportMap,
+	outcomeEntries,
 	parseTypeScriptFile,
 	variableDeclarations,
 } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata, MiddlewareRejectMetadata } from "./project.js";
-import { httpMethods, numericValue } from "./route-contracts.js";
+import { numericValue } from "./route-contracts.js";
+import { readRouteFile } from "./route-file.js";
 import { middlewareRequirement, requirementContract } from "./services.js";
 import * as ts from "./typescript.js";
 import { typeForExpression, zodObjectShape, zodType } from "./zod-types.js";
@@ -129,10 +129,10 @@ export function parseRouteFileMiddleware(
 	diagnostics: Diagnostic[];
 } {
 	const sourceFile = parseTypeScriptFile(join(cwd, routeFile), parser);
-	const routeConfig = routeConfigObject(sourceFile);
+	const parsed = readRouteFile(sourceFile);
 	const diagnostics: Diagnostic[] = [];
 
-	if (!routeConfig) {
+	if (!parsed) {
 		return { route: [], methods: {}, unresolved: [], diagnostics };
 	}
 
@@ -187,7 +187,7 @@ export function parseRouteFileMiddleware(
 		);
 	};
 
-	for (const property of objectProperties(routeConfig)) {
+	for (const property of objectProperties(parsed.root)) {
 		if (propertyName(property.name) === "middleware") {
 			const expressions = middlewareExpressions(property.initializer);
 			unresolved.push(...expressions.unresolved);
@@ -204,19 +204,7 @@ export function parseRouteFileMiddleware(
 		}
 	}
 
-	for (const property of objectProperties(routeConfig)) {
-		const method = propertyName(property.name);
-
-		if (!method || !httpMethods.has(method)) {
-			continue;
-		}
-
-		const routeContract = createRouteObject(property.initializer);
-
-		if (!routeContract) {
-			continue;
-		}
-
+	for (const [method, routeContract] of parsed.contracts) {
 		const entries: MiddlewareMetadata[] = [];
 
 		for (const routeProperty of objectProperties(routeContract)) {
@@ -298,7 +286,7 @@ function middlewareMetadata(
 				provides.types[provided] ?? inferred[provided] ?? "unknown",
 			]),
 		),
-		rejects: middlewareRejects(contract),
+		rejects: middlewareRejects(cwd, declarationFile, contract, parser),
 		security: middlewareSecurity(contract),
 		permissions: middlewarePermissions(contract),
 	};
@@ -353,7 +341,12 @@ function middlewareSecurity(contract: ts.ObjectLiteralExpression): Array<Record<
 	});
 }
 
-function middlewareRejects(contract: ts.ObjectLiteralExpression): MiddlewareRejectMetadata[] {
+function middlewareRejects(
+	cwd: string,
+	file: string,
+	contract: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+): MiddlewareRejectMetadata[] {
 	const item = objectProperty(contract, "rejects");
 	const rejects = item ? objectLiteral(item.initializer) : undefined;
 
@@ -361,16 +354,14 @@ function middlewareRejects(contract: ts.ObjectLiteralExpression): MiddlewareReje
 		return [];
 	}
 
-	return objectProperties(rejects).flatMap((property) => {
-		const type = propertyName(property.name);
-		const reject = objectLiteral(property.initializer);
-
-		if (!type || !reject) {
+	return outcomeEntries(cwd, file, rejects, parser).flatMap(({ name: type, outcome: reject }) => {
+		if (!reject || type === undefined) {
 			return [];
 		}
 
 		const statusProperty = objectProperty(reject, "status");
-		const schemaProperty = objectProperty(reject, "schema");
+		// propertyValue also reads a shorthand `schema`, which a shared reject const often uses.
+		const schema = propertyValue(reject, "schema");
 		const descriptionProperty = objectProperty(reject, "description");
 		const description = descriptionProperty && unwrapExpression(descriptionProperty.initializer);
 		const status = statusProperty ? numericValue(statusProperty.initializer) : undefined;
@@ -386,7 +377,7 @@ function middlewareRejects(contract: ts.ObjectLiteralExpression): MiddlewareReje
 				...(description && ts.isStringLiteralLike(description)
 					? { description: description.text }
 					: {}),
-				...(schemaProperty ? { schema: schemaProperty.initializer.getText() } : {}),
+				...(schema ? { schema: schema.getText() } : {}),
 			},
 		];
 	});

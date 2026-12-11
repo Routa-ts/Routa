@@ -482,6 +482,25 @@ describe("response header declaration checks", () => {
 			}
 		});
 
+		it("reports an unreadable route deprecation in the route file for a shared outcome's link", () => {
+			const cwd = project({
+				"src/routa.ts": enabled,
+				"src/errors.ts":
+					'import { z } from "zod";\n\nexport const gone = { status: 410, headers: z.object({ link: z.string() }) } as const;\n',
+				"src/routes/items/route.ts": route("/items", "ok: { status: 200 }, gone", {
+					imports:
+						'import { gone } from "../../errors.js";\nconst base = { replacement: "https://example.com/v2" };',
+					deprecation: "{ ...base }",
+				}),
+			});
+
+			expect(
+				validateProject(cwd, { write: false })
+					.diagnostics.filter((item) => item.message.includes("Route deprecation needs"))
+					.map((item) => item.file),
+			).toEqual(["src/routes/items/route.ts"]);
+		});
+
 		it("leaves link to the application when the deprecation names no replacement", () => {
 			const cwd = project({
 				"src/routa.ts": enabled,

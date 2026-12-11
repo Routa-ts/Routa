@@ -76,12 +76,12 @@ Stubbed src/routes/reports/route.ts
 
 ## Troubleshooting
 
-| Problem                                                                                 | Fix                                                                                                                 |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                          |
-| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                           |
-| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again. |
-| The server exits immediately with no diagnostics                                        | The port is in use. `api.start_failed` is logged at `error` with the host and port.                                 |
+| Problem                                                                                 | Fix                                                                                                                                                                                                                 |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                                                                                                                          |
+| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                           |
+| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                 |
+| `Port 3000 on 127.0.0.1 is already in use.`                                             | Another process holds the port. Stop it, or set `PORT`. Routa also logs `api.start_failed` with the host and port. `routa start` exits `1`; `routa dev` keeps watching and restarts the server when a file changes. |
 
 <Aside type="caution" title="v0 status">
 	Development supervision and the built `start` runtime are implemented in v0. `routa

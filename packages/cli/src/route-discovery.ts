@@ -1,11 +1,13 @@
 import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
-import { type AuthenticationMetadata, rejectsAmbiguousCredentials } from "./authentication.js";
+import { authenticationOutcomes } from "@routa-ts/contract-rules";
+import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
 import {
 	type FolderMiddleware,
 	parseMiddlewareFile,
 	parseRouteFileMiddleware,
 } from "./middleware-contracts.js";
+import { packageSource } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
 import { parseRouteContract, type ResponseOutcomeDeclaration } from "./route-contracts.js";
 import { routeServices } from "./services.js";
@@ -69,7 +71,7 @@ export function discoverRoutes(
 			]),
 		);
 		const path = routePathForFile(routesDir, file);
-		const parsed = parseRouteContract(file, parser);
+		const parsed = parseRouteContract(file, parser, cwd);
 
 		if (!parsed.configFound) {
 			diagnostics.push({
@@ -95,6 +97,18 @@ export function discoverRoutes(
 			});
 		}
 
+		for (const method of parsed.unresolvedMethods) {
+			diagnostics.push({
+				code: "ROUTA_ROUTE_METHOD_UNRESOLVED",
+				severity: "error",
+				message: `${method.toUpperCase()} ${path} in ${relativeFile} is not a createRoute({ ... }) call Routa can read, so it would not be generated, checked, or documented.`,
+				file: relativeFile,
+				routePath: path,
+				suggestion:
+					"Call createRoute from @routa-ts/core directly as the method's value, with the contract as an object literal. An aliased or namespace import works; a createRoute re-exported from another module or a contract built elsewhere does not.",
+			});
+		}
+
 		const contract = parsed.contract;
 		const services = routeServices(cwd, relativeFile, parser);
 		diagnostics.push(...services.diagnostics.map((item) => ({ ...item, routePath: path })));
@@ -112,14 +126,18 @@ export function discoverRoutes(
 		);
 
 		for (const unresolved of routeFileMiddleware.unresolved) {
+			const fromPackage = packageSource(cwd, relativeFile, unresolved, parser);
 			diagnostics.push({
 				code: "ROUTA_MIDDLEWARE_UNRESOLVED",
 				severity: "error",
-				message: `Middleware ${unresolved} cannot be statically resolved, so it would run without contract checks.`,
+				message: fromPackage
+					? `Middleware ${unresolved} is imported from "${fromPackage}", a package or path alias. Routa reads middleware contracts only through relative imports, so it would run without contract checks.`
+					: `Middleware ${unresolved} cannot be statically resolved, so it would run without contract checks.`,
 				file: relativeFile,
 				routePath: path,
-				suggestion:
-					"Reference middleware as a direct identifier of a createMiddleware export, and list entries explicitly instead of spreading arrays.",
+				suggestion: fromPackage
+					? "Declare the createMiddleware contract in this project, such as in src/middleware/, and import it through a relative path. Its run can call the package's functions."
+					: "Reference middleware as a direct identifier of a createMiddleware export, and list entries explicitly instead of spreading arrays.",
 			});
 		}
 
@@ -136,19 +154,12 @@ export function discoverRoutes(
 					Object.entries(contract).map(([method, metadata]) => [
 						method,
 						methodResponseStatuses(
-							// Every operation can fail authentication once credentials are resolved.
-							authentication
-								? [
-										...metadata.responses,
-										401,
-										...(rejectsAmbiguousCredentials(
-											methodMiddleware[method] ?? middleware,
-											authentication,
-										)
-											? [400]
-											: []),
-									]
-								: metadata.responses,
+							[
+								...metadata.responses,
+								...operationOutcomes(methodMiddleware[method] ?? middleware, authentication).map(
+									(name) => authenticationOutcomes[name].status,
+								),
+							],
 							methodMiddleware[method] ?? middleware,
 						),
 					]),
