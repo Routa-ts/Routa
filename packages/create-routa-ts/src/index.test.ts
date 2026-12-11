@@ -311,6 +311,7 @@ describe("create-routa-ts", () => {
 		["pnpm-workspace.yaml", "packages: # apps\n  - 'apps/*'\n", "apps/api", true],
 		["pnpm-workspace.yaml", "packages: ['libs/*', apps/*] # flow\n", "apps/api", true],
 		["pnpm-workspace.yaml", "packages: [libs/*]\n", "apps/api", false],
+		["pnpm-workspace.yaml", "packages: [apps/*, '!apps/api'] # [legacy]\n", "apps/api", false],
 	])("reads %s to decide whether %s lists the folder", async (file, content, target, member) => {
 		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-workspace-patterns-"));
 		writeFileSync(join(root, file), content);

@@ -394,7 +394,7 @@ function pnpmPackagePatterns(yaml: string): string[] {
 
 	for (const [index, line] of lines.entries()) {
 		// The header may carry a comment, or the whole list in flow style: packages: [a, b]
-		header = /^packages:\s*(?:\[(.*)\])?\s*(?:#.*)?$/.exec(line);
+		header = /^packages:\s*(?:\[([^\]]*)\])?\s*(?:#.*)?$/.exec(line);
 
 		if (header) {
 			start = index;
