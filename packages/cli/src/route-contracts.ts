@@ -1,18 +1,12 @@
-import { join } from "node:path";
-import {
-	callName,
-	objectLiteral,
-	objectProperties,
-	objectProperty,
-	propertyName,
-	propertyValue,
-	unwrapExpression,
-} from "./ast.js";
+import { join, relative } from "node:path";
+import { callName, objectLiteral, objectProperty, propertyValue, unwrapExpression } from "./ast.js";
 import {
 	boundDeclaration,
 	exportedDeclaration,
 	type ModuleDeclaration,
 	namedImportMap,
+	type OutcomeEntry,
+	outcomeEntries,
 	parseTypeScriptFile,
 } from "./declarations.js";
 import type { RouteDeprecationMetadata, RouteMethodInputMetadata } from "./project.js";
@@ -29,6 +23,7 @@ import * as ts from "./typescript.js";
 export function parseRouteContract(
 	file: string,
 	parser: ts.SourceFileParser,
+	cwd: string,
 ): {
 	configFound: boolean;
 	explicitOptions: boolean;
@@ -61,10 +56,15 @@ export function parseRouteContract(
 	}
 
 	for (const [method, routeContract] of routeFile.contracts) {
+		const entries = responseEntries(cwd, relative(cwd, file), routeContract, parser);
 		contract[method] = {
-			responses: responseStatuses(routeContract),
-			responseTypes: responseTypeKeys(routeContract),
-			outcomes: responseOutcomes(routeContract),
+			responses: entries.flatMap(({ outcome }) => {
+				const status = outcome && objectProperty(outcome, "status");
+				const value = status && numericValue(status.initializer);
+				return value === undefined ? [] : [value];
+			}),
+			responseTypes: entries.flatMap(({ name }) => (name === undefined ? [] : [name])),
+			outcomes: responseOutcomes(entries),
 			inputs: routeInputs(routeContract),
 			deprecation: routeDeprecation(routeContract),
 		};
@@ -90,24 +90,16 @@ function routeDeprecation(
 		: undefined;
 }
 
-/**
- * Collects the declared response type keys from a route contract.
- *
- * @param routeContract - The route contract object literal
- * @returns The property names declared under `responses`
- */
-function responseTypeKeys(routeContract: ts.ObjectLiteralExpression): string[] {
+/** The entries of a route contract's `responses`, following shared outcome consts. */
+function responseEntries(
+	cwd: string,
+	file: string,
+	routeContract: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+): OutcomeEntry[] {
 	const responses = objectProperty(routeContract, "responses");
-	const responsesObject = responses ? objectLiteral(responses.initializer) : undefined;
-
-	if (!responsesObject) {
-		return [];
-	}
-
-	return objectProperties(responsesObject).flatMap((property) => {
-		const name = propertyName(property.name);
-		return name ? [name] : [];
-	});
+	const record = responses ? objectLiteral(responses.initializer) : undefined;
+	return record ? outcomeEntries(cwd, file, record, parser) : [];
 }
 
 /** A named route outcome as written in source. `status` is set only for a numeric literal. */
@@ -117,19 +109,9 @@ export type ResponseOutcomeDeclaration = {
 	hasSchema: boolean;
 };
 
-function responseOutcomes(routeContract: ts.ObjectLiteralExpression): ResponseOutcomeDeclaration[] {
-	const responses = objectProperty(routeContract, "responses");
-	const responsesObject = responses ? objectLiteral(responses.initializer) : undefined;
-
-	if (!responsesObject) {
-		return [];
-	}
-
-	return objectProperties(responsesObject).flatMap((property) => {
-		const name = propertyName(property.name);
-		const outcome = objectLiteral(property.initializer);
-
-		if (!name || !outcome) {
+function responseOutcomes(entries: readonly OutcomeEntry[]): ResponseOutcomeDeclaration[] {
+	return entries.flatMap(({ name, outcome }) => {
+		if (!outcome || name === undefined) {
 			return [];
 		}
 
@@ -211,29 +193,6 @@ function routeInputs(routeContract: ts.ObjectLiteralExpression): RouteMethodInpu
 		cookies: Boolean(inputObject && propertyValue(inputObject, "cookies")),
 		body: Boolean(inputObject && propertyValue(inputObject, "body")),
 	};
-}
-
-/**
- * Collects declared response status codes from a route contract.
- *
- * @param routeContract - The route contract object literal
- * @returns The numeric status codes declared under `responses`
- */
-function responseStatuses(routeContract: ts.ObjectLiteralExpression): number[] {
-	const responses = objectProperty(routeContract, "responses");
-	const record = responses ? objectLiteral(responses.initializer) : undefined;
-
-	if (!record) {
-		return [];
-	}
-
-	// Only each outcome's own status counts, never a `status` inside its schema or example.
-	return objectProperties(record).flatMap((property) => {
-		const outcome = objectLiteral(property.initializer);
-		const status = outcome && objectProperty(outcome, "status");
-		const value = status && numericValue(status.initializer);
-		return value === undefined ? [] : [value];
-	});
 }
 
 /**

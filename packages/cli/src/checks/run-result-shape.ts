@@ -183,9 +183,13 @@ function contractObjectKeys(
 		return;
 	}
 
+	// A shared outcome const can be listed by shorthand, as `notFound`.
 	return new Set(
-		objectProperties(object).flatMap((item) => {
-			const key = propertyName(item.name);
+		object.properties.flatMap((item) => {
+			const key =
+				ts.isPropertyAssignment(item) || ts.isShorthandPropertyAssignment(item)
+					? propertyName(item.name)
+					: undefined;
 			return key ? [key] : [];
 		}),
 	);

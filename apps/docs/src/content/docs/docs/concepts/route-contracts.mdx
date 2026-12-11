@@ -90,6 +90,50 @@ An outcome without a `schema` is bodyless: its handler returns no `data`, and Ro
 empty body. `204`, `205`, and `304` outcomes, and every outcome of a `HEAD` route, must be
 bodyless.
 
+Write an outcome in place, or name a `const` object that declares it, to share one outcome
+across methods and route files. The object can live in any project file: the route file
+itself, or a module that exports it and that the route imports through a relative path. It
+needs `as const`, or TypeScript widens its status to `number` and `createRoute` reports
+`The status must be a number literal such as 404.`
+
+```ts title="src/errors.ts"
+import { z } from "zod";
+
+export const Problem = z.object({ message: z.string() });
+
+export const notFound = { status: 404, schema: Problem } as const;
+```
+
+```ts title="src/routes/todos/$id/route.ts"
+import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+import { notFound } from "../../../errors.js";
+
+export default createRouteRoot("/todos/:id")({
+	get: createRoute({
+		input: { params: z.object({ id: z.string() }) },
+		responses: {
+			success: { status: 200, schema: z.object({ id: z.string() }) },
+			notFound,
+		},
+		run: ({ input, response }) =>
+			input.params.id === "1"
+				? response.success({ id: "1" })
+				: response.notFound({ message: "No such todo." }),
+	}),
+});
+```
+
+`missing: notFound` uses the same object under another name. Middleware `rejects` follow the
+same rules. To check the object's shape where you declare it, write
+`as const satisfies RouteOutcome`. A `RouteOutcome` type annotation does not work, because it
+widens the status even with `as const`, and without `as const` TypeScript reports the error at
+each route that uses the outcome rather than at its declaration.
+
+Routa reads the object statically, so it must be a `const` declaration and its `status` a
+number literal: `status: 404`, not a constant that holds `404`. Import it by name, as `import { notFound }`; Routa does not follow a default import. Routa does not follow an
+outcome imported from a package or a tsconfig path alias.
+
 ### `middleware`
 
 An optional ordered array of middleware contracts that run before the handler. Middleware

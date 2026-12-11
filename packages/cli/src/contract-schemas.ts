@@ -17,7 +17,12 @@ import { type AuthenticationMetadata, operationOutcomes } from "./authentication
 import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
-import { packageSource } from "./declarations.js";
+import {
+	defaultImportSource,
+	type OutcomeEntry,
+	outcomeEntries,
+	packageSource,
+} from "./declarations.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
@@ -1083,6 +1088,87 @@ class SchemaProjector {
 	}
 
 	/**
+	 * Why an outcome name could not be followed to a const object: a default import, a package or
+	 * path-alias import, or anything else, with a suggestion when the generic one does not fit.
+	 */
+	private unreadableReference(
+		name: string,
+		reference: string,
+		file: string,
+		label: string,
+	): { detail: string; suggestion?: string } {
+		const defaultSource = defaultImportSource(this.cwd, file, reference, this.parser);
+
+		if (defaultSource?.startsWith(".")) {
+			return {
+				detail: `${label} "${name}" is a default import from "${defaultSource}". Routa follows shared outcomes only through named imports`,
+				suggestion: `Export the outcome by name, such as export const ${reference} = { status: 404, schema: Problem } as const, and import it with import { ${reference} } from a relative path.`,
+			};
+		}
+
+		const specifier = packageSource(this.cwd, file, reference, this.parser) ?? defaultSource;
+		return {
+			detail: specifier
+				? `${label} "${name}" is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`
+				: `${label} "${name}" refers to ${reference}, which is not a const object literal Routa can read`,
+		};
+	}
+
+	/**
+	 * The status of an outcome entry Routa can read, or `undefined` after reporting why it cannot:
+	 * a name it cannot follow to a const object, a status that is not a number literal, or a
+	 * spread or computed key in the object.
+	 */
+	private readableStatus(
+		entry: OutcomeEntry,
+		kind: "route" | "middleware",
+		context: Context,
+		outcomeContext: Context,
+	): number | undefined {
+		const { outcome, property: response } = entry;
+		const file = context.source.file;
+		const status = outcome && numericLiteral(propertyValue(outcome, "status"));
+		const label = kind === "route" ? "route outcome" : "middleware reject";
+		const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
+
+		if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
+			const problem = this.unreadableReference(entry.name, entry.reference, file, label);
+			this.unsupported(response, context, problem.detail, problem.suggestion ?? suggestion);
+			return undefined;
+		}
+
+		if (outcome && status === undefined && entry.name !== undefined) {
+			this.unsupported(
+				response,
+				context,
+				`${label} "${entry.name}" needs a number literal status, such as status: 404${entry.file === file ? "" : `, in ${entry.file}`}`,
+				suggestion,
+			);
+			return undefined;
+		}
+
+		if (
+			!outcome
+			|| status === undefined
+			|| outcome.properties.some(
+				(property) =>
+					(!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property))
+					|| ts.isComputedPropertyName(property.name),
+			)
+		) {
+			this.unsupported(
+				outcome && entry.file !== file ? outcome : response,
+				outcome ? outcomeContext : context,
+				`${label}s need static status and schema properties without spreads or computed keys`,
+				suggestion,
+			);
+			return undefined;
+		}
+
+		return status;
+	}
+
+	/**
 	 * Reads a record of named outcomes: a route's `responses`, or a middleware's `rejects` when
 	 * `middleware` names it. Both follow the same declaration rules, so a reject gets every check
 	 * a route outcome gets.
@@ -1109,34 +1195,16 @@ class SchemaProjector {
 			);
 		}
 
-		for (const response of responses?.properties ?? []) {
-			const outcome = ts.isPropertyAssignment(response)
-				? objectLiteral(response.initializer)
-				: undefined;
-			const status = outcome && numericLiteral(propertyValue(outcome, "status"));
+		for (const entry of responses
+			? outcomeEntries(this.cwd, source.file, responses, this.parser)
+			: []) {
+			const { outcome, property: response } = entry;
+			// A shared outcome's schema, headers, and cookies resolve in the file that declares it.
+			const outcomeContext: Context =
+				entry.file === source.file ? context : { ...context, source: this.source(entry.file) };
+			const status = this.readableStatus(entry, kind, context, outcomeContext);
 
-			if (
-				!outcome
-				|| status === undefined
-				|| outcome.properties.some(
-					(property) =>
-						(!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property))
-						|| ts.isComputedPropertyName(property.name),
-				)
-			) {
-				const label = kind === "route" ? "route outcome" : "middleware reject";
-				const name =
-					ts.isPropertyAssignment(response) || ts.isShorthandPropertyAssignment(response)
-						? propertyName(response.name)
-						: undefined;
-				this.unsupported(
-					response,
-					context,
-					!outcome && name !== undefined
-						? `${label} "${name}" refers to a value instead of an inline object`
-						: `${label}s need static status and schema properties without spreads or computed keys`,
-					`Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the ${kind === "route" ? "route file" : "middleware"}'s source, so a shared outcome const, a spread, or a computed key is not read.`,
-				);
+			if (!outcome || status === undefined) {
 				continue;
 			}
 
@@ -1144,10 +1212,10 @@ class SchemaProjector {
 			const text = description && stringLiteral(description);
 
 			if (description && text === undefined) {
-				this.unsupported(description, context, "outcome descriptions need a string literal");
+				this.unsupported(description, outcomeContext, "outcome descriptions need a string literal");
 			}
 
-			const name = ts.isPropertyAssignment(response) ? propertyName(response.name) : undefined;
+			const name = entry.name;
 
 			if (name === undefined) {
 				this.unsupported(response, context, "outcome names need an identifier or string literal");
@@ -1157,10 +1225,10 @@ class SchemaProjector {
 			const schema = propertyValue(outcome, "schema");
 			const headers = propertyValue(outcome, "headers");
 			const projectedHeaders = headers
-				? this.responseHeaders(headers, context, lifecycleOwned)
+				? this.responseHeaders(headers, outcomeContext, lifecycleOwned)
 				: undefined;
 			const cookies = propertyValue(outcome, "cookies");
-			const projectedCookies = cookies ? this.responseCookies(cookies, context) : undefined;
+			const projectedCookies = cookies ? this.responseCookies(cookies, outcomeContext) : undefined;
 
 			result.push({
 				name,
@@ -1171,7 +1239,7 @@ class SchemaProjector {
 						? `"${name}"`
 						: `"${name}" (a reject of middleware ${middleware})`,
 				description: text ?? humanizeOutcomeName(name),
-				...(schema ? { schema: this.materialize(this.node(schema, context)) } : {}),
+				...(schema ? { schema: this.materialize(this.node(schema, outcomeContext)) } : {}),
 				...(projectedHeaders ? { headers: projectedHeaders } : {}),
 				...(projectedCookies?.length ? { cookies: projectedCookies } : {}),
 			});
@@ -1201,7 +1269,10 @@ class SchemaProjector {
 		const object = this.localObject(deprecation, source);
 
 		if (!object || object.properties.some((property) => ts.isSpreadAssignment(property))) {
-			return { owned: new Set(["deprecation", "sunset"]), unreadable: deprecation };
+			return {
+				owned: new Set(["deprecation", "sunset"]),
+				unreadable: { node: deprecation, source },
+			};
 		}
 
 		return {
@@ -1359,8 +1430,10 @@ class SchemaProjector {
 				);
 			}
 
+			// Reported in the route's file: a shared outcome's headers resolve elsewhere, but the
+			// deprecation that needs fixing belongs to the route.
 			if (lower === "link" && lifecycle.unreadable) {
-				this.report(context.source, lifecycle.unreadable, {
+				this.report(lifecycle.unreadable.source, lifecycle.unreadable.node, {
 					code: "ROUTA_SCHEMA_UNSUPPORTED",
 					message:
 						"Route deprecation needs a static object with literal properties, so Routa cannot tell whether lifecycle headers own the link header",
@@ -3156,7 +3229,11 @@ function signedNumber(expression: ts.Expression): number | undefined {
 }
 
 /** The header names the lifecycle owns on a route, and a deprecation expression that could not be read. */
-type LifecycleOwnership = { owned: ReadonlySet<string>; unreadable?: ts.Expression };
+type LifecycleOwnership = {
+	owned: ReadonlySet<string>;
+	/** A route deprecation Routa cannot read, with the route source that declares it. */
+	unreadable?: { node: ts.Expression; source: SchemaSource };
+};
 
 /** Header names Routa owns on every response. */
 const reservedHeaderNames: ReadonlySet<string> = new Set(reservedResponseHeaders);

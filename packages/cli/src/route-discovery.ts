@@ -71,7 +71,7 @@ export function discoverRoutes(
 			]),
 		);
 		const path = routePathForFile(routesDir, file);
-		const parsed = parseRouteContract(file, parser);
+		const parsed = parseRouteContract(file, parser, cwd);
 
 		if (!parsed.configFound) {
 			diagnostics.push({

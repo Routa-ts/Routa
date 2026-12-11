@@ -773,15 +773,13 @@ and a `schema` written in place, not spread in. A `createMiddleware` config cann
 in properties after its `rejects`, or anywhere when it has no `rejects`, because the spread
 could hide or replace them.
 
-An outcome that names a shared constant reports which outcome, with a suggestion to write it
-inline:
+An outcome can name a `const` object declared in the project, as `notFound` or
+`missing: notFound`. One that names something else, or a constant imported from a package or
+path alias, reports which outcome:
 
 ```txt
-ROUTA_SCHEMA_UNSUPPORTED: src/routes/todos/route.ts: Unsupported schema for OpenAPI (route outcome "notFound" refers to a value instead of an inline object): notFound
-Suggestion: Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the route file's source, so a shared outcome const, a spread, or a computed key is not read.
+ROUTA_SCHEMA_UNSUPPORTED: src/routes/todos/route.ts: Unsupported schema for OpenAPI (route outcome "notFound" is imported from "@acme/outcomes", a package or path alias. Routa follows only relative imports to this project's source): notFound
 ```
-
-Share the schema instead: `notFound: { status: 404, schema: TodoError }` in each method.
 
 In response schemas, Routa also reports a `.check()` argument it cannot classify, such as
 a check built by your own function, and URL options whose `normalize` value it cannot read.
@@ -789,19 +787,24 @@ a check built by your own function, and URL options whose `normalize` value it c
 **Fix:** write the schema with supported Zod constructs. Compose objects with
 `z.intersection()` or `.and()`, and describe dates on the wire with `z.iso.datetime()` or
 `z.iso.date()`. Pass `.check()` a Zod check such as `z.minLength(1)` or an inline function,
-and write URL options as an object literal.
+and write URL options as an object literal. For an outcome Routa cannot read, write it in
+place, or declare it as an `export const` object with `as const` in a project file and
+import it by name, such as `import { notFound } from "../../errors.js"`, through a relative
+path. A default import or a package import reports this code.
 
 ### `ROUTA_SCHEMA_UNRESOLVED`
 
 A schema identifier does not name a declaration Routa can read. Routa reads route schemas
 from the route file and its sibling `schemas.ts`, middleware reject schemas from the file
-that declares the middleware, and schemas those files import by name through a relative
+that declares the middleware, a shared outcome's schema from the file that declares the
+outcome, and schemas those files import by name through a relative
 path, following aliases and re-exports. It does not resolve package imports, tsconfig path
 aliases, default imports, or modules it cannot find. A namespace member such as
 `schemas.User` reports `ROUTA_SCHEMA_UNSUPPORTED` instead.
 
 **Fix:** declare the schema in one of those files, or export it with `export const` from a
-project module and import it by name through a relative path. A schema from a workspace package, imported directly or
+project module and import it by name through a relative path. For a shared outcome, that is
+the outcome's own file, such as `src/errors.ts`, not the route that uses it. A schema from a workspace package, imported directly or
 re-exported by a `schemas.ts`, names the package:
 
 ```txt

@@ -1471,11 +1471,109 @@ export const Event = z.object({ type: z.enum(eventTypes), priority: z.enum(prior
 		});
 	});
 
-	it("asks for an inline outcome when a route shares an outcome const", () => {
+	it("follows a shared outcome const from any project file", () => {
+		const outcomes = schemasFile(`const Problem = z.object({ message: z.string() });
+
+export const notFound = { status: 404, schema: Problem, description: "No such todo." } as const;
+export const forbidden = { status: 403, schema: Problem } as const;
+`);
+		const inline =
+			'{ status: 404, schema: z.object({ message: z.string() }), description: "No such todo." }';
 		const cwd = project({
-			"src/routes/todos/route.ts": routeFile("/todos", {
+			"src/outcomes.ts": outcomes,
+			"src/middleware/guard.ts": `import { createMiddleware } from "@routa-ts/core";
+import { forbidden } from "../outcomes.js";
+
+export const withGuard = createMiddleware({
+	rejects: { denied: forbidden },
+	run: ({ next }) => next(),
+});
+`,
+			"src/routes/todos/$id/route.ts": routeFile("/todos/:id", {
 				imports:
-					"const notFound = { status: 404, schema: z.object({ message: z.string() }) } as const;",
+					'import { notFound } from "../../../outcomes.js";\nimport { withGuard } from "../../../middleware/guard.js";',
+				input: "params: z.object({ id: z.string() })",
+				responses: "ok: { status: 200, schema: z.object({ id: z.string() }) }, notFound",
+				middleware: "withGuard",
+			}),
+			"src/routes/inline/route.ts": routeFile("/inline", {
+				responses: `ok: { status: 200, schema: z.object({ id: z.string() }) }, notFound: ${inline}`,
+			}),
+		});
+
+		const { diagnostics, routes } = validateProject(cwd, { write: false });
+		const document = generateOpenApi(cwd);
+		const todo = routes.find((route) => route.path === "/todos/:id");
+
+		expect(diagnostics).toEqual([]);
+		expect(diagnosticsOf(document)).toEqual([]);
+		expect(todo?.responses.get).toEqual([200, 403, 404]);
+		expect(todo?.methodMiddleware.get?.[0]?.rejects).toEqual([
+			{ type: "denied", status: 403, schema: "Problem" },
+		]);
+		const operation = (path: string) =>
+			(document.paths?.[path] as Json).get as { responses: Record<string, unknown> };
+		expect(operation("/todos/{id}").responses["404"]).toEqual(
+			operation("/inline").responses["404"],
+		);
+	});
+
+	it("reads only a const declaration as a shared outcome", () => {
+		const cwd = project({
+			"src/errors.ts": schemasFile(
+				"export let notFound = { status: 404, schema: z.object({ message: z.string() }) } as const;\n",
+			),
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { notFound } from "../../errors.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.file, item.message])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			"src/routes/todos/route.ts",
+			'Unsupported schema for OpenAPI (route outcome "notFound" refers to notFound, which is not a const object literal Routa can read): notFound',
+		]);
+	});
+
+	it("asks for a number literal status where the outcome is used", () => {
+		const cwd = project({
+			"src/errors.ts": schemasFile(`const NOT_FOUND = 404;
+
+export const notFound = { status: NOT_FOUND, schema: z.object({ message: z.string() }) } as const;
+`),
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { notFound } from "../../errors.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+			"src/routes/inline/route.ts": routeFile("/inline", {
+				imports: "const GONE = 410;",
+				responses: "ok: { status: 200, schema: z.object({}) }, gone: { status: GONE }",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+		const messages = diagnostics.map((item) => [item.code, item.file, item.message]);
+
+		expect(messages).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			"src/routes/todos/route.ts",
+			'Unsupported schema for OpenAPI (route outcome "notFound" needs a number literal status, such as status: 404, in src/errors.ts): notFound',
+		]);
+		expect(messages).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			"src/routes/inline/route.ts",
+			'Unsupported schema for OpenAPI (route outcome "gone" needs a number literal status, such as status: 404): gone: { status: GONE }',
+		]);
+	});
+
+	it("names a default import of a shared outcome", () => {
+		const cwd = project({
+			"src/errors.ts": schemasFile(
+				"const notFound = { status: 404, schema: z.object({ message: z.string() }) } as const;\n\nexport default notFound;\n",
+			),
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import notFound from "../../errors.js";',
 				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
 			}),
 		});
@@ -1483,8 +1581,126 @@ export const Event = z.object({ type: z.enum(eventTypes), priority: z.enum(prior
 
 		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toContainEqual([
 			"ROUTA_SCHEMA_UNSUPPORTED",
-			'Unsupported schema for OpenAPI (route outcome "notFound" refers to a value instead of an inline object): notFound',
-			"Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the route file's source, so a shared outcome const, a spread, or a computed key is not read.",
+			'Unsupported schema for OpenAPI (route outcome "notFound" is a default import from "../../errors.js". Routa follows shared outcomes only through named imports): notFound',
+			"Export the outcome by name, such as export const notFound = { status: 404, schema: Problem } as const, and import it with import { notFound } from a relative path.",
+		]);
+	});
+
+	it("names the package behind a default-imported shared outcome", () => {
+		const cwd = project({
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import notFound from "@acme/outcomes";',
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => item.message)).toContainEqual(
+			`Unsupported schema for OpenAPI (route outcome "notFound" is imported from "@acme/outcomes", a package or path alias. Routa follows only relative imports to this project's source): notFound`,
+		);
+	});
+
+	it("keeps a shorthand schema in shared reject metadata", () => {
+		const cwd = project({
+			"src/outcomes.ts": schemasFile(`const schema = z.object({ message: z.string() });
+
+export const denied = { status: 403, schema } as const;
+`),
+			"src/middleware/guard.ts": `import { createMiddleware } from "@routa-ts/core";
+import { denied } from "../outcomes.js";
+
+export const withGuard = createMiddleware({
+	rejects: { denied },
+	run: ({ next }) => next(),
+});
+`,
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { withGuard } from "../../middleware/guard.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }",
+				middleware: "withGuard",
+			}),
+		});
+		const { diagnostics, routes } = validateProject(cwd, { write: false });
+
+		expect(diagnostics).toEqual([]);
+		expect(routes[0]?.methodMiddleware.get?.[0]?.rejects).toEqual([
+			{ type: "denied", status: 403, schema: "schema" },
+		]);
+	});
+
+	it("names the package behind a shared outcome it cannot follow", () => {
+		const cwd = project({
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { notFound } from "@acme/outcomes";',
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			'Unsupported schema for OpenAPI (route outcome "notFound" is imported from "@acme/outcomes", a package or path alias. Routa follows only relative imports to this project\'s source): notFound',
+		]);
+	});
+
+	it("follows shared outcomes through chained barrels without re-reading them per name", () => {
+		const names = Array.from({ length: 10 }, (_, index) => `outcome${index}`);
+		const barrels = Object.fromEntries(
+			Array.from({ length: 7 }, (_, depth) => [
+				`src/outcomes/barrel-${depth}.ts`,
+				`export { ${names.join(", ")} } from "./${depth === 6 ? "base" : `barrel-${depth + 1}`}.js";\n`,
+			]),
+		);
+		const cwd = project({
+			...barrels,
+			"src/outcomes/base.ts": schemasFile(
+				names
+					.map(
+						(name, index) =>
+							`export const ${name} = { status: ${400 + index}, schema: z.object({ message: z.string() }) } as const;`,
+					)
+					.join("\n"),
+			),
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { outcome4 } from "../../outcomes/barrel-0.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }, outcome4",
+			}),
+		});
+
+		const { diagnostics, routes } = validateProject(cwd, { write: false });
+
+		expect(diagnostics).toEqual([]);
+		expect(routes[0]?.responses.get).toEqual([200, 404]);
+	}, 10_000);
+
+	it("reads a shared outcome const declared in the route file", () => {
+		const cwd = project({
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports:
+					"const notFound = { status: 404, schema: z.object({ message: z.string() }) } as const;",
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics, routes } = validateProject(cwd, { write: false });
+
+		expect(diagnostics).toEqual([]);
+		expect(routes[0]?.responses.get).toEqual([200, 404]);
+	});
+
+	it("names an outcome that refers to something other than a const object", () => {
+		const cwd = project({
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports:
+					"const makeOutcome = () => ({ status: 404 }) as const;\nconst notFound = makeOutcome();",
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			'Unsupported schema for OpenAPI (route outcome "notFound" refers to notFound, which is not a const object literal Routa can read): notFound',
+			"Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.",
 		]);
 	});
 
