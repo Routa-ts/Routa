@@ -373,14 +373,21 @@ function workspacePatterns(directory: string): string[] | undefined {
 		const start = lines.findIndex((line) => /^packages:\s*$/.test(line));
 		const patterns: string[] = [];
 
+		// The list runs until the next top-level key; blank and comment lines can sit inside it.
 		for (const line of start < 0 ? [] : lines.slice(start + 1)) {
-			const item = /^\s+-\s*(['"]?)(.+?)\1\s*$/.exec(line);
+			if (/^\s*(#.*)?$/.test(line)) {
+				continue;
+			}
 
-			if (!item) {
+			if (!/^\s/.test(line)) {
 				break;
 			}
 
-			patterns.push(item[2] ?? "");
+			const item = /^\s+-\s*(['"]?)(.+?)\1\s*(#.*)?$/.exec(line);
+
+			if (item) {
+				patterns.push(item[2] ?? "");
+			}
 		}
 
 		return patterns;
