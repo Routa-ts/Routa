@@ -567,8 +567,7 @@ environment. See the [CLI reference](/docs/reference/cli/#routa-dev).
 Routa does not read `.env`. The starter's `.gitignore` lists `.env` so a file you load
 yourself stays out of git. Package managers differ: `bun run` does not pass `.env` to package
 scripts either, and Node does not accept `--env-file` in `NODE_OPTIONS`. Load the file with
-Node's `process.loadEnvFile()` in a module of its own, and import it first in `src/routa.ts`,
-so every module imported after it sees the values:
+Node's `process.loadEnvFile()` in a module of its own:
 
 ```ts title="src/env.ts"
 import { existsSync } from "node:fs";
@@ -578,6 +577,18 @@ if (existsSync(".env")) {
 	process.loadEnvFile(".env");
 }
 ```
+
+Routa loads your route files, and everything they import, before `src/routa.ts`. A module that
+reads the environment when it loads must import `env.js` itself, ahead of the read, or it runs
+before the file is loaded:
+
+```ts title="src/settings.ts"
+import "./env.js";
+
+export const apiKey = process.env.API_KEY;
+```
+
+Import it first in `src/routa.ts` too, so the configuration sees the values:
 
 ```ts title="src/routa.ts"
 import "./env.js";

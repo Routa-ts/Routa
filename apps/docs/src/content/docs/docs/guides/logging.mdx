@@ -148,12 +148,16 @@ import it wherever else you log, and choose where events go with a sink.
    const pinoSink: RoutaLogSink = ({ level, event, message, data }) =>
    	output[level]({ event, data }, message);
 
-   export const logger = createLogger({ level: "info", sink: pinoSink });
+   export const logger = createLogger({
+   	level: "info",
+   	redact: ["customer.email"],
+   	sink: pinoSink,
+   });
    ```
 
    `routa start` keeps JSON lines and never loads `pino-pretty`, so a production install
-   without development dependencies still starts. Tests and other code outside the CLI see
-   no `ROUTA_MODE`.
+   without development dependencies still starts. Routa does not set `ROUTA_MODE` for tests
+   or any other command; they see it only if your shell exports it.
 
 7. Log the fields you choose from a caught error. Routa logs an `Error` itself as
    `[Unsupported]`, because its message and stack can hold credentials or request data.

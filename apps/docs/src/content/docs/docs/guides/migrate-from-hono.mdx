@@ -107,14 +107,26 @@ serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) });
    });
    ```
 
-4. Delete `src/server.ts` and its `start` script. `routa dev` and `routa start` serve the
-   app. Replace the rest of the Hono bootstrap as the next section shows.
+4. Delete `src/server.ts`, and keep the `"start": "routa start"` script from Installation in
+   place of the old `node dist/server.js`. `routa dev` and `routa start` serve the app. Replace
+   the rest of the Hono bootstrap as the next section shows.
 
 5. Check the project and create the first OpenAPI baseline from the migrated routes.
 
    <PackageManagers type="run" args="check" />
 
+   ```txt
+   Routa validation passed for 2 route file(s).
+   Running TypeScript check: tsc -p tsconfig.json --noEmit
+   TypeScript check passed.
+   Routa check passed.
+   ```
+
    <PackageManagers type="exec" args="openapi breaking --update-baseline" />
+
+   ```txt
+   OpenAPI baseline created.
+   ```
 
 </Steps>
 
@@ -132,12 +144,12 @@ serve({ fetch: app.fetch, port: Number(process.env.PORT ?? 3000) });
 
 Send the same requests to the old and new servers. These responses change:
 
-| Request                          | Hono                  | Routa                                           |
-| -------------------------------- | --------------------- | ----------------------------------------------- |
-| Invalid body or parameter        | `400 {"error":"..."}` | `400` validation problem with `issues`          |
-| Invalid JSON                     | `400 {"error":"..."}` | `400` `invalid-json` problem                    |
-| Unknown path                     | Your `notFound` body  | `404 Not Found`, `text/plain`                   |
-| Declared path, undeclared method | Your `notFound` body  | `405 Method Not Allowed` with an `allow` header |
+| Request                                                 | Hono                  | Routa                                           |
+| ------------------------------------------------------- | --------------------- | ----------------------------------------------- |
+| Invalid body or parameter                               | `400 {"error":"..."}` | `400` validation problem with `issues`          |
+| Invalid JSON body on a route that declares `input.body` | `400 {"error":"..."}` | `400` `invalid-json` problem                    |
+| Unknown path                                            | Your `notFound` body  | `404 Not Found`, `text/plain`                   |
+| Declared path, undeclared method                        | Your `notFound` body  | `405 Method Not Allowed` with an `allow` header |
 
 Declared outcomes, including a `404` with the old `{"error": ...}` body, answer as before.
 
@@ -166,7 +178,7 @@ Declared outcomes, including a `404` with the old `{"error": ...}` body, answer 
 	<LinkCard
 		title="API evolution"
 		href="/docs/guides/api-evolution/"
-		description="Gate changes on the baseline you just created."
+		description="Gate changes on the baseline you created."
 	/>
 	<LinkCard
 		title="Testing"

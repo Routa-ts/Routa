@@ -38,7 +38,59 @@ split and keeps the two in step.
   - auth/ plain functions
 </FileTree>
 
-The shared package exports types and logic, not the Zod schemas a route uses:
+Each shared package builds to JavaScript and exports it, because the API imports it at
+runtime:
+
+```json title="packages/domain/package.json"
+{
+	"name": "@acme/domain",
+	"private": true,
+	"type": "module",
+	"exports": {
+		".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" }
+	},
+	"scripts": { "build": "tsc -p tsconfig.json" }
+}
+```
+
+```json title="packages/domain/tsconfig.json"
+{
+	"compilerOptions": {
+		"target": "ES2022",
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"strict": true,
+		"rootDir": "src",
+		"outDir": "dist",
+		"declaration": true
+	},
+	"include": ["src/**/*.ts"]
+}
+```
+
+`packages/auth` has the same two files with `"name": "@acme/auth"`. The API depends on both,
+with `"workspace:*"` for pnpm, Yarn, and Bun, or `"*"` for npm:
+
+```json title="apps/api/package.json"
+{
+	"dependencies": {
+		"@acme/auth": "workspace:*",
+		"@acme/domain": "workspace:*"
+	}
+}
+```
+
+Install from the workspace root and build the packages once, so `dist/` exists before the API
+typechecks against it.
+
+The shared packages export types and logic, not the Zod schemas a route uses:
+
+```ts title="packages/auth/src/index.ts"
+// Plain functions the API's middleware calls. No Routa contracts.
+export async function resolveTenant(header: string): Promise<{ id: string }> {
+	return { id: header };
+}
+```
 
 ```ts title="packages/domain/src/index.ts"
 // Types and logic the API and other packages share. No Zod schemas.
@@ -128,7 +180,8 @@ export function isCancellable(order: Order): boolean {
    turbo watch dev --filter=@acme/api
    ```
 
-   Turborepo also restarts the task when a file in the API itself changes, so an edit there can
+   Each restart prints the API's `api.started` event again. Turborepo also restarts the task
+   when a file in the API itself changes, so an edit there can
    restart the server once more after `routa dev`'s own restart, and adding a route twice. It
    settles on its own. Vite+ `vp run` has no watch mode; restart `routa dev` after rebuilding a
    package.

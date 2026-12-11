@@ -113,8 +113,8 @@ server. It exists for tooling and tests.
 
 The server's environment has `ROUTA_MODE=dev`, and `routa start` sets `ROUTA_MODE=start`, so
 `src/routa.ts` and its imports can branch on the command, for example to print pretty logs in
-development. The CLI always sets it, replacing any value you exported. Code that runs outside
-`routa dev` and `routa start`, such as tests, sees no `ROUTA_MODE`.
+development. The CLI always sets it, replacing any value you exported. Routa does not set
+`ROUTA_MODE` for tests or any other command; they see it only if your shell exports it.
 
 ## `routa start`
 
