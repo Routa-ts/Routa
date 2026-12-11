@@ -360,7 +360,8 @@ function middlewareRejects(
 		}
 
 		const statusProperty = objectProperty(reject, "status");
-		const schemaProperty = objectProperty(reject, "schema");
+		// propertyValue also reads a shorthand `schema`, which a shared reject const often uses.
+		const schema = propertyValue(reject, "schema");
 		const descriptionProperty = objectProperty(reject, "description");
 		const description = descriptionProperty && unwrapExpression(descriptionProperty.initializer);
 		const status = statusProperty ? numericValue(statusProperty.initializer) : undefined;
@@ -376,7 +377,7 @@ function middlewareRejects(
 				...(description && ts.isStringLiteralLike(description)
 					? { description: description.text }
 					: {}),
-				...(schemaProperty ? { schema: schemaProperty.initializer.getText() } : {}),
+				...(schema ? { schema: schema.getText() } : {}),
 			},
 		];
 	});

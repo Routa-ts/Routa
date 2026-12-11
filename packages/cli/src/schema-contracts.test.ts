@@ -1600,6 +1600,34 @@ export const notFound = { status: NOT_FOUND, schema: z.object({ message: z.strin
 		);
 	});
 
+	it("keeps a shorthand schema in shared reject metadata", () => {
+		const cwd = project({
+			"src/outcomes.ts": schemasFile(`const schema = z.object({ message: z.string() });
+
+export const denied = { status: 403, schema } as const;
+`),
+			"src/middleware/guard.ts": `import { createMiddleware } from "@routa-ts/core";
+import { denied } from "../outcomes.js";
+
+export const withGuard = createMiddleware({
+	rejects: { denied },
+	run: ({ next }) => next(),
+});
+`,
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports: 'import { withGuard } from "../../middleware/guard.js";',
+				responses: "ok: { status: 200, schema: z.object({}) }",
+				middleware: "withGuard",
+			}),
+		});
+		const { diagnostics, routes } = validateProject(cwd, { write: false });
+
+		expect(diagnostics).toEqual([]);
+		expect(routes[0]?.methodMiddleware.get?.[0]?.rejects).toEqual([
+			{ type: "denied", status: 403, schema: "schema" },
+		]);
+	});
+
 	it("names the package behind a shared outcome it cannot follow", () => {
 		const cwd = project({
 			"src/routes/todos/route.ts": routeFile("/todos", {
