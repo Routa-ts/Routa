@@ -128,7 +128,10 @@ export function isCancellable(order: Order): boolean {
    turbo watch dev --filter=@acme/api
    ```
 
-   Vite+ `vp run` has no watch mode; restart `routa dev` after rebuilding a package.
+   Turborepo also restarts the task when a file in the API itself changes, so an edit there can
+   restart the server once more after `routa dev`'s own restart, and adding a route twice. It
+   settles on its own. Vite+ `vp run` has no watch mode; restart `routa dev` after rebuilding a
+   package.
 
 </Steps>
 
