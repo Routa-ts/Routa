@@ -10,7 +10,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { run } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
@@ -791,6 +791,32 @@ export default createRouta({
 		expect((await run(["generate"], { cwd })).code).toBe(0);
 		await expect(startRuntime(cwd, cwd, "dev")).rejects.toThrow("clock unavailable");
 		expect(record.events).toEqual(["pool acquired", "pool released"]);
+	});
+
+	it("tells the developer which port is taken and how to choose another", async () => {
+		const blocker = createServer();
+		await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+		const address = blocker.address();
+		const port = typeof address === "object" && address ? address.port : 0;
+		const cwd = servicesProject({
+			"src/routa.ts": `import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({ port: ${port}, logger: false });\n`,
+			"src/routes/status/route.ts": statusRoute,
+		});
+		const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+
+		try {
+			expect((await run(["generate"], { cwd })).code).toBe(0);
+			await startRuntime(cwd, cwd, "start");
+			await expect
+				.poll(() => consoleError.mock.calls.flat(), { timeout: 5_000 })
+				.toContain(
+					`Port ${port} on 127.0.0.1 is already in use. Stop the process using it, or set PORT to another port.`,
+				);
+			expect(process.exitCode).toBe(1);
+		} finally {
+			consoleError.mockRestore();
+			blocker.close();
+		}
 	});
 
 	it("releases services and keeps the listener failure primary when the port is taken", async () => {

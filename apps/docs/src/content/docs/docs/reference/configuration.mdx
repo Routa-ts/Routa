@@ -225,12 +225,20 @@ Receives each request that fails unexpectedly or breaks its response contract: t
 was thrown, unchanged, and frozen metadata about the request. Use it to send the error to an
 error tracker, which needs the error's message and stack that Routa's logs leave out. Routa does
 not redact this error, and it can hold a credential or other request data. Send it only to a
-tracker approved to hold that data, or remove those values first. Omitted,
-nothing is reported. Routa reads the option once at startup and throws a `TypeError` when it is
+tracker approved to hold that data, or remove those values first. Omitted, `routa dev` prints
+each failure and the thrown value, stack included, to the terminal, and `routa start` and
+`createTestApp` report nothing:
+
+```txt
+GET /boom failed with 500 (unexpected_failure in handler). Routa dev prints this because src/routa.ts sets no onRequestError. Error: database unreachable
+    at Object.run (/home/me/api/src/routes/boom/route.ts:8:10)
+```
+
+Setting the option replaces that output in `routa dev` too. Routa reads the option once at startup and throws a `TypeError` when it is
 not a function:
 
 ```txt
-onRequestError must be a function that receives the original error and its diagnostic. Omit it to report nothing.
+onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.
 ```
 
 `src/tracker.ts` is your own module. This one is a stand-in that keeps what it receives in
@@ -550,6 +558,48 @@ Environment variables are read at server start and take precedence over `src/rou
 
 There is no environment override for `logger`, `lifecycleHeaders`, `responseValidation`,
 `services`, or `authentication`; branch on your own variables inside `src/routa.ts` instead.
+
+`routa dev` and `routa start` also set `ROUTA_MODE` to `dev` or `start` in the server's
+environment. See the [CLI reference](/docs/reference/cli/#routa-dev).
+
+## Environment Files
+
+Routa does not read `.env`. The starter's `.gitignore` lists `.env` so a file you load
+yourself stays out of git. Package managers differ: `bun run` does not pass `.env` to package
+scripts either, and Node does not accept `--env-file` in `NODE_OPTIONS`. Load the file with
+Node's `process.loadEnvFile()` in a module of its own:
+
+```ts title="src/env.ts"
+import { existsSync } from "node:fs";
+
+// The CLI runs the server from the project root, so ".env" resolves there.
+if (existsSync(".env")) {
+	process.loadEnvFile(".env");
+}
+```
+
+Routa loads your route files, and everything they import, before `src/routa.ts`. A module that
+reads the environment when it loads must import `env.js` itself, ahead of the read, or it runs
+before the file is loaded:
+
+```ts title="src/settings.ts"
+import "./env.js";
+
+export const apiKey = process.env.API_KEY;
+```
+
+Import it first in `src/routa.ts` too, so the configuration sees the values:
+
+```ts title="src/routa.ts"
+import "./env.js";
+import { createRouta } from "@routa-ts/core";
+
+export default createRouta({});
+```
+
+`PORT` and `HOST` from `.env` apply, because Routa reads them after it imports
+`src/routa.ts`. A variable already set in the environment wins over the file. Keep `.env` out
+of production images and set real environment variables there instead.
 
 ## Precedence
 

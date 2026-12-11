@@ -1402,6 +1402,158 @@ import { ItemHeaders, NewItem, Search } from "../../schemas/shared.js";`,
 		});
 	});
 
+	it("names the package behind an imported then exported schema", () => {
+		const cwd = project({
+			"src/routes/orders/schemas.ts":
+				'import { Order } from "@orders/domain";\n\nexport { Order };\n',
+			"src/routes/orders/route.ts": routeFile("/orders", {
+				imports: 'import { Order } from "./schemas.js";',
+				responses: "ok: { status: 200, schema: Order }",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.file, item.message])).toContainEqual([
+			"src/routes/orders/route.ts",
+			`Schema Order is imported from "./schemas.js", which re-exports it from "@orders/domain", a package or path alias. Routa follows only relative imports to this project's source: Order`,
+		]);
+	});
+
+	it("names the workspace package behind a re-exported schema and imported middleware", () => {
+		const cwd = project({
+			"src/routes/orders/schemas.ts": 'export { Order } from "@orders/domain";\n',
+			"src/routes/orders/route.ts": routeFile("/orders", {
+				imports: 'import { withTenant } from "@svc/auth";\nimport { Order } from "./schemas.js";',
+				responses: "ok: { status: 200, schema: Order }",
+				middleware: "withTenant",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toEqual(
+			expect.arrayContaining([
+				[
+					"ROUTA_SCHEMA_UNRESOLVED",
+					`Schema Order is imported from "./schemas.js", which re-exports it from "@orders/domain", a package or path alias. Routa follows only relative imports to this project's source: Order`,
+					"Declare the schema in this project and import it through a relative path. A workspace package can keep the types and logic: end the project's schema with satisfies z.ZodType<T>, using the package's type.",
+				],
+				[
+					"ROUTA_MIDDLEWARE_UNRESOLVED",
+					`Middleware withTenant is imported from "@svc/auth", a package or path alias. Routa reads middleware contracts only through relative imports, so it would run without contract checks.`,
+					"Declare the createMiddleware contract in this project, such as in src/middleware/, and import it through a relative path. Its run can call the package's functions.",
+				],
+			]),
+		);
+	});
+
+	it("reads z.enum() values from a const array declared in the project", () => {
+		const cwd = project({
+			"src/events/types.ts": 'export const eventTypes = ["created", "deleted"] as const;\n',
+			"src/routes/events/schemas.ts":
+				schemasFile(`import { eventTypes } from "../../events/types.js";
+
+const priorities = ["low", "high"] as const;
+
+export const Event = z.object({ type: z.enum(eventTypes), priority: z.enum(priorities) });
+`),
+			"src/routes/events/route.ts": routeFile("/events", {
+				imports: 'import { Event } from "./schemas.js";',
+				responses: "ok: { status: 200, schema: Event }",
+			}),
+		});
+
+		const document = generateOpenApi(cwd);
+
+		expect(diagnosticsOf(document)).toEqual([]);
+		expect((document.components?.schemas?.Event as Json).properties).toEqual({
+			type: { type: "string", enum: ["created", "deleted"] },
+			priority: { type: "string", enum: ["low", "high"] },
+		});
+	});
+
+	it("asks for an inline outcome when a route shares an outcome const", () => {
+		const cwd = project({
+			"src/routes/todos/route.ts": routeFile("/todos", {
+				imports:
+					"const notFound = { status: 404, schema: z.object({ message: z.string() }) } as const;",
+				responses: "ok: { status: 200, schema: z.object({}) }, notFound",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			'Unsupported schema for OpenAPI (route outcome "notFound" refers to a value instead of an inline object): notFound',
+			"Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the route file's source, so a shared outcome const, a spread, or a computed key is not read.",
+		]);
+	});
+
+	it("reads z.enum() values only from a const binding", () => {
+		const cwd = project({
+			"src/routes/events/schemas.ts": schemasFile(`let kinds = ["a", "b"] as const;
+kinds = ["a", "b"] as const;
+
+export const Event = z.object({ kind: z.enum(kinds) });
+`),
+			"src/routes/events/route.ts": routeFile("/events", {
+				imports: 'import { Event } from "./schemas.js";',
+				responses: "ok: { status: 200, schema: Event }",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			"Unsupported schema for OpenAPI (z.enum() needs an array of string literals, inline or in a const declared in this project): z.enum(kinds)",
+		]);
+	});
+
+	it("names the package behind z.enum() values it cannot read", () => {
+		const cwd = project({
+			"src/routes/events/route.ts": routeFile("/events", {
+				imports: 'import { eventTypes } from "@events/shared";',
+				responses: "ok: { status: 200, schema: z.object({ type: z.enum(eventTypes) }) }",
+			}),
+		});
+		const { diagnostics } = validateProject(cwd, { write: false });
+
+		expect(diagnostics.map((item) => [item.code, item.message, item.suggestion])).toContainEqual([
+			"ROUTA_SCHEMA_UNSUPPORTED",
+			'Unsupported schema for OpenAPI (z.enum() values eventTypes are imported from "@events/shared", a package or path alias. Routa follows only relative imports to this project\'s source): z.enum(eventTypes)',
+			'Declare the values in this project, such as export const eventTypes = ["created", "deleted"] as const, and import them through a relative path.',
+		]);
+	});
+
+	it("documents .exactOptional() like .optional()", () => {
+		const cwd = project({
+			"src/routes/profile/schemas.ts": schemasFile(`export const Profile = z.object({
+	name: z.string(),
+	bio: z.string().exactOptional(),
+	nickname: z.exactOptional(z.string()),
+});
+`),
+			"src/routes/profile/route.ts": routeFile("/profile", {
+				method: "patch",
+				imports: 'import { Profile } from "./schemas.js";',
+				input: "body: Profile",
+				responses: "ok: { status: 200, schema: Profile }",
+			}),
+		});
+
+		const document = generateOpenApi(cwd);
+
+		expect(diagnosticsOf(document)).toEqual([]);
+		expect(document.components?.schemas?.Profile).toEqual({
+			type: "object",
+			required: ["name"],
+			properties: {
+				name: { type: "string" },
+				bio: { type: "string" },
+				nickname: { type: "string" },
+			},
+		});
+	});
+
 	it("keeps cycles, collisions, and imports it cannot follow diagnosable", () => {
 		const importCycle = {
 			"src/schemas/a.ts": schemasFile(`import { B } from "./b.js";
@@ -1483,12 +1635,12 @@ import { Pathed } from "@/schemas/user.js";`,
 			[
 				"ROUTA_SCHEMA_UNRESOLVED",
 				"src/routes/broken/route.ts",
-				'Schema Packaged is imported from "@acme/schemas", and Routa follows only relative imports: Packaged',
+				`Schema Packaged is imported from "@acme/schemas", a package or path alias. Routa follows only relative imports to this project's source: Packaged`,
 			],
 			[
 				"ROUTA_SCHEMA_UNRESOLVED",
 				"src/routes/broken/route.ts",
-				'Schema Pathed is imported from "@/schemas/user.js", and Routa follows only relative imports: Pathed',
+				`Schema Pathed is imported from "@/schemas/user.js", a package or path alias. Routa follows only relative imports to this project's source: Pathed`,
 			],
 			[
 				"ROUTA_SCHEMA_COMPONENT_COLLISION",
@@ -1641,15 +1793,22 @@ function schemasFile(body: string): string {
 
 function routeFile(
 	path: string,
-	contract: { input?: string; responses: string; method?: string; imports?: string },
+	contract: {
+		input?: string;
+		responses: string;
+		method?: string;
+		imports?: string;
+		middleware?: string;
+	},
 ): string {
 	const input = contract.input ? `\t\tinput: { ${contract.input} },\n` : "";
+	const middleware = contract.middleware ? `\t\tmiddleware: [${contract.middleware}],\n` : "";
 	return `import { createRoute, createRouteRoot } from "@routa-ts/core";
 import { z } from "zod";
 ${contract.imports ?? ""}
 export default createRouteRoot(${JSON.stringify(path)})({
 \t${contract.method ?? "get"}: createRoute({
-${input}\t\tresponses: { ${contract.responses} },
+${middleware}${input}\t\tresponses: { ${contract.responses} },
 \t\trun: async () => ({ type: "ok", data: {} as never }),
 \t}),
 });

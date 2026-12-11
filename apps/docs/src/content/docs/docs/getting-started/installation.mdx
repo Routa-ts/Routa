@@ -12,7 +12,8 @@ into an existing project. For a new project, the scaffolder installs everything 
 
 ## Before You Start
 
-- Node.js 24 or later:
+- Node.js 24 or later, which the `routa` CLI and the servers it starts run on, even when Bun
+  installs your packages:
 
   ```sh
   node --version
@@ -24,6 +25,8 @@ into an existing project. For a new project, the scaffolder installs everything 
 
 - Any of npm, pnpm, Yarn, or Bun. Routa does not write a lockfile or a `packageManager`
   field, so dependency tooling stays under your team's control.
+- A `node_modules` install. Plug'n'Play is not supported: with Yarn 2 or later, set
+  `nodeLinker: node-modules` in `.yarnrc.yml`; with pnpm, keep the default `node-linker`.
 - New projects include `.nvmrc` so version managers select the supported runtime.
 
 ## Steps
@@ -74,10 +77,16 @@ into an existing project. For a new project, the scaffolder installs everything 
    });
    ```
 
-5. Include both source and generated metadata in TypeScript compilation.
+5. Include both source and generated metadata in TypeScript compilation, from the project
+   root. `rootDir` must be `.` so `routa build` writes `dist/src/` and `dist/.routa/`, which
+   `routa start` runs. A `rootDir` of `src` fails with `TS6059` once `.routa/` is included.
 
    ```json title="tsconfig.json"
    {
+   	"compilerOptions": {
+   		"rootDir": ".",
+   		"outDir": "dist"
+   	},
    	"include": ["src/**/*.ts", ".routa/**/*.ts"]
    }
    ```
@@ -108,11 +117,12 @@ Routa check passed.
 
 ## Troubleshooting
 
-| Problem                                              | Fix                                                                                         |
-| ---------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `ROUTA_PROJECT_REQUIRED: Missing src/routa.ts.`      | Create `src/routa.ts` with a default `createRouta()` export, as in step four.               |
-| TypeScript cannot find `.routa/routes.gen.ts` types. | Add `.routa/**/*.ts` to `include` in `tsconfig.json`, then run `routa generate`.            |
-| Peer dependency warnings for `hono` or `zod`.        | Install both explicitly. `@routa-ts/core` declares them as peers rather than bundling them. |
+| Problem                                                       | Fix                                                                                         |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `ROUTA_PROJECT_REQUIRED: Missing src/routa.ts.`               | Create `src/routa.ts` with a default `createRouta()` export, as in step four.               |
+| TypeScript cannot find `.routa/routes.gen.ts` types.          | Add `.routa/**/*.ts` to `include` in `tsconfig.json`, then run `routa generate`.            |
+| `TS6059: File '.routa/testing.gen.ts' is not under 'rootDir'` | Set `rootDir` to `.` in `tsconfig.json`, as in step five.                                   |
+| Peer dependency warnings for `hono` or `zod`.                 | Install both explicitly. `@routa-ts/core` declares them as peers rather than bundling them. |
 
 <Aside type="note" title="CLI in dependencies">
 	Generated Routa apps keep `@routa-ts/cli` in `dependencies` rather than
@@ -123,9 +133,8 @@ Routa check passed.
 ## Adding Routa to an Existing Hono App
 
 Routa owns the HTTP route tree and the server lifecycle, so it replaces your Hono
-bootstrap rather than mounting beside it. Migrate one endpoint at a time: move the
-handler's HTTP concerns into a route contract under `src/routes/`, and leave services,
-persistence, and domain logic where they are.
+bootstrap rather than mounting beside it. The [Hono migration guide](/docs/guides/migrate-from-hono/)
+walks through the move and lists the responses that change.
 
 ## Next Steps
 

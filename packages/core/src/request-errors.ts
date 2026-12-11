@@ -17,7 +17,7 @@ export function requestErrorReporterOf(option: unknown): ReportRequestError | un
 
 	if (typeof option !== "function") {
 		throw new TypeError(
-			"onRequestError must be a function that receives the original error and its diagnostic. Omit it to report nothing.",
+			"onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.",
 		);
 	}
 

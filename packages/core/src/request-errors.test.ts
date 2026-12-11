@@ -1512,6 +1512,38 @@ describe("request error reporter configuration", () => {
 		await project.application.dispose();
 	});
 
+	it("reports to the default reporter only when src/routa.ts sets no onRequestError", async () => {
+		const project = async (config: Record<string, unknown>) => {
+			const fallback = recorder();
+			const application = await createProjectApplication(
+				async (file) =>
+					({
+						".routa/routes.gen.ts": {
+							routaRoutes: [
+								{
+									file: "src/routes/boom/route.ts",
+									path: "/boom",
+									methods: ["GET"],
+									middlewareFiles: [],
+								},
+							],
+						},
+						"src/routa.ts": { default: { logger: false, ...config } },
+						"src/routes/boom/route.ts": { default: { get: boom.contract } },
+					})[file],
+				{ runtimeMode: "dev", defaultOnRequestError: fallback.onRequestError },
+			);
+			await application.application.fetch(new Request("http://localhost/boom"));
+			await application.application.dispose();
+			return fallback.calls;
+		};
+		const configured = recorder();
+
+		expect(await project({})).toHaveLength(1);
+		expect(await project({ onRequestError: configured.onRequestError })).toHaveLength(0);
+		expect(configured.calls).toHaveLength(1);
+	});
+
 	it("LOG-AC-14 reads the project's onRequestError once at startup", async () => {
 		const { calls, onRequestError } = recorder();
 		const read = vi.fn(() => onRequestError);
@@ -1547,7 +1579,7 @@ describe("request error reporter configuration", () => {
 
 	it("LOG-AC-14 rejects a reporter that is not a function at startup", async () => {
 		const message =
-			"onRequestError must be a function that receives the original error and its diagnostic. Omit it to report nothing.";
+			"onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.";
 
 		expect(() => createHonoApp([boom], { onRequestError: "report" as never })).toThrow(
 			new TypeError(message),

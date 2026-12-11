@@ -11,6 +11,10 @@ export type CreateProjectResult = {
 export type CreateProjectOptions = {
 	openApi?: boolean;
 	routaVersion?: string;
+	/** Writes `.yarnrc.yml` so Yarn 2+ installs into node_modules instead of Plug'n'Play. */
+	yarnNodeModules?: boolean;
+	/** Leaves out `.nvmrc` and `.vscode/`, which the workspace root owns. */
+	workspacePackage?: boolean;
 };
 
 /**
@@ -59,7 +63,7 @@ export function createProject(
 		[".gitignore", gitignore()],
 		[".nvmrc", "24\n"],
 		[".vscode/settings.json", vscodeSettings()],
-		["README.md", readme(projectName, options.openApi ?? true)],
+		["README.md", readme(projectName, options.openApi ?? true, options.workspacePackage ?? false)],
 		[".oxfmtrc.json", oxfmtConfig()],
 		[".oxlintrc.json", oxlintConfig()],
 		[
@@ -72,6 +76,15 @@ export function createProject(
 		["src/routes/status/schemas.ts", statusSchemas],
 		["src/routes/status/route.test.ts", statusRouteTestSource()],
 	]);
+
+	if (options.workspacePackage) {
+		files.delete(".nvmrc");
+		files.delete(".vscode/settings.json");
+	}
+
+	if (options.yarnNodeModules) {
+		files.set(".yarnrc.yml", yarnrc());
+	}
 
 	if (options.openApi ?? true) {
 		files.set("openapi.yaml", openApi);
@@ -409,6 +422,16 @@ function tsconfigJson(): string {
 }
 
 /**
+ * Returns a `.yarnrc.yml` that keeps Yarn 2+ off Plug'n'Play, which TypeScript 7 cannot resolve.
+ */
+function yarnrc(): string {
+	return `# Routa runs TypeScript 7, which resolves packages only from node_modules.
+# Plug'n'Play is not supported.
+nodeLinker: node-modules
+`;
+}
+
+/**
  * Returns the contents of a default `.gitignore` file.
  *
  * @returns The ignore rules for dependencies, build output, local environment files, and coverage output.
@@ -461,14 +484,14 @@ function vscodeSettings(): string {
  * @param openApi - Whether to include OpenAPI-related instructions.
  * @returns The README markdown content.
  */
-function readme(name: string, openApi: boolean): string {
+function readme(name: string, openApi: boolean, workspacePackage: boolean): string {
 	return `# ${name}
 
 Routa API generated with \`<package-manager> create routa-ts@latest\`.
 
 ## Development
 
-Requires Node.js 24+. The included \`.nvmrc\` file helps version managers select the supported runtime.
+Requires Node.js 24+. ${workspacePackage ? "The workspace root selects the Node.js version for its packages." : "The included \`.nvmrc\` file helps version managers select the supported runtime."}
 
 \`\`\`sh
 # Use npm, pnpm, Yarn, Bun, or another compatible package manager.

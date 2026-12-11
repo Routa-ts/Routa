@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 import { Fields, Sort } from "./helpers.js";
 
 describe("query helpers", () => {
@@ -13,6 +13,15 @@ describe("query helpers", () => {
 			field: "email",
 			direction: "desc",
 		});
+	});
+
+	it("infers the sort direction as a union of its two values", () => {
+		const schema = Sort(["createdAt", "title"]);
+
+		expectTypeOf(schema.parse("-title")).toEqualTypeOf<{
+			field: "createdAt" | "title";
+			direction: "asc" | "desc";
+		}>();
 	});
 
 	it("rejects unknown sort fields", () => {

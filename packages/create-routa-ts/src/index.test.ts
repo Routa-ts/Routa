@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -205,6 +205,169 @@ describe("create-routa-ts", () => {
 		}
 	});
 
+	it.each(["--help", "-h"])("prints usage for %s and creates nothing", async (flag) => {
+		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-help-"));
+		const { code, stdout, stderr } = await captureCreate([flag], cwd);
+
+		expect(code).toBe(0);
+		expect(stdout).toContain("Usage: create-routa-ts [dir] [options]");
+		expect(stdout).toContain("--no-install");
+		expect(stderr).toBe("");
+		expect(readdirSync(cwd)).toEqual([]);
+	});
+
+	it("rejects an unknown flag and creates nothing", async () => {
+		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-unknown-flag-"));
+		const { code, stderr } = await captureCreate(["my-api", "--typescript"], cwd);
+
+		expect(code).toBe(1);
+		expect(stderr).toContain('Unknown option "--typescript".');
+		expect(stderr).toContain("--help");
+		expect(readdirSync(cwd)).toEqual([]);
+	});
+
+	it.each([
+		["yarn/4.9.2 npm/? node/v24.11.0 darwin arm64", true],
+		["yarn/1.22.22 npm/? node/v24.11.0 darwin arm64", false],
+		["pnpm/11.9.0 npm/? node/v24.11.0 darwin arm64", false],
+	])("installs into node_modules when created by %s: %s", async (userAgent, written) => {
+		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-linker-"));
+		vi.stubEnv("npm_config_user_agent", userAgent);
+
+		const { code } = await captureCreate(
+			["my-api", "--no-openapi", "--no-git", "--no-install"],
+			cwd,
+		);
+
+		expect(code).toBe(0);
+		expect(existsSync(join(cwd, "my-api/.yarnrc.yml"))).toBe(written);
+		if (written) {
+			expect(readFileSync(join(cwd, "my-api/.yarnrc.yml"), "utf8")).toContain(
+				"nodeLinker: node-modules",
+			);
+		}
+	});
+
+	it("scaffolds a package inside an npm workspace and points commands at the root", async () => {
+		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-workspace-"));
+		writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["services/*"] }));
+		mkdirSync(join(root, "services"));
+		vi.stubEnv("npm_config_user_agent", "npm/11.6.0 node/v24.11.0 darwin arm64");
+
+		const { code, stdout } = await captureCreate(
+			["api", "--no-openapi", "--no-git", "--no-install"],
+			join(root, "services"),
+		);
+
+		expect(code).toBe(0);
+		expect(existsSync(join(root, "services/api/package.json"))).toBe(true);
+		expect(existsSync(join(root, "services/api/.gitignore"))).toBe(true);
+		expect(existsSync(join(root, "services/api/.nvmrc"))).toBe(false);
+		expect(existsSync(join(root, "services/api/.vscode"))).toBe(false);
+		expect(readFileSync(join(root, "services/api/README.md"), "utf8")).not.toContain(".nvmrc");
+		expect(stdout).toContain(
+			"Use the following commands from the workspace root to start your app:\ncd ..\nnpm install\nnpm run dev -w services/api\n",
+		);
+	});
+
+	it("scaffolds a standalone project when the workspace does not list its folder", async () => {
+		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-outside-workspace-"));
+		writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+		mkdirSync(join(root, "scratch"));
+		vi.stubEnv("npm_config_user_agent", "npm/11.6.0 node/v24.11.0 darwin arm64");
+
+		const { code, stdout } = await captureCreate(
+			["scratch/api", "--no-openapi", "--no-git", "--no-install"],
+			root,
+		);
+
+		expect(code).toBe(0);
+		expect(existsSync(join(root, "scratch/api/.nvmrc"))).toBe(true);
+		expect(stdout).toContain(
+			"Use the following commands to start your app:\ncd scratch/api\nnpm install\nnpm run dev\n",
+		);
+		expect(stdout).not.toContain("from the workspace root");
+	});
+
+	it.each([
+		["pnpm-workspace.yaml", "packages:\n  - 'apps/**'\n  - '!apps/legacy'\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages:\n  - 'apps/**'\n  - '!apps/legacy'\n", "apps/legacy", false],
+		[
+			"package.json",
+			JSON.stringify({ workspaces: { packages: ["./services/*"] } }),
+			"services/api",
+			true,
+		],
+		["pnpm-workspace.yaml", "packages:\n  # API packages\n  - 'apps/*'\n", "apps/api", true],
+		[
+			"pnpm-workspace.yaml",
+			"packages:\n  - libs/*\n\n  - apps/*\nallowBuilds:\n  esbuild: true\n",
+			"apps/api",
+			true,
+		],
+		["pnpm-workspace.yaml", "packages:\n  - libs/*\ncatalog:\n  - apps/*\n", "apps/api", false],
+		["pnpm-workspace.yaml", "packages:\n  - apps/api#archive\n", "apps/api", false],
+		["pnpm-workspace.yaml", "packages:\n  - apps/* # API packages\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages: # apps\n  - 'apps/*'\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages: ['libs/*', apps/*] # flow\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages: [libs/*]\n", "apps/api", false],
+		["pnpm-workspace.yaml", "packages: [apps/*, '!apps/api'] # [legacy]\n", "apps/api", false],
+		["pnpm-workspace.yaml", "packages: ['libs/[a-c]', 'apps/*']\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages: [\n  'libs/*',\n  apps/*,\n]\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages: [team's/*, apps/*]\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages: ['team''s/[a-c]', 'apps/*']\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages:\n  - 'team''s/*'\n  - \"apps/*\"\n", "apps/api", true],
+		["pnpm-workspace.yaml", "packages:\n  - 'team''s/*'\n", "team's/api", true],
+		["pnpm-workspace.yaml", "packages: ['team''s/*']\n", "team's/api", true],
+		[
+			"pnpm-workspace.yaml",
+			"packages:\n- apps/*\nallowBuilds:\n  esbuild: true\n",
+			"apps/api",
+			true,
+		],
+		["pnpm-workspace.yaml", "packages:\n- libs/*\nother:\n- apps/*\n", "apps/api", false],
+		["pnpm-workspace.yaml", 'packages: ["\\x61pps/*"]\n', "apps/api", true],
+		[
+			"pnpm-workspace.yaml",
+			"packages:\n  - 'apps/*'\n  - '!apps/api' # retired\n",
+			"apps/api",
+			false,
+		],
+		[
+			"pnpm-workspace.yaml",
+			"packages: [\n  'apps/*', # active apps\n  '!apps/api'\n]\n",
+			"apps/api",
+			false,
+		],
+	])("reads %s to decide whether %s lists the folder", async (file, content, target, member) => {
+		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-workspace-patterns-"));
+		writeFileSync(join(root, file), content);
+		vi.stubEnv("npm_config_user_agent", "pnpm/11.9.0 npm/? node/v24.11.0 darwin arm64");
+
+		await captureCreate([target, "--no-openapi", "--no-git", "--no-install"], root);
+
+		expect(existsSync(join(root, target, ".nvmrc"))).toBe(!member);
+	});
+
+	it.each([
+		["pnpm/11.9.0 npm/? node/v24.11.0 darwin arm64", "pnpm --filter api dev"],
+		["yarn/4.9.2 npm/? node/v24.11.0 darwin arm64", "yarn workspace api dev"],
+		["bun/1.3.0 npm/? node/v24.11.0 darwin arm64", "bun run --filter api dev"],
+	])("runs a workspace package's dev script through %s", async (userAgent, command) => {
+		const root = await mkdtemp(join(tmpdir(), "create-routa-ts-workspace-pm-"));
+		writeFileSync(join(root, "pnpm-workspace.yaml"), "packages:\n  - apps/*\n");
+		writeFileSync(join(root, "package.json"), JSON.stringify({ workspaces: ["apps/*"] }));
+		vi.stubEnv("npm_config_user_agent", userAgent);
+
+		const { stdout } = await captureCreate(
+			["apps/api", "--no-openapi", "--no-git", "--no-install"],
+			root,
+		);
+
+		expect(stdout).toContain(`${command}\n`);
+		expect(stdout).not.toContain("cd ");
+	});
+
 	it("does not treat short flags as the target directory", async () => {
 		const cwd = await mkdtemp(join(tmpdir(), "create-routa-ts-short-flag-"));
 		const code = await runCreate(["-y", "--no-openapi", "--no-git", "--no-install"], cwd);
@@ -332,3 +495,25 @@ describe("create-routa-ts", () => {
 		});
 	});
 });
+
+async function captureCreate(argv: string[], cwd: string) {
+	const stdoutWrite = process.stdout.write;
+	const stderrWrite = process.stderr.write;
+	let stdout = "";
+	let stderr = "";
+	process.stdout.write = ((chunk: string) => {
+		stdout += chunk;
+		return true;
+	}) as typeof process.stdout.write;
+	process.stderr.write = ((chunk: string) => {
+		stderr += chunk;
+		return true;
+	}) as typeof process.stderr.write;
+
+	try {
+		return { code: await runCreate(argv, cwd), stdout, stderr };
+	} finally {
+		process.stdout.write = stdoutWrite;
+		process.stderr.write = stderrWrite;
+	}
+}

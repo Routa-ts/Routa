@@ -16,7 +16,7 @@ export function Sort<const TFields extends readonly [string, ...string[]]>(field
 			return field.length > 0 && allowed.has(field);
 		})
 		.transform((value) => {
-			const direction = value.startsWith("-") ? "desc" : "asc";
+			const direction: "asc" | "desc" = value.startsWith("-") ? "desc" : "asc";
 			const field = value.startsWith("-") ? value.slice(1) : value;
 
 			return {

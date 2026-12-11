@@ -1148,11 +1148,12 @@ Builds a project's application instance from its generated metadata without list
 `routa dev`, `routa start`, and the generated `createTestApp` all build through it, so a
 test application runs the same routes, middleware chains, and services as the server.
 
-| Parameter              | Type                                 | Purpose                                                                                              |
-| ---------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| `load`                 | `(file: string) => Promise<unknown>` | Imports a module by its path from the project root, such as `src/routa.ts` or `.routa/routes.gen.ts` |
-| `options.runtimeMode`  | `"dev" \| "start"`                   | Explicit mode, as in `createHonoApp`                                                                 |
-| `options.replacements` | `ServiceReplacements`                | Factories that replace whole scopes before construction, in the `createTestApp` options shape        |
+| Parameter                       | Type                                 | Purpose                                                                                                                   |
+| ------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `load`                          | `(file: string) => Promise<unknown>` | Imports a module by its path from the project root, such as `src/routa.ts` or `.routa/routes.gen.ts`                      |
+| `options.runtimeMode`           | `"dev" \| "start"`                   | Explicit mode, as in `createHonoApp`                                                                                      |
+| `options.replacements`          | `ServiceReplacements`                | Factories that replace whole scopes before construction, in the `createTestApp` options shape                             |
+| `options.defaultOnRequestError` | `RequestErrorReporter`               | Reports request failures when `src/routa.ts` sets no `onRequestError`. `routa dev` passes one that prints to the terminal |
 
 It loads `.routa/routes.gen.ts`, each route file, its filesystem middleware, and
 `src/routa.ts`, then calls `createApplication` with the configured logger, lifecycle

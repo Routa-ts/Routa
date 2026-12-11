@@ -451,7 +451,8 @@ without, so an outcome without a schema sends an empty body whatever its status.
 default `responseValidation: "development"`, Routa parses `data` through the response schema
 in `routa dev`, compares the parsed value with the value the handler returned, and skips
 both in `routa start`. Set `responseValidation: "always"` to do both in both modes. The CLI
-passes the mode explicitly; Routa does not infer it from `NODE_ENV`.
+passes the mode explicitly; Routa does not infer it from `NODE_ENV`. Application code reads
+the same mode from `process.env.ROUTA_MODE`.
 
 Routa sends the value the handler returned, never the parsed value. Data that does not match
 the schema, or that the schema would change, produces a handler-output problem. Data that

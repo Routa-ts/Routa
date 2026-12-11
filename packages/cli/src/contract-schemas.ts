@@ -17,9 +17,13 @@ import { type AuthenticationMetadata, operationOutcomes } from "./authentication
 import { compareText } from "./compare-text.js";
 import { middlewareContract } from "./middleware-contracts.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
+import { packageSource } from "./declarations.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
+
+const packageSchemaSuggestion =
+	"Declare the schema in this project and import it through a relative path. A workspace package can keep the types and logic: end the project's schema with satisfies z.ZodType<T>, using the package's type.";
 
 /**
  * An OpenAPI 3.1 Schema Object projected from a Zod schema.
@@ -549,7 +553,7 @@ function literalText(schema: JsonSchema): string | undefined {
 }
 
 const unsupportedSuggestion =
-	"Use a supported Zod construct: primitives, z.literal, z.enum, z.object, z.array, z.record, z.union, z.discriminatedUnion, z.intersection or .and(), .optional(), .nullable(), checks such as .min(), and .meta() or .describe().";
+	"Use a supported Zod construct: primitives, z.literal, z.enum, z.object, z.array, z.record, z.union, z.discriminatedUnion, z.intersection or .and(), .optional(), .exactOptional(), .nullable(), checks such as .min(), and .meta() or .describe().";
 
 class SchemaProjector {
 	readonly diagnostics: Diagnostic[] = [];
@@ -1120,10 +1124,18 @@ class SchemaProjector {
 						|| ts.isComputedPropertyName(property.name),
 				)
 			) {
+				const label = kind === "route" ? "route outcome" : "middleware reject";
+				const name =
+					ts.isPropertyAssignment(response) || ts.isShorthandPropertyAssignment(response)
+						? propertyName(response.name)
+						: undefined;
 				this.unsupported(
 					response,
 					context,
-					`${kind === "route" ? "route outcomes" : "middleware rejects"} need static status and schema properties without spreads or computed keys`,
+					!outcome && name !== undefined
+						? `${label} "${name}" refers to a value instead of an inline object`
+						: `${label}s need static status and schema properties without spreads or computed keys`,
+					`Write each outcome inline, such as notFound: { status: 404, schema: Problem }. Routa reads outcomes from the ${kind === "route" ? "route file" : "middleware"}'s source, so a shared outcome const, a spread, or a computed key is not read.`,
 				);
 				continue;
 			}
@@ -1199,6 +1211,40 @@ class SchemaProjector {
 				...(propertyValue(object, "replacement") ? ["link"] : []),
 			]),
 		};
+	}
+
+	/**
+	 * Resolves an expression to an array literal, following constants the file declares or imports
+	 * by name through a relative path, such as `const types = ["a", "b"] as const`.
+	 */
+	private constArray(
+		expression: ts.Expression,
+		source: SchemaSource,
+	): ts.ArrayLiteralExpression | undefined {
+		const seen = new Set<string>();
+		let current = unwrapExpression(expression);
+		let scope = source;
+
+		while (ts.isIdentifier(current) && !seen.has(`${scope.file}#${current.text}`)) {
+			seen.add(`${scope.file}#${current.text}`);
+			const declaration = lookup(scope, current.text);
+			const binding = declaration?.initializer.parent;
+
+			// A let or var can be reassigned, so its initializer may not be the values z.enum() gets.
+			if (
+				!declaration
+				|| !binding
+				|| !ts.isVariableDeclaration(binding)
+				|| (binding.parent.flags & ts.NodeFlags.Const) === 0
+			) {
+				return undefined;
+			}
+
+			current = unwrapExpression(declaration.initializer);
+			scope = declaration.source;
+		}
+
+		return ts.isArrayLiteralExpression(current) ? current : undefined;
 	}
 
 	/** Resolves an expression to an object literal, following local constants in the same file. */
@@ -2075,9 +2121,8 @@ class SchemaProjector {
 		if (!specifier.startsWith(".")) {
 			return {
 				code,
-				message: `Schema ${name} is imported from "${specifier}", and Routa follows only relative imports`,
-				suggestion:
-					"Import the schema through a relative path. Routa does not resolve packages or tsconfig paths.",
+				message: `Schema ${name} is imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`,
+				suggestion: packageSchemaSuggestion,
 			};
 		}
 
@@ -2086,6 +2131,16 @@ class SchemaProjector {
 				code,
 				message: `Schema ${name} is imported from "${specifier}", which Routa could not find`,
 				suggestion: "Point the import at a TypeScript module in the project.",
+			};
+		}
+
+		const reexported = packageSource(this.cwd, source.file, name, this.parser);
+
+		if (reexported) {
+			return {
+				code,
+				message: `Schema ${name} is imported from "${specifier}", which re-exports it from "${reexported}", a package or path alias. Routa follows only relative imports to this project's source`,
+				suggestion: packageSchemaSuggestion,
 			};
 		}
 
@@ -2156,9 +2211,12 @@ class SchemaProjector {
 					? this.intersection([this.node(first, context), this.node(second, context)], context)
 					: this.missing(call, context);
 			case "optional":
+			case "exactOptional":
 			case "nullable":
 			case "nullish":
-				return first ? this.wrapper(name, this.node(first, context)) : this.missing(call, context);
+				return first
+					? this.wrapper(name === "exactOptional" ? "optional" : name, this.node(first, context))
+					: this.missing(call, context);
 			case "stringbool":
 				// Parameters follow the convention where `type: boolean` means the
 				// strings "true" and "false". A JSON body receives the string itself.
@@ -2210,6 +2268,11 @@ class SchemaProjector {
 
 		if (name === "optional" || name === "nullable" || name === "nullish" || name === "readonly") {
 			return this.wrapper(name, receiver());
+		}
+
+		// JSON has no undefined, so an exact optional property documents like an optional one.
+		if (name === "exactOptional") {
+			return this.wrapper("optional", receiver());
 		}
 
 		if (name === "nonoptional") {
@@ -2348,14 +2411,28 @@ class SchemaProjector {
 	}
 
 	private enumeration(call: ts.CallExpression, context: Context): SchemaNode {
-		const argument = call.arguments[0] && unwrapExpression(call.arguments[0]);
-		const values =
-			argument && ts.isArrayLiteralExpression(argument)
-				? argument.elements.map((element) => stringLiteral(element))
-				: undefined;
+		const argument = call.arguments[0] && this.constArray(call.arguments[0], context.source);
+		const values = argument?.elements.map((element) => stringLiteral(element));
 
 		if (!values || values.some((value) => value === undefined)) {
-			return this.unsupported(call, context, "z.enum() needs an inline array of string literals");
+			const first = call.arguments[0] && unwrapExpression(call.arguments[0]);
+			const specifier =
+				first && ts.isIdentifier(first) ? (context.source.imports.get(first.text) ?? "") : "";
+
+			if (first && ts.isIdentifier(first) && specifier !== "" && !specifier.startsWith(".")) {
+				return this.unsupported(
+					call,
+					context,
+					`z.enum() values ${first.text} are imported from "${specifier}", a package or path alias. Routa follows only relative imports to this project's source`,
+					`Declare the values in this project, such as export const ${first.text} = ["created", "deleted"] as const, and import them through a relative path.`,
+				);
+			}
+
+			return this.unsupported(
+				call,
+				context,
+				"z.enum() needs an array of string literals, inline or in a const declared in this project",
+			);
 		}
 
 		return plainNode({ type: "string", enum: values });

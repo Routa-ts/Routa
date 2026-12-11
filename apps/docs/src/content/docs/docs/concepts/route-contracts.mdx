@@ -81,7 +81,7 @@ paths, and `run` never executes.
 
 A required map of outcome names to outcomes. Names are yours to choose; `success`,
 `notFound`, and `emailConflict` are conventions, not keywords. Every method must declare
-at least one outcome with a 2xx status.
+at least one outcome with a 2xx status or a redirect (`301`, `302`, `303`, `307`, or `308`).
 
 Each outcome has a literal `status` and four optional fields: a `schema` for the JSON body,
 a `description` for OpenAPI, `headers` as a Zod object of response headers, and `cookies`

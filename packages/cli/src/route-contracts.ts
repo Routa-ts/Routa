@@ -221,26 +221,19 @@ function routeInputs(routeContract: ts.ObjectLiteralExpression): RouteMethodInpu
  */
 function responseStatuses(routeContract: ts.ObjectLiteralExpression): number[] {
 	const responses = objectProperty(routeContract, "responses");
+	const record = responses ? objectLiteral(responses.initializer) : undefined;
 
-	if (!responses) {
+	if (!record) {
 		return [];
 	}
 
-	const statuses: number[] = [];
-	const visit = (node: ts.Node) => {
-		if (ts.isPropertyAssignment(node) && propertyName(node.name) === "status") {
-			const status = numericValue(node.initializer);
-
-			if (status !== undefined) {
-				statuses.push(status);
-			}
-		}
-
-		ts.forEachChild(node, visit);
-	};
-	visit(responses.initializer);
-
-	return statuses;
+	// Only each outcome's own status counts, never a `status` inside its schema or example.
+	return objectProperties(record).flatMap((property) => {
+		const outcome = objectLiteral(property.initializer);
+		const status = outcome && objectProperty(outcome, "status");
+		const value = status && numericValue(status.initializer);
+		return value === undefined ? [] : [value];
+	});
 }
 
 /**

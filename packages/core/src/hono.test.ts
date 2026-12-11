@@ -63,6 +63,143 @@ describe("createHonoApp", () => {
 		await expect(response.text()).resolves.toBe("");
 	});
 
+	it("matches static segments before a dynamic segment registered first", async () => {
+		const named = (name: string) =>
+			createRoute({
+				responses: { success: { status: 200, schema: z.object({ route: z.string() }) } },
+				run: () => ({ type: "success", data: { route: name } }),
+			});
+		const app = createHonoApp([
+			{ method: "get", path: "/:slug", contract: named("slug") },
+			{
+				method: "head",
+				path: "/:slug",
+				contract: createRoute({
+					responses: { success: { status: 204 } },
+					run: () => ({ type: "success" }),
+				}),
+			},
+			{ method: "get", path: "/:slug/stats", contract: named("slug-stats") },
+			{ method: "get", path: "/links/:id", contract: named("link") },
+			{ method: "get", path: "/links/new", contract: named("new-link") },
+			{ method: "get", path: "/status", contract: named("status") },
+			{ method: "post", path: "/links", contract: named("create-link") },
+		]);
+
+		const route = async (path: string) =>
+			((await (await app.request(path)).json()) as { route: string }).route;
+
+		await expect(route("/status")).resolves.toBe("status");
+		await expect(route("/abc")).resolves.toBe("slug");
+		await expect(route("/links/new")).resolves.toBe("new-link");
+		await expect(route("/links/42")).resolves.toBe("link");
+		await expect(route("/links/stats")).resolves.toBe("link");
+		await expect(route("/abc/stats")).resolves.toBe("slug-stats");
+		expect((await app.request("/status", { method: "HEAD" })).status).toBe(200);
+		expect((await app.request("/links")).status).toBe(405);
+		expect((await app.request("/status", { method: "OPTIONS" })).headers.get("allow")).toBe(
+			"GET, HEAD, OPTIONS",
+		);
+		expect((await app.request("/abc", { method: "HEAD" })).status).toBe(204);
+	});
+
+	it("keeps every method of a path ahead of that path's 405 when paths interleave", async () => {
+		const ok = createRoute({
+			responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+			run: () => ({ type: "success", data: { ok: true } }),
+		});
+		const app = createHonoApp([
+			{ method: "get", path: "/b", contract: ok },
+			{ method: "get", path: "/a", contract: ok },
+			{ method: "get", path: "/c", contract: ok },
+			{ method: "post", path: "/b", contract: ok },
+			{ method: "post", path: "/a", contract: ok },
+		]);
+
+		expect((await app.request("/a", { method: "POST" })).status).toBe(200);
+		expect((await app.request("/b", { method: "POST" })).status).toBe(200);
+		expect((await app.request("/c", { method: "POST" })).status).toBe(405);
+	});
+
+	it("orders mixed-depth paths the same way whatever unrelated routes exist", async () => {
+		const named = (name: string) =>
+			createRoute({
+				responses: { success: { status: 200, schema: z.object({ route: z.string() }) } },
+				run: () => ({ type: "success", data: { route: name } }),
+			});
+		const routes = [
+			{ method: "get" as const, path: "/a/:id/a", contract: named("a-id-a") },
+			{ method: "get" as const, path: "/b/a/b", contract: named("b-a-b") },
+			{ method: "get" as const, path: "/b", contract: named("b") },
+			{ method: "get" as const, path: "/a/:id/:tail", contract: named("a-id-tail") },
+		];
+		const orders = (items: typeof routes): (typeof routes)[] =>
+			items.length <= 1
+				? [items]
+				: items.flatMap((item, index) =>
+						orders([...items.slice(0, index), ...items.slice(index + 1)]).map((rest) => [
+							item,
+							...rest,
+						]),
+					);
+
+		const head = createRoute({
+			responses: { success: { status: 204 } },
+			run: () => ({ type: "success" }),
+		});
+
+		// Explicit HEAD contracts add routes that sort beside each GET, which exposed the cycle.
+		for (const order of orders(routes)) {
+			const withHead = order.flatMap((route) => [
+				route,
+				{ method: "head" as const, path: route.path, contract: head },
+			]);
+			const response = await createHonoApp(withHead).request("/a/x/a");
+			await expect(response.json()).resolves.toEqual({ route: "a-id-a" });
+		}
+	});
+
+	it("prefers an explicit HEAD contract over a same-shape GET with another parameter name", async () => {
+		const app = createHonoApp([
+			{
+				method: "get",
+				path: "/:a",
+				contract: createRoute({
+					responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+					run: () => ({ type: "success", data: { ok: true } }),
+				}),
+			},
+			{
+				method: "head",
+				path: "/:z",
+				contract: createRoute({
+					responses: { success: { status: 204 } },
+					run: () => ({ type: "success" }),
+				}),
+			},
+		]);
+
+		expect((await app.request("/x", { method: "HEAD" })).status).toBe(204);
+		expect((await app.request("/x")).status).toBe(200);
+	});
+
+	it("answers every method of same-shape dynamic paths before their 405", async () => {
+		const ok = createRoute({
+			responses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
+			run: () => ({ type: "success", data: { ok: true } }),
+		});
+		const app = createHonoApp([
+			{ method: "get", path: "/:slug", contract: ok },
+			{ method: "post", path: "/:id", contract: ok },
+		]);
+
+		expect((await app.request("/x")).status).toBe(200);
+		expect((await app.request("/x", { method: "POST" })).status).toBe(200);
+		const put = await app.request("/x", { method: "PUT" });
+		expect(put.status).toBe(405);
+		expect(put.headers.get("allow")).toBe("GET, HEAD, OPTIONS, POST");
+	});
+
 	it("prefers an explicit HEAD contract over Hono's GET fallback", async () => {
 		const app = createHonoApp([
 			{
