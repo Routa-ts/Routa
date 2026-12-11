@@ -413,22 +413,29 @@ function pnpmPackagePatterns(yaml: string): string[] {
 
 /**
  * Reads the items of a YAML flow sequence that starts at `text[0]`, up to its closing bracket.
- * Commas and brackets inside quotes belong to the item, so 'libs/[a-c]' stays one pattern.
+ * As in YAML, a quote opens only at the start of an item, so team's/* stays one plain pattern,
+ * and quoted commas and brackets stay in their item. A # after whitespace, outside quotes,
+ * starts a comment that runs to the end of the line.
  */
 function flowSequence(text: string): string[] {
 	const items: string[] = [];
 	let item = "";
 	let quote = "";
+	let comment = false;
 
 	for (const char of text.slice(1)) {
-		if (quote) {
+		if (comment) {
+			comment = char !== "\n";
+		} else if (quote) {
 			if (char === quote) {
 				quote = "";
 			} else {
 				item += char;
 			}
-		} else if (char === "'" || char === '"') {
+		} else if ((char === "'" || char === '"') && item.trim() === "") {
 			quote = char;
+		} else if (char === "#" && (item === "" || /\s$/.test(item))) {
+			comment = true;
 		} else if (char === "," || char === "]") {
 			items.push(item.trim());
 			item = "";
