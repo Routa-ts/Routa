@@ -50,10 +50,13 @@ it("diagnoses hidden and widened environments while allowing runtime tuning", ()
 		"export default createRouta({ ...overrides() })",
 		"declare const on:boolean; export default createRouta({env:on ? loadEnv : undefined})",
 		"export default createRouta({ env: loadEnv, ...overrides() })",
+		"const config: {port:number} = {port:3000,...{env:loadEnv}}; export default createRouta(config)",
+		"function makeConfig(){ return {env:loadEnv} } export default makeConfig()",
 		"const config: RoutaConfig = {env: loadEnv}; export default createRouta(config)",
 	])
 		expect(codes(source), source).toContain("ROUTA_ENV_CONFIG_UNRESOLVED");
 	for (const source of [
+		"const config = {port:3000,...{env:loadEnv}} satisfies RoutaConfig; export default createRouta(config)",
 		"export default createRouta({ ...overrides(), env: loadEnv })",
 		"function tuning(){return {port:3000}}; export default createRouta({ env: loadEnv, ...tuning() })",
 	])

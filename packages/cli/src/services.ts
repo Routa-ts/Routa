@@ -1122,13 +1122,12 @@ export function applicationEnvironment(
 	const hiding = hidden.find((part) => mayHoldConfigMember(cwd, parser, part, "env"));
 	if (!declaration && !hiding) return;
 	const exported = defaultExport(parseTypeScriptFile(path, parser));
-	const optional =
+	const unresolved =
 		exported
 		&& parser.withChecker(path, (checker) => {
 			const type = checker.getTypeAtLocation(exported);
 			const property = type && checker.getPropertyOfType(type, "env");
-			if (!property) return false;
-			if (property.flags & ts.SymbolFlags.Optional) return true;
+			if (!property || property.flags & ts.SymbolFlags.Optional) return true;
 			const loader = checker.getTypeOfSymbol(property);
 			return (
 				loader
@@ -1137,14 +1136,14 @@ export function applicationEnvironment(
 				)
 			);
 		});
-	if (hiding || optional) {
+	if (hiding || unresolved) {
 		diagnostics.push({
 			code: "ROUTA_ENV_CONFIG_UNRESOLVED",
 			severity: "error",
 			file: hiding?.file ?? declaration?.file ?? configFile,
 			message: "Routa cannot infer a definite environment loader from the exported configuration.",
 			suggestion:
-				"Supply a definite loader after any spread that can set env, or omit env. Use satisfies RoutaConfig instead of annotating the configuration as RoutaConfig.",
+				"Pass an explicit object to createRouta with a definite env loader after any spreads, or omit env. Use satisfies RoutaConfig to preserve the loader type.",
 		});
 		return;
 	}

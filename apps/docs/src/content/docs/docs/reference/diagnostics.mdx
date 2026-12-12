@@ -379,9 +379,23 @@ locally or imported. Routa would otherwise miss the context the middleware provi
 
 ### `ROUTA_ENV_CONFIG_UNRESOLVED`
 
-A spread or computed key may set the loader, or its type includes `undefined`.
-Supply a definite loader or omit the key. Write `env` after the spread and use `satisfies RoutaConfig` to preserve
-the loader's return type.
+Routa cannot identify a definite loader from source. A spread or computed key can
+override `env`, and an annotation can hide it or make it optional. Exporting the result
+of an application function such as `makeConfig()` also hides the configuration object
+because generation never calls application code.
+
+Pass an explicit object to `createRouta`. Place `env` after any spreads and preserve
+its type with `satisfies RoutaConfig`. Omit the key if you have no loader.
+
+```ts title="src/routa.ts"
+import { createRouta, type RoutaConfig } from "@routa-ts/core";
+
+const config = {
+	env: () => ({ region: process.env.REGION ?? "local" }),
+} satisfies RoutaConfig;
+
+export default createRouta(config);
+```
 
 ### `ROUTA_CONTEXT_RESERVED`
 

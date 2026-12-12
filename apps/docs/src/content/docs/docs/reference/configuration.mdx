@@ -29,7 +29,8 @@ env?: () => object | Promise<object>
 ```
 
 Routa awaits your loader once per application instance before constructing services or
-accepting requests. Your application loads and validates its own values.
+accepting requests. Your application loads and validates its own values. For the examples
+below, set `PAGE_SIZE=25` in the process environment before starting Node.
 
 ```ts title="src/routa.ts"
 import { createRouta } from "@routa-ts/core";

@@ -31,17 +31,18 @@ function createRouta<const TConfig extends RoutaConfig>(
 Preserves an application configuration object with Routa's typing. Export the result as
 the default export of `src/routa.ts`, which the runtime imports at boot.
 
-| Option               | Type                         | Default                       |
-| -------------------- | ---------------------------- | ----------------------------- |
-| `host`               | `string`                     | `"127.0.0.1"`                 |
-| `port`               | `number`                     | `3000`                        |
-| `logger`             | `RoutaLogger \| false`       | JSON console logger at `info` |
-| `correlation`        | `CorrelationConfig`          | Off                           |
-| `onRequestError`     | `RequestErrorReporter`       | None                          |
-| `lifecycleHeaders`   | `boolean`                    | `false`                       |
-| `responseValidation` | `"development" \| "always"`  | `"development"`               |
-| `services`           | `ApplicationServicesFactory` | None                          |
-| `authentication`     | `AuthenticationConfig`       | None                          |
+| Option                                      | Type                              | Default                       |
+| ------------------------------------------- | --------------------------------- | ----------------------------- |
+| [`env`](/docs/reference/configuration/#env) | `() => object \| Promise<object>` | None                          |
+| `host`                                      | `string`                          | `"127.0.0.1"`                 |
+| `port`                                      | `number`                          | `3000`                        |
+| `logger`                                    | `RoutaLogger \| false`            | JSON console logger at `info` |
+| `correlation`                               | `CorrelationConfig`               | Off                           |
+| `onRequestError`                            | `RequestErrorReporter`            | None                          |
+| `lifecycleHeaders`                          | `boolean`                         | `false`                       |
+| `responseValidation`                        | `"development" \| "always"`       | `"development"`               |
+| `services`                                  | `ApplicationServicesFactory`      | None                          |
+| `authentication`                            | `AuthenticationConfig`            | None                          |
 
 `AuthenticationChecks` fails a scheme whose authenticator returns a principal the principal
 schema does not accept as input, a rejection with fields besides `type`, or a `priority` entry
@@ -58,7 +59,8 @@ export default createRouta({
 });
 ```
 
-See [Configuration](/docs/reference/configuration/) for environment precedence.
+See [Configuration](/docs/reference/configuration/#env) for loader timing and typed context access.
+The [transport variables](/docs/reference/configuration/#environment-variables) still control host and port.
 
 ## `defineServices`
 
