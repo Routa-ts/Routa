@@ -488,6 +488,7 @@ export type MiddlewareContinuation = SelectedOutcome;
  * context map, so a key added there fails this type until it has a message.
  */
 type ReservedContextMessages = ForEachReservedKey<{
+	env: "ctx.env is reserved for the application environment. Rename this context key.";
 	services: "ctx.services is reserved for injected services. Rename this context key.";
 	requestId: "ctx.requestId is reserved for the request identity Routa generates. Rename this context key.";
 	correlationId: "ctx.correlationId is reserved for the correlation ID Routa accepts. Rename this context key.";
@@ -571,6 +572,7 @@ export type MiddlewareRunArgs<
 > = {
 	input: InferInput<TInput>;
 	ctx: RequiredMiddlewareCtx<TRequires>
+		& EnvironmentContext
 		& MiddlewareServicesCtx<TServices>
 		& RequestIdentityContext & { readonly logger: RoutaLogger };
 	next: MiddlewareNext<TProvides>;
@@ -688,7 +690,11 @@ export type InferResponse<TResponses extends RouteResponses> = RouteRunResult<TR
  * `services` exists only when `src/routa.ts` configures application services. Its type is the
  * service contract `routa generate` read from source, not the factory's implementations.
  */
-export type RoutaRouteContext = RequestIdentityContext
+type EnvironmentContext = Register extends { environment: infer E }
+	? { readonly env: Readonly<E> }
+	: unknown;
+export type RoutaRouteContext = EnvironmentContext
+	& RequestIdentityContext
 	& (Register extends { applicationServices: infer TServices }
 		? { readonly logger: RoutaLogger; readonly services: Readonly<TServices> }
 		: { readonly logger: RoutaLogger });
@@ -699,7 +705,8 @@ export type RoutaRouteContext = RequestIdentityContext
  * declaration replaces the application-only mapping.
  */
 type HandlerFrameworkContext<TCtx> = TCtx extends { readonly services: infer TServices }
-	? RequestIdentityContext & { readonly logger: RoutaLogger; readonly services: TServices }
+	? EnvironmentContext
+			& RequestIdentityContext & { readonly logger: RoutaLogger; readonly services: TServices }
 	: RoutaRouteContext;
 
 export type RouteHandlerArgs<
@@ -943,6 +950,7 @@ export type RequestErrorReporter = (
 ) => void | Promise<void>;
 
 export type RoutaConfig = {
+	env?: () => MaybePromise<object>;
 	host?: string;
 	port?: number;
 	logger?: RoutaLogger | false;
@@ -977,7 +985,7 @@ export type RoutaConfig = {
  */
 export function createRouta<const TConfig extends RoutaConfig>(
 	config: TConfig & AuthenticationChecks<NoInfer<TConfig>>,
-): TConfig & RoutaConfig {
+): TConfig & Omit<RoutaConfig, "env"> {
 	return config;
 }
 

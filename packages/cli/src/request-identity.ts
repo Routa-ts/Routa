@@ -10,7 +10,7 @@ import {
 import { propertyName, unwrapExpression } from "./ast.js";
 import type { AuthenticationMetadata } from "./authentication.js";
 import type { Diagnostic } from "./project.js";
-import { type HiddenPart, routaConfigMember, spreadObject } from "./services.js";
+import { mayHoldConfigMember, routaConfigMember, spreadObject } from "./services.js";
 import * as ts from "./typescript.js";
 
 const configFile = "src/routa.ts";
@@ -65,7 +65,7 @@ export function applicationCorrelation(
 	}
 
 	const { declaration, hidden } = routaConfigMember(cwd, parser, "correlation");
-	const hiding = hidden.find((part) => mayHoldCorrelation(cwd, parser, part));
+	const hiding = hidden.find((part) => mayHoldConfigMember(cwd, parser, part, "correlation"));
 
 	if (hiding) {
 		return {
@@ -136,104 +136,6 @@ function credentialHeaders(
 					: undefined;
 		return header === undefined ? [] : [{ kind: scheme.kind, name: scheme.name, header }];
 	});
-}
-
-/**
- * Whether a part of the config Routa cannot read may set `correlation` at runtime, by its type:
- * a spread, argument, or default export whose type may have a `correlation` member, or a computed
- * key whose type may be `"correlation"`. The checker resolves the types without running any
- * module; a type it cannot resolve may.
- */
-function mayHoldCorrelation(cwd: string, parser: ts.SourceFileParser, part: HiddenPart): boolean {
-	return (
-		parser.withChecker(join(cwd, part.file), (checker) => {
-			const type = checker.getTypeAtLocation(part.node);
-			return (
-				!type
-				|| (part.kind === "key"
-					? mayName(checker, type, "correlation", 0)
-					: mayHaveMember(checker, type, "correlation", 0))
-			);
-		}) ?? true
-	);
-}
-
-/** Types Routa does not look through further, which may hold anything. */
-const maxTypeDepth = 8;
-
-/**
- * Whether a value of `type`, spread into an object, may set member `name`: when the type is
- * `any`, `unknown`, or unresolved, declares the member, even optionally, as `RoutaConfig` does,
- * or has a string index signature. A union may when any of its members may. `undefined`, `null`,
- * and `never` add nothing.
- */
-function mayHaveMember(checker: ts.Checker, type: ts.Type, name: string, depth: number): boolean {
-	if (depth > maxTypeDepth || type.flags & ts.TypeFlags.AnyOrUnknown || type.isErrorType()) {
-		return true;
-	}
-
-	if (type.flags & (ts.TypeFlags.Nullable | ts.TypeFlags.Void | ts.TypeFlags.Never)) {
-		return false;
-	}
-
-	if (type.isUnionType()) {
-		return (type.getTypes() ?? []).some((member) =>
-			mayHaveMember(checker, member, name, depth + 1),
-		);
-	}
-
-	if (type.flags & ts.TypeFlags.Instantiable) {
-		const constraint = checker.getBaseConstraintOfType(type);
-		return !constraint || constraint.id === type.id
-			? true
-			: mayHaveMember(checker, constraint, name, depth + 1);
-	}
-
-	const apparent = checker.getApparentType(type) ?? type;
-	return (
-		checker.getPropertyOfType(apparent, name) !== undefined
-		|| checker
-			.getIndexInfosOfType(apparent)
-			.some((info) => !(info.keyType.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)))
-	);
-}
-
-/**
- * Whether a computed key of `type` may be `name`: a string literal type only when it is `name`,
- * and number and symbol types never. Any other string type, such as `string` or a template
- * literal, may.
- */
-function mayName(checker: ts.Checker, type: ts.Type, name: string, depth: number): boolean {
-	if (depth > maxTypeDepth || type.flags & ts.TypeFlags.AnyOrUnknown || type.isErrorType()) {
-		return true;
-	}
-
-	if (type.isUnionType()) {
-		return (type.getTypes() ?? []).some((member) => mayName(checker, member, name, depth + 1));
-	}
-
-	if (type.isStringLiteralType()) {
-		return type.value === name;
-	}
-
-	if (
-		type.flags
-		& (ts.TypeFlags.NumberLike
-			| ts.TypeFlags.ESSymbolLike
-			| ts.TypeFlags.Never
-			| ts.TypeFlags.BigIntLike)
-	) {
-		return false;
-	}
-
-	if (type.flags & ts.TypeFlags.Instantiable && !(type.flags & ts.TypeFlags.StringLike)) {
-		const constraint = checker.getBaseConstraintOfType(type);
-		return !constraint || constraint.id === type.id
-			? true
-			: mayName(checker, constraint, name, depth + 1);
-	}
-
-	return true;
 }
 
 /**

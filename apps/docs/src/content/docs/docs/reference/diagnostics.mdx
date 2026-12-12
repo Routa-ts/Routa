@@ -377,10 +377,16 @@ spread, or a computed key.
 **Fix:** declare `provides` as an object literal, or name a `const` object literal declared
 locally or imported. Routa would otherwise miss the context the middleware provides.
 
+### `ROUTA_ENV_CONFIG_UNRESOLVED`
+
+A spread or computed key may set the loader, or its type includes `undefined`.
+Supply a definite loader or omit the key. Write `env` after the spread and use `satisfies RoutaConfig` to preserve
+the loader's return type.
+
 ### `ROUTA_CONTEXT_RESERVED`
 
-A middleware provides `services`, `requestId`, `correlationId`, or `logger`, or passes one of
-them to `next()`. Routa reserves `ctx.services` for injected
+A middleware provides `env`, `services`, `requestId`, `correlationId`, or `logger`, or passes one of
+them to `next()`. Routa reserves `ctx.env` for the [application environment](/docs/reference/configuration/#env), `ctx.services` for injected
 [services](/docs/concepts/services/), `ctx.requestId` and `ctx.correlationId` for the
 [request identity](/docs/reference/runtime-behavior/#request-identity), and `ctx.logger` for
 the request logger. When `src/routa.ts` configures `authentication`, a middleware that

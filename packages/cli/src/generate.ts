@@ -31,6 +31,7 @@ export function routesMetadataSource(
 	services?: ServiceContractMetadata,
 	authentication?: AuthenticationMetadata,
 	correlationHeader?: string,
+	environment?: string,
 ): string {
 	const orderedRoutes = [...routes].sort(
 		(left, right) => compareText(left.path, right.path) || compareText(left.file, right.file),
@@ -66,7 +67,7 @@ export const routaCorrelationHeader = ${JSON.stringify(correlationHeader)};
 		: "";
 	return `${generatedHeader}export const routaRoutes = ${JSON.stringify(orderedRoutes, null, "\t")} as const;
 
-${servicesSource}${authenticationSource}${correlationSource}${routeContextTypes(orderedRoutes, services !== undefined, authentication)}
+${servicesSource}${authenticationSource}${correlationSource}${routeContextTypes(orderedRoutes, services !== undefined, authentication, environment)}
 `;
 }
 
@@ -84,12 +85,13 @@ export function writeGeneratedState(
 	services: ServiceContractMetadata | undefined,
 	authentication: AuthenticationMetadata | undefined,
 	correlationHeader: string | undefined,
+	environment?: string,
 ): void {
 	const routesFile = join(cwd, ".routa/routes.gen.ts");
 	const previous = existsSync(routesFile) ? readFileSync(routesFile, "utf8") : undefined;
 	writeGeneratedFile(
 		routesFile,
-		routesMetadataSource(routes, services, authentication, correlationHeader),
+		routesMetadataSource(routes, services, authentication, correlationHeader, environment),
 	);
 
 	try {
@@ -124,6 +126,7 @@ function routeContextTypes(
 	routes: RouteMetadata[],
 	application: boolean,
 	authentication: AuthenticationMetadata | undefined,
+	environment?: string,
 ): string {
 	const ctxTypes = routes
 		.map((route) => {
@@ -156,7 +159,7 @@ function routeContextTypes(
 			: "";
 
 	const requirementChecks = serviceRequirementChecks(routes, application);
-	const servicesRegistration = `${
+	const servicesRegistration = `${environment ? `\t\tenvironment: Awaited<ReturnType<${environment}>>;\n` : ""}${
 		application ? "\t\tapplicationServices: RoutaApplicationServices;\n" : ""
 	}${scoped.length > 0 ? "\t\tfactoryCtxByPath: RoutaFactoryCtxByPath;\n" : ""}${
 		authentication

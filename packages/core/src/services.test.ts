@@ -836,3 +836,141 @@ describe("reserved ctx.services (runtime)", () => {
 });
 
 function expectType<T>(_value: T): void {}
+
+describe("application environment", () => {
+	it("reserves env even without a loader", async () => {
+		const invalid = createMiddleware({
+			provides: {
+				// @ts-expect-error reserved even without a configured loader
+				env: z.string(),
+			},
+		});
+		const write = createMiddleware({
+			run: ({ ctx, next }) => {
+				(ctx as Record<string, unknown>).env = {};
+				return next();
+			},
+		});
+		const pass = createMiddleware({
+			run: ({ next }) =>
+				// @ts-expect-error middleware cannot supply env
+				next({ env: {} }),
+		});
+		let observed = false;
+		const observe = createMiddleware({
+			run: ({ next }) => {
+				observed = true;
+				return next();
+			},
+		});
+		const route = (item: AnyMiddlewareContract): HonoRoute => ({
+			method: "get",
+			path: "/services",
+			contract: createRoute({
+				middleware: [item, observe],
+				responses: { ok: { status: 200, schema: z.string() } },
+				run: () => ({ type: "ok", data: "unexpected" }),
+			}),
+		});
+		await expect(createApplication([route(invalid)])).rejects.toThrow("provides ctx.env");
+		for (const options of [{}, { env: () => ({}) }]) {
+			for (const item of [write, pass]) {
+				const app = await createApplication([route(item)], options);
+				expect((await get(app)).status).toBe(500);
+				expect(observed).toBe(false);
+				await app.dispose();
+			}
+		}
+	});
+	it("keeps an absent environment out of downstream middleware during next()", async () => {
+		for (const attack of ["late", "prototype"]) {
+			const seen: unknown[] = [];
+			const upstream = createMiddleware({
+				run: async ({ ctx, next }) => {
+					if (attack === "prototype") {
+						Object.setPrototypeOf(ctx, { env: { fake: true } });
+						return next();
+					}
+					const pending = next();
+					try {
+						(ctx as Record<string, unknown>).env = { fake: true };
+					} finally {
+						await pending;
+					}
+					return pending;
+				},
+			});
+			const downstream = createMiddleware({
+				run: ({ ctx, next }) => {
+					seen.push("env" in ctx);
+					return next();
+				},
+			});
+			const app = await createApplication([
+				{
+					method: "get",
+					path: "/services",
+					contract: createRoute({
+						middleware: [upstream, downstream],
+						responses: { ok: { status: 204 } },
+						run: () => ({ type: "ok" }),
+					}),
+				},
+			]);
+			try {
+				const response = await get(app);
+				expect(seen, attack).not.toContain(true);
+				expect(response.status).toBe(500);
+			} finally {
+				await app.dispose();
+			}
+		}
+	});
+	it("awaits one environment per instance before services and concurrent requests", async () => {
+		const gate = deferred();
+		let calls = 0;
+		let started = 0;
+		const value = { nested: new Map(), token: 1n };
+		const options = {
+			env: async () => {
+				calls++;
+				await gate.promise;
+				return value;
+			},
+			services: declaration(["db"], () => ({ db: ++started })),
+		};
+		const routes = [servicesRoute((ctx) => ctx.env === value && !Object.isFrozen(ctx.env))];
+		const pending = createApplication(routes, options);
+		expect(started).toBe(0);
+		gate.resolve();
+		const app = await pending;
+		expect(await Promise.all([get(app), get(app)].map(async (r) => (await r).json()))).toEqual([
+			true,
+			true,
+		]);
+		expect(calls).toBe(1);
+		await app.dispose();
+		await (await createApplication(routes, options)).dispose();
+		expect(calls).toBe(2);
+	});
+	it("discards arbitrary loader errors and invalid values before construction", async () => {
+		let started = false;
+		for (const env of [
+			() => {
+				throw new Error("fake-secret");
+			},
+			() => Promise.reject({ token: "fake-secret" }),
+			() => null,
+			() => ["fake-secret"],
+			() => "fake-secret",
+		]) {
+			const app = createApplication([], {
+				env: env as () => object,
+				services: declaration(["db"], () => ({ db: (started = true) })),
+			});
+			await expect(app).rejects.toThrow(/^Routa environment initialization failed\.$/);
+			await expect(app).rejects.not.toHaveProperty("cause");
+		}
+		expect(started).toBe(false);
+	});
+});

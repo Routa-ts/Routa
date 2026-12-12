@@ -832,6 +832,7 @@ describe("correlation config", () => {
 		);
 		expect(opaque.diagnostics.map(({ code, file }) => ({ code, file }))).toEqual([
 			{ code: "ROUTA_CORRELATION_CONFIG_UNRESOLVED", file: "src/routa.ts" },
+			{ code: "ROUTA_ENV_CONFIG_UNRESOLVED", file: "src/routa.ts" },
 		]);
 	});
 
@@ -853,7 +854,10 @@ describe("correlation config", () => {
 			result(
 				'import type { RoutaConfig } from "@routa-ts/core";\nexport function createRouta(config: object): RoutaConfig {\n\treturn { ...config, correlation: { header: "x-other" } };\n}\n',
 			).diagnostics.map(({ code, file }) => ({ code, file })),
-		).toEqual([{ code: "ROUTA_CORRELATION_CONFIG_UNRESOLVED", file: "src/routa.ts" }]);
+		).toEqual([
+			{ code: "ROUTA_CORRELATION_CONFIG_UNRESOLVED", file: "src/routa.ts" },
+			{ code: "ROUTA_ENV_CONFIG_UNRESOLVED", file: "src/routa.ts" },
+		]);
 
 		// Its result has no correlation, whatever its argument holds.
 		const opaque = result(
@@ -902,7 +906,10 @@ describe("correlation config", () => {
 			),
 			`import type { RoutaConfig } from "@routa-ts/core";\ndeclare function load(): RoutaConfig;\nexport default load();\n`,
 		]) {
-			expect(check(routa), routa).toEqual([unresolved]);
+			expect(
+				check(routa).filter((d) => d.code !== "ROUTA_ENV_CONFIG_UNRESOLVED"),
+				routa,
+			).toEqual([unresolved]);
 		}
 
 		// Behind an imported createRouta call, the value is reported where it is written.
@@ -913,7 +920,10 @@ describe("correlation config", () => {
 		});
 		expect(
 			validateProject(cwd, { write: false }).diagnostics.map(({ code, file }) => ({ code, file })),
-		).toEqual([{ code: unresolved.code, file: "src/shared.ts" }]);
+		).toEqual([
+			{ code: unresolved.code, file: "src/shared.ts" },
+			{ code: "ROUTA_ENV_CONFIG_UNRESOLVED", file: "src/shared.ts" },
+		]);
 	});
 
 	it("LOG-AC-11 reads correlation past a spread or key whose type has no correlation", () => {
