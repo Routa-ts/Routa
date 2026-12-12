@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+import { sourceProject as project } from "../test/project.js";
 import { run } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
@@ -655,25 +655,6 @@ describe("response header declaration checks", () => {
 		});
 	});
 });
-
-function project(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-response-headers-"));
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": "{}",
-		"src/routa.ts":
-			'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
-		".routa/.keep": "",
-		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
-}
 
 function route(
 	path: string,

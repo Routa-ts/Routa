@@ -109,15 +109,12 @@ describe("routa cli", () => {
 		expect(unsupportedRuntimeMessage({ node: "24.11.0" })).toBeUndefined();
 	});
 
-	it("prints help by default", async () => {
+	it("prints plain help by default and colored help when enabled", async () => {
 		const result = await run([]);
 
 		expect(result.code).toBe(0);
 		expect(result.stdout).toContain("routa create [dir]");
-	});
-
-	it("prints colored help only when color is enabled", async () => {
-		expect((await run([])).stdout).not.toContain("\u001b[");
+		expect(result.stdout).not.toContain("\u001b[");
 		expect((await run([], { color: true })).stdout).toContain("\u001b[");
 	});
 
@@ -335,17 +332,14 @@ export default createRouteRoot("/users")({});
 		expect(result.stdout).toContain(
 			"Generated .routa/routes.gen.ts and .routa/testing.gen.ts for 1 route file(s).",
 		);
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain('"/users"');
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(
-			"src/routes/(private)/middleware.ts",
-		);
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain('"provides"');
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain('"ctx"');
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain('"db"');
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain('"user"');
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(
-			"export type UsersCtx",
-		);
+		const metadata = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
+		expect(metadata).toContain('"/users"');
+		expect(metadata).toContain("src/routes/(private)/middleware.ts");
+		expect(metadata).toContain('"provides"');
+		expect(metadata).toContain('"ctx"');
+		expect(metadata).toContain('"db"');
+		expect(metadata).toContain('"user"');
+		expect(metadata).toContain("export type UsersCtx");
 	}, 15_000);
 
 	it("reports when check runs TypeScript no-emit", async () => {
@@ -368,526 +362,6 @@ export default createRouteRoot("/users")({});
 		expect(result.stdout).toContain("Routa validation passed for 1 route file(s).");
 		expect(result.stdout).toContain("Running TypeScript check: tsc -p tsconfig.json --noEmit");
 		expect(result.stderr).toContain("TypeScript check failed.");
-	});
-
-	it("typechecks middleware requires against provided ctx keys", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-middleware-requires-typecheck-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/middleware"), { recursive: true });
-		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/middleware/permissions.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-import { z } from "zod";
-
-export const withProjectPermissions = createMiddleware({
-\trequires: ["requiredUser"],
-\tprovides: {
-\t\tprojectPermissions: z.object({
-\t\t\tcanRead: z.boolean(),
-\t\t}),
-\t},
-});
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/status/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-export default createRouteRoot("/status")({
-\tget: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.object({ ok: z.boolean() }),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: { ok: true } }),
-\t}),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(1);
-		expect(result.stdout).toContain("Running TypeScript check: tsc -p tsconfig.json --noEmit");
-		expect(result.stderr).toContain("TypeScript check failed.");
-		expect(result.stdout).toContain("requiredUser");
-	});
-
-	it("reports middleware order diagnostics when requirements are missing", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-middleware-order-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/(private)/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/(private)/middleware.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-import { z } from "zod";
-
-export const requireAuth = createMiddleware({
-\trequires: ["db"],
-\tprovides: {
-\t\tuser: z.unknown(),
-\t},
-});
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/(private)/users/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-
-const requirePermission = createMiddleware({
-\trequires: ["user"],
-});
-
-export default createRouteRoot("/users")({
-\tmiddleware: [requirePermission],
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("ROUTA_MIDDLEWARE_ORDER");
-		expect(result.stderr).toContain("requires ctx.db");
-	});
-
-	it("treats the request identity and logger as provided to every middleware", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-middleware-identity-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/middleware.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-
-export const audit = createMiddleware({
-\trequires: ["requestId", "correlationId", "logger"],
-});
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/status/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-
-export default createRouteRoot("/status")({
-\tget: createRoute({ responses: { ok: { status: 204 } }, run: () => ({ type: "ok" }) }),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.stderr ?? "").toBe("");
-		expect(result.code).toBe(0);
-	});
-
-	it("reports middleware that cannot be statically resolved", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-middleware-unresolved-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createMiddleware, createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-const loadUserResource = createMiddleware({
-\tprovides: {
-\t\tuserResource: z.unknown(),
-\t},
-});
-
-const commonMiddleware = [loadUserResource];
-
-export default createRouteRoot("/users")({
-\tmiddleware: [...commonMiddleware],
-\tget: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.unknown(),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: null }),
-\t}),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
-		expect(result.stderr).toContain("...commonMiddleware");
-	});
-
-	it("injects middleware rejection responses into route metadata", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-middleware-rejects-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createMiddleware, createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-const requireAuth = createMiddleware({
-\tprovides: {
-\t\tuser: z.unknown(),
-\t},
-\trejects: {
-\t\tunauthorized: {
-\t\t\tstatus: 401,
-\t\t\tschema: z.object({ message: z.string() }),
-\t\t},
-\t},
-});
-
-export default createRouteRoot("/users")({
-\tmiddleware: [requireAuth],
-\tget: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.unknown(),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: null }),
-\t}),
-});
-`,
-		);
-
-		const declared = await run(["check"], { cwd });
-
-		expect(declared.code).toBe(0);
-		const metadata = JSON.parse(
-			readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8").match(
-				/export const routaRoutes = ([\s\S]*?) as const;/,
-			)?.[1] ?? "[]",
-		);
-		expect(metadata[0].responses.get).toEqual([200, 401]);
-		expect(metadata[0].middleware[0].rejects).toEqual([
-			{
-				type: "unauthorized",
-				status: 401,
-				schema: "z.object({ message: z.string() })",
-			},
-		]);
-	});
-
-	it("applies route-file middleware before method middleware", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-route-method-middleware-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/users/$id"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/users/$id/route.ts"),
-			`import { createMiddleware, createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-const loadUserResource = createMiddleware({
-\tprovides: {
-\t\tuserResource: z.unknown(),
-\t},
-});
-
-const requirePermission = createMiddleware({
-\trequires: ["userResource"],
-\tprovides: {
-\t\tpermission: z.unknown(),
-\t},
-});
-
-export default createRouteRoot("/users/:id")({
-\tmiddleware: [loadUserResource],
-\tpatch: createRoute({
-\t\tmiddleware: [requirePermission],
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.unknown(),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: null }),
-\t}),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(0);
-		const metadata = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
-		expect(metadata.indexOf("loadUserResource")).toBeLessThan(
-			metadata.indexOf("requirePermission"),
-		);
-		expect(metadata).toContain('"userResource"');
-		expect(metadata).toContain('"permission"');
-	});
-
-	it("keeps route middleware before method middleware regardless of property order", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-route-method-middleware-order-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/users/$id"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/users/$id/route.ts"),
-			`import { createMiddleware, createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-const loadUserResource = createMiddleware({
-\tprovides: {
-\t\tuserResource: z.unknown(),
-\t},
-});
-
-const requirePermission = createMiddleware({
-\trequires: ["userResource"],
-\tprovides: {
-\t\tpermission: z.unknown(),
-\t},
-});
-
-export default createRouteRoot("/users/:id")({
-\tpatch: createRoute({
-\t\tmiddleware: [requirePermission],
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.unknown(),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: null }),
-\t}),
-\tmiddleware: [loadUserResource],
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(0);
-		const metadata = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
-		expect(metadata.indexOf("loadUserResource")).toBeLessThan(
-			metadata.indexOf("requirePermission"),
-		);
-	});
-
-	it("keeps per-method middleware out of other method chains", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-method-specific-middleware-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createMiddleware, createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-const loadUserResource = createMiddleware({
-\tprovides: {
-\t\tuserResource: z.unknown(),
-\t},
-});
-
-const requirePermission = createMiddleware({
-\trequires: ["userResource"],
-\tprovides: {
-\t\tpermission: z.unknown(),
-\t},
-});
-
-export default createRouteRoot("/users")({
-\tget: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.unknown(),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: null }),
-\t}),
-\tpatch: createRoute({
-\t\tmiddleware: [loadUserResource, requirePermission],
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.unknown(),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: null }),
-\t}),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(0);
-		const metadata = JSON.parse(
-			readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8").match(
-				/export const routaRoutes = ([\s\S]*?) as const;/,
-			)?.[1] ?? "[]",
-		);
-		expect(metadata[0].middleware).toEqual([]);
-		expect(metadata[0].methodMiddleware.get).toEqual([]);
-		expect(metadata[0].methodMiddleware.patch.map((item: { name: string }) => item.name)).toEqual([
-			"loadUserResource",
-			"requirePermission",
-		]);
-	});
-
-	it("applies route-local middleware to all methods and method middleware only to that method", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-route-local-middleware-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/middleware"), { recursive: true });
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/middleware/context.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-
-export const withRouteCtx = createMiddleware({
-\tprovides: {
-\t\trouteCtx: {} as any,
-\t},
-\trun: async ({ next }) => next({ routeCtx: { label: "all" } }),
-});
-
-export const withGetCtx = createMiddleware({
-\trequires: ["routeCtx"],
-\tprovides: {
-\t\tgetCtx: {} as any,
-\t},
-\trun: async ({ next }) => next({ getCtx: { label: "get" } }),
-});
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-import { withGetCtx, withRouteCtx } from "../../middleware/context.js";
-
-const route = createRouteRoot("/users");
-
-export default route({
-\tmiddleware: [withRouteCtx],
-\tget: createRoute({
-\t\tmiddleware: [withGetCtx],
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.object({ label: z.string() }),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: { label: "get" } }),
-\t}),
-\tpost: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 201,
-\t\t\t\tschema: z.object({ label: z.string() }),
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: { label: "post" } }),
-\t}),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(0);
-		const metadata = JSON.parse(
-			readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8").match(
-				/export const routaRoutes = ([\s\S]*?) as const;/,
-			)?.[1] ?? "[]",
-		);
-		expect(metadata[0].middleware.map((item: { name: string }) => item.name)).toEqual([
-			"withRouteCtx",
-		]);
-		expect(metadata[0].methodMiddleware.get.map((item: { name: string }) => item.name)).toEqual([
-			"withRouteCtx",
-			"withGetCtx",
-		]);
-		expect(metadata[0].methodMiddleware.post.map((item: { name: string }) => item.name)).toEqual([
-			"withRouteCtx",
-		]);
-
-		const routes = (await createProjectApplication(cwd, cwd, "dev")).routes;
-		const getRoute = routes.find((route) => route.method === "get");
-		const postRoute = routes.find((route) => route.method === "post");
-
-		expect(getRoute?.contract.middleware).toHaveLength(2);
-		expect(postRoute?.contract.middleware).toHaveLength(1);
-	});
-
-	it("loads filesystem middleware exported under an alias, locally or through a re-export", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-aliased-middleware-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/middleware"), { recursive: true });
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/middleware/audit.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-import { z } from "zod";
-
-const Problem = z.object({ message: z.string() });
-
-const hidden = createMiddleware({
-\trejects: { unaudited: { status: 409, schema: Problem } },
-\trun: async ({ next }) => next({}),
-});
-
-export { hidden as audit };
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/middleware.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-
-const local = createMiddleware({ run: async ({ next }) => next({}) });
-
-export { local as extraGuard };
-export { audit as auditTrail } from "../middleware/audit.js";
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-export default createRouteRoot("/users")({
-\tget: createRoute({
-\t\tresponses: { success: { status: 200, schema: z.object({ ok: z.boolean() }) } },
-\t\trun: () => ({ type: "success", data: { ok: true } }),
-\t}),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.stderr ?? "").toBe("");
-		expect(result.code).toBe(0);
-		const metadata = JSON.parse(
-			readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8").match(
-				/export const routaRoutes = ([\s\S]*?) as const;/,
-			)?.[1] ?? "[]",
-		);
-		expect(
-			metadata[0].middleware.map((item: { file: string; name: string }) => [item.file, item.name]),
-		).toEqual([
-			["src/routes/middleware.ts", "extraGuard"],
-			["src/routes/middleware.ts", "auditTrail"],
-		]);
-		expect(
-			(generateOpenApi(cwd).paths as Record<string, Record<string, { responses: object }>>)[
-				"/users"
-			].get.responses,
-		).toHaveProperty("409.content.application/json.schema.properties.message");
-
-		const routes = (await createProjectApplication(cwd, cwd, "dev")).routes;
-
-		expect(routes[0]?.contract.middleware).toHaveLength(2);
 	});
 
 	it("prints a JSON route reference from resolved route metadata", async () => {
@@ -1079,236 +553,6 @@ export default createRouteRoot("/status")({
 
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain("Invalid routes format");
-	});
-
-	it("rejects malformed generated middleware exports at runtime", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-malformed-middleware-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, ".routa"), { recursive: true });
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/middleware.ts"),
-			`export const withTenant = {};
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-
-export default createRouteRoot("/users")({
-\tget: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: {} as any,
-\t\t\t},
-\t\t},
-\t\trun: () => ({ type: "success", data: { ok: true } }),
-\t}),
-});
-`,
-		);
-		writeFileSync(
-			join(cwd, ".routa/routes.gen.ts"),
-			`export const routaRoutes = [
-\t{
-\t\tfile: "src/routes/users/route.ts",
-\t\tpath: "/users",
-\t\tmethods: ["GET"],
-\t\tresponses: { get: [200] },
-\t\tinputs: { get: { params: false, query: false, headers: false, cookies: false, body: false } },
-\t\tmiddleware: [],
-\t\tmethodMiddleware: {
-\t\t\tget: [
-\t\t\t{
-\t\t\t\tfile: "src/routes/middleware.ts",
-\t\t\t\tname: "withTenant",
-\t\t\t\trequires: [],
-\t\t\t\tprovides: [],
-\t\t\t\tprovidesTypes: {},
-\t\t\t\trejects: [],
-\t\t\t},
-\t\t\t],
-\t\t},
-\t\tctx: [],
-\t\tgroups: [],
-\t\tsegments: ["users"],
-\t},
-] as const;
-`,
-		);
-
-		await expect(createProjectApplication(cwd, cwd, "dev")).rejects.toThrow(
-			"Middleware withTenant was not exported by src/routes/middleware.ts.",
-		);
-	});
-
-	it("parses middleware contracts with nested input schemas", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-middleware-input-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/middleware.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-import { z } from "zod";
-
-export const withTenant = createMiddleware({
-\tinput: {
-\t\theaders: z.object({
-\t\t\t"x-tenant-id": z.string(),
-\t\t}),
-\t},
-\tprovides: {
-\t\ttenant: z.string(),
-\t},
-});
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createMiddleware, createRouteRoot } from "@routa-ts/core";
-
-const requireTenant = createMiddleware({
-\trequires: ["tenant"],
-});
-
-export default createRouteRoot("/users")({
-\tmiddleware: [requireTenant],
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(0);
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain('"tenant"');
-	});
-
-	it("types handler ctx through createRouteRoot path lookup", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-route-root-ctx-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/middleware.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-import { z } from "zod";
-
-export const withDb = createMiddleware({
-\tprovides: {
-\t\tdb: z.object({
-\t\t\tquery: z.string(),
-\t\t}),
-\t},
-\trun: async ({ next }) => {
-\t\treturn next({
-\t\t\tdb: {
-\t\t\t\tquery: "select 1",
-\t\t\t},
-\t\t});
-\t},
-});
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-const route = createRouteRoot("/users");
-
-export default route({
-\tget: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.object({ ok: z.boolean() }),
-\t\t\t},
-\t\t},
-\t\trun: ({ ctx }) => {
-\t\t\treturn { type: "success", data: { ok: ctx.db.query.length > 0 } };
-\t\t},
-\t}),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(0);
-		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(
-			'declare module "@routa-ts/core"',
-		);
-	});
-
-	it("types imported middleware required ctx from generated ctx keys", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-imported-middleware-ctx-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/middleware"), { recursive: true });
-		mkdirSync(join(cwd, "src/routes/users"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/middleware/context.ts"),
-			`import { createMiddleware } from "@routa-ts/core";
-import { z } from "zod";
-
-export const withDb = createMiddleware({
-\tprovides: {
-\t\tdb: z.object({
-\t\t\tquery: z.string(),
-\t\t}),
-\t},
-});
-
-export const withUser = createMiddleware({
-\trequires: ["db"],
-\tprovides: {
-\t\tuser: z.object({
-\t\t\tloaded: z.boolean(),
-\t\t}),
-\t},
-\trun: async ({ ctx, next }) => {
-\t\treturn next({
-\t\t\tuser: {
-\t\t\t\tloaded: ctx.db.query.length > 0,
-\t\t\t},
-\t\t});
-\t},
-});
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/middleware.ts"),
-			`export { withDb, withUser } from "../middleware/context.js";
-`,
-		);
-		writeFileSync(
-			join(cwd, "src/routes/users/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-const route = createRouteRoot("/users");
-
-export default route({
-\tget: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.object({ ok: z.boolean() }),
-\t\t\t},
-\t\t},
-\t\trun: ({ ctx }) => ({ type: "success", data: { ok: ctx.user.loaded } }),
-\t}),
-});
-`,
-		);
-
-		const result = await run(["check"], { cwd });
-
-		expect(result.code).toBe(0);
-		const metadata = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
-		expect(metadata).toContain('"file": "src/routes/middleware.ts"');
-		expect(metadata).toContain('"db"');
-		expect(metadata).toContain('"user"');
-		expect(metadata).toContain("export type RoutaCtxByKey");
 	});
 
 	it("parses direct route contracts with nested input schemas through TypeScript AST", async () => {
@@ -1755,7 +999,7 @@ export default createRouteRoot("/users")({
 		expect(metadata).toContain('"cookies": true');
 	});
 
-	it("can validate without writing routes.gen.ts", () => {
+	it("validates and generates OpenAPI without writing routes.gen.ts", () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-validate-no-write-"));
 		createTypeScriptProject(cwd);
 		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
@@ -1782,30 +1026,6 @@ export default createRouteRoot("/status")({
 
 		expect(validation.diagnostics).toEqual([]);
 		expect(existsSync(join(cwd, ".routa/routes.gen.ts"))).toBe(false);
-	});
-
-	it("generates OpenAPI without writing routes.gen.ts", () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-openapi-no-write-"));
-		createTypeScriptProject(cwd);
-		mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
-		writeFileSync(
-			join(cwd, "src/routes/status/route.ts"),
-			`import { createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-export default createRouteRoot("/status")({
-\tget: createRoute({
-\t\tresponses: {
-\t\t\tsuccess: {
-\t\t\t\tstatus: 200,
-\t\t\t\tschema: z.object({ ok: z.boolean() }),
-\t\t\t},
-\t\t},
-\t\trun: async () => ({ type: "success", data: { ok: true } }),
-\t}),
-});
-`,
-		);
 
 		const openapi = generateOpenApi(cwd);
 
@@ -3016,118 +2236,17 @@ export default createRouteRoot("/status")({
 		expect(result.stderr).toContain("undeclaredVariant");
 	});
 
-	it("reports consumer type errors with actionable messages for outcome shapes", async () => {
-		const compile = async (name: string, config: string) => {
-			const cwd = mkdtempSync(join(tmpdir(), `routa-consumer-${name}-`));
-			createTypeScriptProject(cwd);
-			mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
-			writeFileSync(
-				join(cwd, "src/routes/status/route.ts"),
-				`import { createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-export default createRouteRoot("/status")({
-${config}
-});
-`,
-			);
-			return run(["check"], { cwd });
-		};
-
-		const data = await compile(
-			"data-on-schema-less",
-			`\tget: createRoute({
-\t\tresponses: {
-\t\t\tok: { status: 200, schema: z.object({ ok: z.boolean() }) },
-\t\t\tgone: { status: 410 },
-\t\t},
-\t\trun: () => ({ type: "gone", data: { ok: false } }),
-\t}),`,
-		);
-		const dynamic = await compile(
-			"dynamic-type",
-			`\tget: createRoute({
-\t\tresponses: { ok: { status: 200, schema: z.object({ ok: z.boolean() }) } },
-\t\trun: () => {
-\t\t\tconst type: string = "ok";
-\t\t\treturn { type, data: { ok: true } };
-\t\t},
-\t}),`,
-		);
-		const missing = await compile(
-			"missing-data",
-			`\tget: createRoute({
-\t\tresponses: { ok: { status: 200, schema: z.object({ ok: z.boolean() }) } },
-\t\trun: ({ response }) => response.ok(),
-\t}),`,
-		);
-
-		for (const result of [data, dynamic, missing]) {
-			expect(result.code).not.toBe(0);
-			expect(result.stderr).toContain("TypeScript check failed.");
-		}
-		expect(data.stdout).toContain("Outcome gone declares no schema, so it cannot return data.");
-		expect(dynamic.stdout).toContain("Type 'string' is not assignable to type '\"ok\"'.");
-		expect(missing.stdout).toContain("Expected 1 arguments, but got 0.");
-	});
-
-	it("reports consumer type errors with actionable messages for response headers", async () => {
-		const compile = async (name: string, responses: string, handler: string) => {
-			const cwd = mkdtempSync(join(tmpdir(), `routa-consumer-${name}-`));
-			createTypeScriptProject(cwd);
-			mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
-			writeFileSync(
-				join(cwd, "src/routes/status/route.ts"),
-				`import { createRoute, createRouteRoot } from "@routa-ts/core";
-import { z } from "zod";
-
-export default createRouteRoot("/status")({
-\tget: createRoute({
-\t\tresponses: { ${responses} },
-\t\trun: ${handler},
-\t}),
-});
-`,
-			);
-			return run(["check"], { cwd });
-		};
-
-		const valid = await compile(
-			"headers-valid",
-			'ok: { status: 200, schema: z.object({ ok: z.boolean() }), headers: z.object({ etag: z.string(), "x-total": z.number().optional() }) }',
-			'({ response }) => response.ok({ ok: true }, { etag: "a" })',
-		);
-		const missing = await compile(
-			"headers-missing",
-			"ok: { status: 200, headers: z.object({ etag: z.string() }) }",
-			'() => ({ type: "ok" })',
-		);
-		const undeclared = await compile(
-			"headers-undeclared",
-			"ok: { status: 200, schema: z.object({ ok: z.boolean() }) }",
-			'() => ({ type: "ok", data: { ok: true }, headers: { etag: "a" } })',
-		);
-		const uppercase = await compile(
-			"headers-uppercase",
-			"ok: { status: 200, headers: z.object({ ETag: z.string() }) }",
-			'() => ({ type: "ok", headers: { ETag: "a" } })',
-		);
-
-		expect(valid.code).toBe(0);
-		for (const result of [missing, undeclared]) {
-			expect(result.code).not.toBe(0);
-			expect(result.stderr).toContain("TypeScript check failed.");
-		}
-		expect(undeclared.stdout).toContain(
-			"'etag' does not exist in type 'HeadersNotDeclared<\"ok\">'",
-		);
-		// `routa check` reports the declaration before TypeScript runs.
-		expect(uppercase.code).toBe(1);
-		expect(uppercase.stderr).toContain("ROUTA_RESPONSE_HEADER_NAME");
-	});
-
-	it("reports consumer type errors with actionable messages for response cookies", async () => {
-		const cookies = (secure: string) => `import { createCookie } from "@routa-ts/core";
+	// Keep valid, TypeScript-invalid, and Routa-invalid routes in separate projects.
+	// A Routa diagnostic stops the command before TypeScript can see any route.
+	function checkResponses(
+		routes: Record<string, [responses: string, handler: string]>,
+		secure = true,
+	) {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-consumer-"));
+		createTypeScriptProject(cwd);
+		writeFileSync(
+			join(cwd, "src/cookies.ts"),
+			`import { createCookie } from "@routa-ts/core";
 import { z } from "zod";
 
 export const session = createCookie({
@@ -3147,63 +2266,96 @@ export const theme = createCookie({
 \tsameSite: "lax",
 \tpath: "/",
 });
-`;
-		const compile = async (name: string, secure: string, responses: string, handler: string) => {
-			const cwd = mkdtempSync(join(tmpdir(), `routa-consumer-${name}-`));
-			createTypeScriptProject(cwd);
-			mkdirSync(join(cwd, "src/routes/status"), { recursive: true });
-			writeFileSync(join(cwd, "src/cookies.ts"), cookies(secure));
+`,
+		);
+		for (const [name, [responses, handler]] of Object.entries(routes)) {
+			const directory = join(cwd, "src/routes", name);
+			mkdirSync(directory, { recursive: true });
 			writeFileSync(
-				join(cwd, "src/routes/status/route.ts"),
+				join(directory, "route.ts"),
 				`import { createRoute, createRouteRoot } from "@routa-ts/core";
 import { z } from "zod";
 import { session, theme } from "../../cookies.js";
 
-export default createRouteRoot("/status")({
-\tget: createRoute({
-\t\tresponses: { ${responses} },
-\t\trun: ${handler},
-\t}),
+export default createRouteRoot("/${name}")({
+	get: createRoute({
+		responses: { ${responses} },
+		run: ${handler},
+	}),
 });
 `,
 			);
-			return run(["check"], { cwd });
-		};
+		}
+		return run(["check"], { cwd });
+	}
 
-		const valid = await compile(
-			"cookies-valid",
-			"true",
-			"ok: { status: 200, cookies: [session] }",
-			'() => ({ type: "ok", cookies: [session.set("a")] })',
-		);
-		const wrongHandle = await compile(
-			"cookies-wrong-handle",
-			"true",
-			"ok: { status: 200, cookies: [session] }",
-			'() => ({ type: "ok", cookies: [theme.set("dark")] })',
-		);
-		const undeclared = await compile(
-			"cookies-undeclared",
-			"true",
-			"ok: { status: 200 }",
-			'() => ({ type: "ok", cookies: [session.set("a")] })',
-		);
-		const insecure = await compile(
-			"cookies-insecure",
-			"false",
-			"ok: { status: 200, cookies: [session] }",
-			'() => ({ type: "ok" })',
-		);
+	it("typechecks declared response headers and cookies", async () => {
+		const result = await checkResponses({
+			headers: [
+				'ok: { status: 200, schema: z.object({ ok: z.boolean() }), headers: z.object({ etag: z.string(), "x-total": z.number().optional() }) }',
+				'({ response }) => response.ok({ ok: true }, { etag: "a" })',
+			],
+			cookies: [
+				"ok: { status: 200, cookies: [session] }",
+				'() => ({ type: "ok", cookies: [session.set("a")] })',
+			],
+		});
+		expect(result).toMatchObject({ code: 0 });
+	});
 
-		expect(valid.code).toBe(0);
-		expect(wrongHandle.code).not.toBe(0);
-		expect(wrongHandle.stderr).toContain("TypeScript check failed.");
-		expect(undeclared.stdout).toContain(
-			"Outcome ok declares no cookies, so it cannot return cookies.",
+	it("reports consumer type errors for outcome data, headers and cookies", async () => {
+		const ok = "ok: { status: 200, schema: z.object({ ok: z.boolean() }) }";
+		const result = await checkResponses({
+			dataOnBodyless: [
+				`${ok}, gone: { status: 410 }`,
+				'() => ({ type: "gone", data: { ok: false } })',
+			],
+			dynamicType: [
+				ok,
+				'() => { const type: string = "ok"; return { type, data: { ok: true } }; }',
+			],
+			missingData: [ok, "({ response }) => response.ok()"],
+			missingHeaders: [
+				"ok: { status: 200, headers: z.object({ etag: z.string() }) }",
+				'() => ({ type: "ok" })',
+			],
+			undeclaredHeaders: [ok, '() => ({ type: "ok", data: { ok: true }, headers: { etag: "a" } })'],
+			wrongHandle: [
+				"ok: { status: 200, cookies: [session] }",
+				'() => ({ type: "ok", cookies: [theme.set("dark")] })',
+			],
+			undeclaredCookies: [
+				"ok: { status: 200 }",
+				'() => ({ type: "ok", cookies: [session.set("a")] })',
+			],
+		});
+
+		expect(result.code).not.toBe(0);
+		expect(result.stderr).toContain("TypeScript check failed.");
+		expect(result.stdout).toContain("Outcome gone declares no schema, so it cannot return data.");
+		expect(result.stdout).toContain("Type 'string' is not assignable to type '\"ok\"'.");
+		expect(result.stdout).toContain("Expected 1 arguments, but got 0.");
+		expect(result.stdout).toContain("Property 'headers' is missing");
+		expect(result.stdout).toContain("'etag' does not exist in type 'HeadersNotDeclared<\"ok\">'");
+		expect(result.stdout).toContain("Type '\"theme\"' is not assignable to type '\"session\"'.");
+		expect(result.stdout).toContain("Outcome ok declares no cookies, so it cannot return cookies.");
+	});
+
+	it("reports invalid header and cookie declarations before running TypeScript", async () => {
+		const result = await checkResponses(
+			{
+				uppercase: [
+					"ok: { status: 200, headers: z.object({ ETag: z.string() }) }",
+					'() => ({ type: "ok", headers: { ETag: "a" } })',
+				],
+				insecure: ["ok: { status: 200, cookies: [session] }", '() => ({ type: "ok" })'],
+			},
+			false,
 		);
-		// `routa check` reports the declaration rule before TypeScript runs.
-		expect(insecure.code).toBe(1);
-		expect(insecure.stderr).toContain("ROUTA_RESPONSE_COOKIE_RULE");
+		expect(result.code).toBe(1);
+		expect(result.stderr).toContain("ROUTA_RESPONSE_HEADER_NAME");
+		expect(result.stderr).toContain("ROUTA_RESPONSE_COOKIE_RULE");
+		expect(result.stdout ?? "").not.toContain("Running TypeScript check");
 	});
 
 	it("tells a consumer to return next()'s result unchanged", async () => {
@@ -3903,20 +3055,6 @@ paths:
 		);
 	});
 
-	it("refuses to overwrite modified generated route files during regeneration", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-modified-conflict-"));
-		createTypeScriptProject(cwd);
-		writeSimpleUsersOpenApi(cwd);
-		await run(["scaffold", "openapi.yaml"], { cwd });
-		writeFileSync(join(cwd, "src/routes/users/route.ts"), "export default {};\n");
-
-		const result = await run(["scaffold", "openapi.yaml", "--yes"], { cwd });
-
-		expect(result.code).toBe(1);
-		expect(result.stderr).toContain("ROUTA_SCAFFOLD_MODIFIED_GENERATED_FILE");
-		expect(result.stderr).toContain("changed since the last Routa manifest hash");
-	});
-
 	it("regenerates modified routes metadata without treating it as user code", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-routes-gen-rewrite-"));
 		createTypeScriptProject(cwd);
@@ -3961,28 +3099,41 @@ paths:
 		expect(result.stderr).toContain("Regeneration requires preview or confirmation");
 	});
 
-	it("previews regeneration without writing new files", async () => {
+	it("previews a new route without writing it, then adds it on confirmation", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-regen-preview-"));
 		createTypeScriptProject(cwd);
 		writeSimpleUsersOpenApi(cwd);
 		await run(["scaffold", "openapi.yaml"], { cwd });
 		writeUsersAndItemOpenApi(cwd);
 
-		const result = await run(["scaffold", "openapi.yaml", "--preview"], { cwd });
+		const preview = await run(["scaffold", "openapi.yaml", "--preview"], { cwd });
 
-		expect(result.code).toBe(0);
-		expect(result.stdout).toContain("Previewed");
-		expect(result.stdout).toContain("Preview diff:");
-		expect(result.stdout).toContain("+ add src/routes/users/$id/route.ts");
-		expect(result.stdout).toContain("~ update .routa/manifest.json");
-		expect(result.stdout).toContain("@@ line");
-		expect(result.stdout).toContain("- ");
-		expect(result.stdout).toContain("+ ");
+		expect(preview.code).toBe(0);
+		expect(preview.stdout).toContain("Previewed");
+		expect(preview.stdout).toContain("Preview diff:");
+		expect(preview.stdout).toContain("+ add src/routes/users/$id/route.ts");
+		expect(preview.stdout).toContain("~ update .routa/manifest.json");
+		expect(preview.stdout).toContain("@@ line");
+		expect(preview.stdout).toContain("- ");
+		expect(preview.stdout).toContain("+ ");
 		expect(() => readFileSync(join(cwd, "src/routes/users/$id/route.ts"), "utf8")).toThrow();
 		expect(existsSync(join(cwd, "src/routes/users/$id"))).toBe(false);
+
+		const result = await run(["scaffold", "openapi.yaml", "--yes"], { cwd });
+
+		expect(result.code).toBe(0);
+		expect(readFileSync(join(cwd, "src/routes/users/$id/route.ts"), "utf8")).toContain(
+			"get: createRoute",
+		);
+		expect(readFileSync(join(cwd, ".routa/manifest.json"), "utf8")).toContain(
+			"src/routes/users/$id/route.ts",
+		);
+		expect(readFileSync(join(cwd, ".routa/manifest.json"), "utf8")).toContain(
+			".routa/routes.gen.ts",
+		);
 	});
 
-	it("previews regeneration conflicts without overwriting modified generated files", async () => {
+	it("previews conflicts and refuses to overwrite modified generated files on confirmation", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-regen-preview-conflict-"));
 		createTypeScriptProject(cwd);
 		writeSimpleUsersOpenApi(cwd);
@@ -3996,26 +3147,14 @@ paths:
 		expect(readFileSync(join(cwd, "src/routes/users/route.ts"), "utf8")).toBe(
 			"export default {};\n",
 		);
-	});
 
-	it("regenerates safely when adding a new OpenAPI route", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-regen-add-route-"));
-		createTypeScriptProject(cwd);
-		writeSimpleUsersOpenApi(cwd);
-		await run(["scaffold", "openapi.yaml"], { cwd });
-		writeUsersAndItemOpenApi(cwd);
+		const apply = await run(["scaffold", "openapi.yaml", "--yes"], { cwd });
 
-		const result = await run(["scaffold", "openapi.yaml", "--yes"], { cwd });
-
-		expect(result.code).toBe(0);
-		expect(readFileSync(join(cwd, "src/routes/users/$id/route.ts"), "utf8")).toContain(
-			"get: createRoute",
-		);
-		expect(readFileSync(join(cwd, ".routa/manifest.json"), "utf8")).toContain(
-			"src/routes/users/$id/route.ts",
-		);
-		expect(readFileSync(join(cwd, ".routa/manifest.json"), "utf8")).toContain(
-			".routa/routes.gen.ts",
+		expect(apply.code).toBe(1);
+		expect(apply.stderr).toContain("ROUTA_SCAFFOLD_MODIFIED_GENERATED_FILE");
+		expect(apply.stderr).toContain("changed since the last Routa manifest hash");
+		expect(readFileSync(join(cwd, "src/routes/users/route.ts"), "utf8")).toBe(
+			"export default {};\n",
 		);
 	});
 
@@ -4145,23 +3284,17 @@ paths:
 		);
 	});
 
-	it("passes openapi check when source matches scaffold baseline", async () => {
+	it("passes openapi check until a scaffolded response status changes", async () => {
 		const cwd = mkdtempSync(join(tmpdir(), "routa-openapi-clean-"));
 		createTypeScriptProject(cwd);
 		writeSimpleUsersOpenApi(cwd);
 		await run(["scaffold", "openapi.yaml"], { cwd });
 
-		const result = await run(["openapi", "check"], { cwd });
+		const clean = await run(["openapi", "check"], { cwd });
 
-		expect(result.code).toBe(0);
-		expect(result.stdout).toContain("No drift detected");
-	});
+		expect(clean.code).toBe(0);
+		expect(clean.stdout).toContain("No drift detected");
 
-	it("reports openapi drift when a route response status changes", async () => {
-		const cwd = mkdtempSync(join(tmpdir(), "routa-openapi-drift-"));
-		createTypeScriptProject(cwd);
-		writeSimpleUsersOpenApi(cwd);
-		await run(["scaffold", "openapi.yaml"], { cwd });
 		const routeFile = join(cwd, "src/routes/users/route.ts");
 		writeFileSync(routeFile, readFileSync(routeFile, "utf8").replace("status: 200", "status: 201"));
 

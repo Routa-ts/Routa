@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vite-plus/test";
+import { sourceProject as project } from "../test/project.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
 
@@ -15,15 +15,6 @@ const identity = {
 };
 
 type Json = Record<string, unknown>;
-
-const temporaryProjects = new Set<string>();
-
-afterEach(() => {
-	for (const cwd of temporaryProjects) {
-		rmSync(cwd, { recursive: true, force: true });
-	}
-	temporaryProjects.clear();
-});
 
 const created = `created: {
 			status: 201,
@@ -892,26 +883,6 @@ import { z } from "zod";
 export const session = createCookie({ name: "session", schema: z.string(), httpOnly: true, secure: true, sameSite: "lax", path: "/" });
 export const theme = createCookie({ name: "theme", schema: z.string(), httpOnly: false, secure: false, sameSite: "lax", path: "/" });
 `;
-
-function project(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-outcome-composition-"));
-	temporaryProjects.add(cwd);
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": "{}",
-		"src/routa.ts":
-			'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
-		".routa/.keep": "",
-		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
-}
 
 function route(
 	responses: string,

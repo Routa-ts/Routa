@@ -1,22 +1,13 @@
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { configValidator, project } from "../test/project.js";
 import { run } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
 import { createProjectApplication, startRuntime } from "./runtime.js";
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const clockContract = `import { defineServices } from "@routa-ts/core";
 
@@ -297,11 +288,10 @@ export default createRouta(config);
 				...files,
 			});
 
-			expect(validateProject(cwd, { write: false })).toMatchObject({
+			expect(validateProject(cwd)).toMatchObject({
 				diagnostics: [],
 				warnings: [],
 			});
-			expect((await run(["generate"], { cwd })).code).toBe(0);
 			expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(
 				'export const routaApplicationServices = [\n\t"clock"\n] as const;',
 			);
@@ -327,11 +317,10 @@ export default createRouta({ services: defineAppServices(() => ({ clock: { now: 
 				"src/routa.ts": routa,
 			});
 
-			expect(validateProject(cwd, { write: false }), routa).toMatchObject({
+			expect(validateProject(cwd), routa).toMatchObject({
 				diagnostics: [],
 				warnings: [],
 			});
-			expect((await run(["generate"], { cwd })).code).toBe(0);
 			expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(
 				'export const routaApplicationServices = [\n\t"clock"\n] as const;',
 			);
@@ -341,7 +330,7 @@ export default createRouta({ services: defineAppServices(() => ({ clock: { now: 
 		}
 	});
 
-	it("reads services from createRouta imported under another name or as a namespace", async () => {
+	it("reads services from createRouta imported under another name or as a namespace", () => {
 		const factory = 'defineAppServices(() => ({ clock: { now: () => "" } }))';
 
 		for (const routa of [
@@ -354,18 +343,17 @@ export default createRouta({ services: defineAppServices(() => ({ clock: { now: 
 				"src/routa.ts": routa,
 			});
 
-			expect(validateProject(cwd, { write: false }), routa).toMatchObject({
+			expect(validateProject(cwd), routa).toMatchObject({
 				diagnostics: [],
 				warnings: [],
 			});
-			expect((await run(["generate"], { cwd })).code, routa).toBe(0);
 			expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8"), routa).toContain(
 				'export const routaApplicationServices = [\n\t"clock"\n] as const;',
 			);
 		}
 	});
 
-	it("reads services from createRouta that a local module re-exports from @routa-ts/core", async () => {
+	it("reads services from createRouta that a local module re-exports from @routa-ts/core", () => {
 		const cwd = servicesProject({
 			"src/services.ts": clockContract,
 			"src/routes/status/route.ts": statusRoute,
@@ -377,17 +365,16 @@ export default createRouta({ services: defineAppServices(() => ({ clock: { now: 
 `,
 		});
 
-		expect(validateProject(cwd, { write: false })).toMatchObject({
+		expect(validateProject(cwd)).toMatchObject({
 			diagnostics: [],
 			warnings: [],
 		});
-		expect((await run(["generate"], { cwd })).code).toBe(0);
 		expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(
 			'export const routaApplicationServices = [\n\t"clock"\n] as const;',
 		);
 	});
 
-	it("reads services only from the default-exported createRouta config", async () => {
+	it("reads services only from the default-exported createRouta config", () => {
 		const factory = 'defineAppServices(() => ({ clock: { now: () => "" } }))';
 
 		for (const [routa, names] of [
@@ -406,8 +393,7 @@ import { defineAppServices } from "./services.js";
 ${routa}`,
 			});
 
-			expect(validateProject(cwd, { write: false }).diagnostics, routa).toEqual([]);
-			expect((await run(["generate"], { cwd })).code).toBe(0);
+			expect(validateProject(cwd).diagnostics, routa).toEqual([]);
 			expect(
 				readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8").includes(
 					"routaApplicationServices",
@@ -428,6 +414,7 @@ ${routa}`,
 				"Declare application services as a visible services member of the createRouta object, after any spread, or spread a const object literal. Startup rejects services that routa generate could not read.",
 		};
 
+		const validate = configValidator({ "src/services.ts": clockContract });
 		for (const [config, warnings] of [
 			["{ ...makeConfig() }", [warning]],
 			['{ [key]: "127.0.0.1" }', [warning]],
@@ -443,9 +430,7 @@ ${routa}`,
 				[warning],
 			],
 		] as const) {
-			const cwd = servicesProject({
-				"src/services.ts": clockContract,
-				"src/routa.ts": `import { createRouta } from "@routa-ts/core";
+			const validation = validate(`import { createRouta } from "@routa-ts/core";
 import { defineAppServices } from "./services.js";
 
 const key = "host";
@@ -453,9 +438,7 @@ const tuning = { port: 3000 };
 const makeConfig = () => ({ port: 3000 });
 
 export default createRouta(${config});
-`,
-			});
-			const validation = validateProject(cwd, { write: false });
+`);
 
 			expect({
 				config,
@@ -470,6 +453,7 @@ export default createRouta(${config});
 	});
 
 	it("reports services declarations it cannot follow", () => {
+		const validate = configValidator();
 		for (const services of [
 			"async () => ({ clock: {} })",
 			"makeServices()",
@@ -477,8 +461,7 @@ export default createRouta(${config});
 			"helpers.defineAppServices(() => ({}))",
 			"first",
 		]) {
-			const cwd = servicesProject({
-				"src/routa.ts": `import { createRouta, defineServices } from "@routa-ts/core";
+			const validation = validate(`import { createRouta, defineServices } from "@routa-ts/core";
 
 const makeServices = () => async () => ({});
 const helpers = { defineAppServices: defineServices<{ clock: string }>() };
@@ -486,25 +469,22 @@ const first: unknown = second;
 const second: unknown = first;
 
 export default createRouta({ services: ${services} });
-`,
-			});
+`);
 
-			expect({ services, diagnostics: validateProject(cwd, { write: false }).diagnostics }).toEqual(
-				{
-					services,
-					diagnostics: [
-						{
-							code: "ROUTA_SERVICES_UNRESOLVED",
-							severity: "error",
-							message:
-								"Application services in src/routa.ts cannot be statically resolved to a service contract.",
-							file: "src/routa.ts",
-							suggestion:
-								"Declare `const defineAppServices = defineServices<AppServices>();` and set `services: defineAppServices(factory)`, or write `services: defineServices<AppServices>()(factory)`. Each binding must be a const declaration or a relative import.",
-						},
-					],
-				},
-			);
+			expect({ services, diagnostics: validation.diagnostics }).toEqual({
+				services,
+				diagnostics: [
+					{
+						code: "ROUTA_SERVICES_UNRESOLVED",
+						severity: "error",
+						message:
+							"Application services in src/routa.ts cannot be statically resolved to a service contract.",
+						file: "src/routa.ts",
+						suggestion:
+							"Declare `const defineAppServices = defineServices<AppServices>();` and set `services: defineAppServices(factory)`, or write `services: defineServices<AppServices>()(factory)`. Each binding must be a const declaration or a relative import.",
+					},
+				],
+			});
 		}
 	});
 
@@ -573,31 +553,28 @@ export default createRouta({ services: defineServices<AppServices>()(() => ({}) 
 			],
 		] as const;
 
+		const validate = configValidator();
 		for (const [contract, problem] of cases) {
-			const cwd = servicesProject({
-				"src/routa.ts": `import { createRouta, defineServices } from "@routa-ts/core";
+			const validation = validate(`import { createRouta, defineServices } from "@routa-ts/core";
 
 ${contract}
 
 export default createRouta({ services: defineServices<AppServices>()(() => ({}) as never) });
-`,
-			});
+`);
 
-			expect({ contract, diagnostics: validateProject(cwd, { write: false }).diagnostics }).toEqual(
-				{
-					contract,
-					diagnostics: [
-						{
-							code: "ROUTA_SERVICES_CONTRACT_UNSUPPORTED",
-							severity: "error",
-							message: `Service contract AppServices ${problem}.`,
-							file: "src/routa.ts",
-							suggestion:
-								"Declare each service as a required property with a plain name, directly in an interface or object type, without index signatures or extends.",
-						},
-					],
-				},
-			);
+			expect({ contract, diagnostics: validation.diagnostics }).toEqual({
+				contract,
+				diagnostics: [
+					{
+						code: "ROUTA_SERVICES_CONTRACT_UNSUPPORTED",
+						severity: "error",
+						message: `Service contract AppServices ${problem}.`,
+						file: "src/routa.ts",
+						suggestion:
+							"Declare each service as a required property with a plain name, directly in an interface or object type, without index signatures or extends.",
+					},
+				],
+			});
 		}
 	});
 
@@ -1007,70 +984,86 @@ describe("reserved ctx.services (routa check)", () => {
 		}
 	});
 
-	it("reads the payload const the next() call can see, not one in another block", () => {
+	it("checks only the payload and next bindings visible at each continuation call", () => {
 		const cwd = servicesProject({
-			"src/routes/middleware.ts": middlewareFile(
-				"export const withAudit = createMiddleware({\n\trun: ({ next }) => {\n\t\tif (Math.random() > 2) {\n\t\t\tconst payload = { services: 'logged' };\n\t\t\tvoid payload;\n\t\t}\n\t\tconst payload = { audited: true };\n\t\treturn next(payload as never);\n\t},\n});\n",
-			),
+			"src/routes/middleware.ts": middlewareFile(`
+export const withAudit = createMiddleware({
+	run: ({ next }) => {
+		if (Math.random() > 2) {
+			const payload = { services: 'logged' };
+			void payload;
+		}
+		const payload = { audited: true };
+		return next(payload as never);
+	},
+});
+
+export const withCallback = createMiddleware({
+	run: ({ next }) => {
+		const payload = { services: 'logged', tenant: 'acme' };
+		const forward = (payload: { tenant: string }) => next(payload as never);
+		return forward({ tenant: payload.tenant });
+	},
+});
+
+export const withLabel = createMiddleware({
+	run: ({ next }) => {
+		if (Math.random() < 2) {
+			const next = (value: object) => value;
+			next({ services: 'label' });
+		}
+		return next();
+	},
+});
+
+export const withLoop = createMiddleware({
+	run: ({ next }) => {
+		const payload = { services: 'logged' };
+		void payload;
+		for (const payload of [{ tenant: 'acme' }]) {
+			return next(payload as never);
+		}
+		return next();
+	},
+});
+
+export const withLet = createMiddleware({
+	run: ({ next }) => {
+		const payload = { services: 'logged' };
+		void payload;
+		if (Math.random() < 2) {
+			let payload = { tenant: 'acme' };
+			return next(payload as never);
+		}
+		return next();
+	},
+});
+
+const subscribe = (next: (value: { services: string }) => void) => next({ services: 'feed' });
+
+export const withFeed = createMiddleware({
+	run: ({ next }) => {
+		[1].forEach((next) => next);
+		subscribe((value) => value);
+		const notify = (next: (value: object) => void) => next({ services: 'queued' });
+		notify(() => undefined);
+		return next();
+	},
+});
+`),
 			"src/routes/status/route.ts": statusRoute,
 		});
 
-		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
-	});
-
-	it("does not read an outer const that a callback parameter shadows", () => {
-		const cwd = servicesProject({
-			"src/routes/middleware.ts": middlewareFile(
-				"export const withTenant = createMiddleware({\n\trun: ({ next }) => {\n\t\tconst payload = { services: 'logged', tenant: 'acme' };\n\t\tconst forward = (payload: { tenant: string }) => next(payload as never);\n\t\treturn forward({ tenant: payload.tenant });\n\t},\n});\n",
-			),
-			"src/routes/status/route.ts": statusRoute,
-		});
-
-		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
-	});
-
-	it("does not read a block's own next binding as the continuation", () => {
-		const cwd = servicesProject({
-			"src/routes/middleware.ts": middlewareFile(
-				"export const withLabel = createMiddleware({\n\trun: ({ next }) => {\n\t\tif (Math.random() < 2) {\n\t\t\tconst next = (value: object) => value;\n\t\t\tnext({ services: 'label' });\n\t\t}\n\t\treturn next();\n\t},\n});\n",
-			),
-			"src/routes/status/route.ts": statusRoute,
-		});
-
-		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
-	});
-
-	it("does not read an outer const that a loop binding shadows", () => {
-		const cwd = servicesProject({
-			"src/routes/middleware.ts": middlewareFile(
-				"export const withTenant = createMiddleware({\n\trun: ({ next }) => {\n\t\tconst payload = { services: 'logged' };\n\t\tvoid payload;\n\t\tfor (const payload of [{ tenant: 'acme' }]) {\n\t\t\treturn next(payload as never);\n\t\t}\n\t\treturn next();\n\t},\n});\n",
-			),
-			"src/routes/status/route.ts": statusRoute,
-		});
-
-		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
-	});
-
-	it("does not read an outer const that an inner let shadows", () => {
-		const cwd = servicesProject({
-			"src/routes/middleware.ts": middlewareFile(
-				"export const withTenant = createMiddleware({\n\trun: ({ next }) => {\n\t\tconst payload = { services: 'logged' };\n\t\tvoid payload;\n\t\tif (Math.random() < 2) {\n\t\t\tlet payload = { tenant: 'acme' };\n\t\t\treturn next(payload as never);\n\t\t}\n\t\treturn next();\n\t},\n});\n",
-			),
-			"src/routes/status/route.ts": statusRoute,
-		});
-
-		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
-	});
-
-	it("does not read a nested function's own next() as the continuation", () => {
-		const cwd = servicesProject({
-			"src/routes/middleware.ts": middlewareFile(
-				"const subscribe = (next: (value: { services: string }) => void) => next({ services: 'feed' });\n\nexport const withFeed = createMiddleware({\n\trun: ({ next }) => {\n\t\t[1].forEach((next) => next);\n\t\tsubscribe((value) => value);\n\t\tconst notify = (next: (value: object) => void) => next({ services: 'queued' });\n\t\tnotify(() => undefined);\n\t\treturn next();\n\t},\n});\n",
-			),
-			"src/routes/status/route.ts": statusRoute,
-		});
-
-		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
+		const { routes, diagnostics } = validateProject(cwd, { write: false });
+		expect(diagnostics).toEqual([]);
+		expect(routes[0].middleware.map(({ name }) => name)).toEqual([
+			"withAudit",
+			"withCallback",
+			"withLabel",
+			"withLoop",
+			"withLet",
+			"withFeed",
+		]);
 	});
 
 	it("reads named provides bindings into generated context", () => {
@@ -1140,46 +1133,12 @@ function expectPassed(result: {
 	expect(result.code).toBe(0);
 }
 
-/** A Routa project whose TypeScript resolves `@routa-ts/core` to this checkout's source. */
 function servicesProject(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-services-"));
-	mkdirSync(join(cwd, "node_modules/@routa-ts"), { recursive: true });
-	symlinkSync(join(repoRoot, "packages/core"), join(cwd, "node_modules/@routa-ts/core"), "dir");
-	symlinkSync(
-		join(repoRoot, "packages/core/node_modules/zod"),
-		join(cwd, "node_modules/zod"),
-		"dir",
-	);
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": JSON.stringify({
-			compilerOptions: {
-				target: "ES2022",
-				module: "NodeNext",
-				moduleResolution: "NodeNext",
-				strict: true,
-				skipLibCheck: true,
-				noEmit: true,
-				paths: {
-					"@routa-ts/core": [join(repoRoot, "packages/core/src/index.ts")],
-					"@routa-ts/core/hono": [join(repoRoot, "packages/core/src/hono.ts")],
-					"@routa-ts/core/testing": [join(repoRoot, "packages/core/src/testing.ts")],
-					zod: [join(repoRoot, "packages/core/node_modules/zod/index.d.ts")],
-				},
-			},
-			include: ["src/**/*.ts", ".routa/**/*.ts"],
-		}),
+	return project({
 		"src/routa.ts":
 			'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
 		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
+	});
 }
 
 const ordersServices = `import { defineServices } from "@routa-ts/core";
