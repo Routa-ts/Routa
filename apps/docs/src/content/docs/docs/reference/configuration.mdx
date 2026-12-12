@@ -76,6 +76,61 @@ export default createRouta({
 The application factory receives `env` alongside `logger` and `onCleanup`.
 Route-file and method factories read the same object through `ctx.env`.
 
+### Share Values With Plain Imports
+
+When a service uses plain imports, export the validated object and the loader from
+one module. Validation runs when Node imports the module. The loader returns that same
+object each time a new instance starts in the process.
+
+```ts title="src/env.ts"
+import { z } from "zod";
+
+export const settings = z.object({
+	PAGE_SIZE: z.coerce.number().int().positive(),
+	REGION: z.string().optional(),
+}).parse(process.env);
+
+export const loadEnv = () => settings;
+```
+
+```ts title="src/routa.ts"
+import { createRouta } from "@routa-ts/core";
+import { loadEnv } from "./env.js";
+
+export default createRouta({ env: loadEnv });
+```
+
+```ts title="src/pagination.ts"
+import { settings } from "./env.js";
+
+export function offset(page: number) {
+	return (page - 1) * settings.PAGE_SIZE;
+}
+```
+
+A [test override](/docs/guides/testing/) changes the injected object. It cannot change
+`offset` or intercept an error or process exit during imports. For fresh validation on
+each instance, move the parse into the loader and pass values to the service.
+
+### Use Varlock
+
+If your application already initializes Varlock, return its typed `ENV` directly.
+For example, with Varlock 1.26 and the [generated declarations](https://varlock.dev/guides/code-generation/)
+included in your TypeScript project, replace the preceding `src/env.ts` with this module.
+
+```ts title="src/env.ts"
+import "varlock/auto-load";
+import { ENV } from "varlock/env";
+
+export const settings = ENV;
+export const loadEnv = () => settings;
+```
+
+Your application supplies the Varlock schema, generates the declarations before
+typechecking, and controls provider diagnostics. Routa does not revalidate the fields.
+Supply platform values before starting Node. Changing them does not reload a running
+application. Keep secrets out of handler responses and application logs.
+
 ## `host`
 
 ```ts
