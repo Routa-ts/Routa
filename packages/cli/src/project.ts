@@ -209,7 +209,12 @@ function readProject(cwd: string, parser: ts.SourceFileParser): ProjectModel {
 		routes,
 		authentication,
 		correlationHeader,
-		environment: applicationEnvironment(cwd, parser, services.diagnostics),
+		environment: applicationEnvironment(
+			cwd,
+			parser,
+			services.services !== undefined,
+			services.diagnostics,
+		),
 		services: services.services,
 		schemas,
 		errors: {

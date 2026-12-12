@@ -52,6 +52,30 @@ A throw, rejection, null, array or primitive stops startup with
 Your application controls its own logs and import-time side effects. The loader does
 not change how Routa reads `HOST` or `PORT`.
 
+When you configure application services, give the loader a named export. This lets
+generated types refer to the loader independently of the factories that consume it.
+
+```ts title="src/routa.ts"
+import { createRouta, defineServices } from "@routa-ts/core";
+import { z } from "zod";
+
+export function loadEnv() {
+	return z.object({ PAGE_SIZE: z.coerce.number().int().positive() }).parse(process.env);
+}
+
+export interface AppServices {
+	pageSize: number;
+}
+
+export default createRouta({
+	env: loadEnv,
+	services: defineServices<AppServices>()(({ env }) => ({ pageSize: env.PAGE_SIZE })),
+});
+```
+
+The application factory receives `env` alongside `logger` and `onCleanup`.
+Route-file and method factories read the same object through `ctx.env`.
+
 ## `host`
 
 ```ts

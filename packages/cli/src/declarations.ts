@@ -384,7 +384,7 @@ export function packageSource(
 }
 
 /** A module's named imports: each local name, the name it imports, and the module specifier. */
-function namedImports(
+export function namedImports(
 	sourceFile: ts.SourceFile,
 ): Array<{ local: string; imported: string; specifier: string }> {
 	return sourceFile.statements.flatMap((statement) =>
@@ -424,7 +424,7 @@ export function defaultImportSource(
 	return undefined;
 }
 
-function isPackageSpecifier(specifier: string): boolean {
+export function isPackageSpecifier(specifier: string): boolean {
 	return !specifier.startsWith(".") && !specifier.startsWith("/");
 }
 

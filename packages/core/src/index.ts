@@ -845,7 +845,7 @@ type RegisteredRouteCtxByPath = Register extends {
 export type OnCleanup = (callback: () => unknown) => void;
 
 /** What an application services factory receives. */
-export type ApplicationServicesContext = {
+export type ApplicationServicesContext = EnvironmentContext & {
 	/** The configured Routa logger, or a no-op logger when logging is disabled. */
 	readonly logger: RoutaLogger;
 	readonly onCleanup: OnCleanup;
@@ -865,7 +865,8 @@ export type ApplicationServicesFactory<TServices extends object = object> = (
  * request logger. It carries no request or handler input.
  */
 export type RequestServicesContext<TCtx = Record<string, unknown>> = {
-	readonly ctx: Readonly<Omit<TCtx, "logger" | keyof RequestIdentityContext>>
+	readonly ctx: EnvironmentContext
+		& Readonly<Omit<TCtx, "logger" | keyof RequestIdentityContext>>
 		& RequestIdentityContext & { readonly logger: RoutaLogger };
 	readonly onCleanup: OnCleanup;
 };

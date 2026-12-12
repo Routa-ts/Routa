@@ -1205,10 +1205,10 @@ Exported from `@routa-ts/core/testing`. The generated `createTestApp` in
 `.routa/testing.gen.ts` calls it with the project's module list, so you call `createTestApp`
 instead. See [Testing](/docs/guides/testing/).
 
-| Parameter | Type                                                | Purpose                                                                |
-| --------- | --------------------------------------------------- | ---------------------------------------------------------------------- |
-| `modules` | `Readonly<Record<string, () => Promise<unknown>>>`  | Imports each project module by its path from the project root          |
-| `options` | `ServiceReplacements \| ApplicationServicesFactory` | Replacement factories by scope, or a lone application services factory |
+| Parameter | Type                                                | Purpose                                                                      |
+| --------- | --------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `modules` | `Readonly<Record<string, () => Promise<unknown>>>`  | Imports each project module by its path from the project root                |
+| `options` | `ServiceReplacements \| ApplicationServicesFactory` | Environment and factory replacements, or a lone application services factory |
 
 It builds the application through `createProjectApplication` in `"dev"` mode and returns a
 frozen test application:
@@ -1227,8 +1227,10 @@ await app.dispose();
 ```
 
 It rejects for the reasons `createProjectApplication` does, when `options` is neither a
-factory nor `{ services, routes }`, and when the generated list leaves out a module the
-metadata names.
+factory nor `{ env, services, routes }`, and when the generated list leaves out a module the
+metadata names. An `env` replacement without a configured loader throws a `TypeError`.
+With a loader, the generated helper checks the complete replacement against the awaited
+output. The replacement skips the callback and leaves static imports unchanged.
 
 `ServiceReplacements` is the scoped form of `options`, keyed by route path and lowercase
 method. Each `services` entry is a factory for that scope; the generated `TestAppOptions`
@@ -1236,6 +1238,7 @@ types each one against the scope's contract.
 
 ```ts
 type ServiceReplacements = {
+	readonly env?: object
 	readonly services?: unknown
 	readonly routes?: Readonly<
 		Record<
@@ -1803,18 +1806,23 @@ when called after cleanup has started. A failing callback is logged as
 ## `ApplicationServicesContext`
 
 ```ts
-type ApplicationServicesContext = {
+type EnvironmentContext = Register extends { environment: infer E }
+	? { readonly env: Readonly<E> }
+	: unknown
+
+type ApplicationServicesContext = EnvironmentContext & {
 	readonly logger: RoutaLogger
 	readonly onCleanup: OnCleanup
 }
 ```
 
-What an application services factory receives.
+What an application services factory receives. With a [loader](/docs/reference/configuration/#env), `env` is its shallow readonly output. Without one, the field is absent.
 
-| Field       | Type          | Purpose                                                        |
-| ----------- | ------------- | -------------------------------------------------------------- |
-| `logger`    | `RoutaLogger` | The configured logger, or a no-op logger when logging is off   |
-| `onCleanup` | `OnCleanup`   | Registers a callback that releases a resource the factory owns |
+| Field       | Type                           | Purpose                                                        |
+| ----------- | ------------------------------ | -------------------------------------------------------------- |
+| `env`       | Shallow readonly loader output | Present only with a configured environment loader              |
+| `logger`    | `RoutaLogger`                  | The configured logger, or a no-op logger when logging is off   |
+| `onCleanup` | `OnCleanup`                    | Registers a callback that releases a resource the factory owns |
 
 ```ts
 import type { ApplicationServicesContext } from "@routa-ts/core";
@@ -1861,14 +1869,14 @@ registered, then fails startup with that error.
 
 ```ts
 type RequestServicesContext<TCtx = Record<string, unknown>> = {
-	readonly ctx: Readonly<Omit<TCtx, "logger" | keyof RequestIdentityContext>>
+	readonly ctx: EnvironmentContext & Readonly<Omit<TCtx, "logger" | keyof RequestIdentityContext>>
 		& RequestIdentityContext
 		& { readonly logger: RoutaLogger }
 	readonly onCleanup: OnCleanup
 }
 ```
 
-What a route-file or method services factory receives. It carries no request or handler
+What a route-file or method services factory receives. When configured, `ctx.env` holds the same environment as the application factory. It carries no request or handler
 input.
 
 | Field       | Type                                                         | Purpose                                                                                                          |

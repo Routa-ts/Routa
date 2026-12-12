@@ -716,6 +716,12 @@ on a route root, and on an inline `createRoute`, including the shorthand `{ serv
 `services: defineAppServices(factory)`, or write `defineServices<AppServices>()(factory)`.
 Each binding must be a `const` declaration or a relative import.
 
+### `ROUTA_ENV_LOADER_REQUIRED`
+
+Application services and an inline environment loader would make the factory context
+depend on its own configuration. Export a named function and pass it as
+[`env: loadEnv`](/docs/reference/configuration/#env). A named import works too.
+
 ### `ROUTA_SERVICES_SPREAD_UNRESOLVED`
 
 Warning. The default-exported `createRouta` config in `src/routa.ts`, or in the module

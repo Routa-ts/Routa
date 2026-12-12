@@ -18,6 +18,8 @@ export type ProjectModuleLoader = (file: string) => Promise<unknown>;
  * `routes[path].methods[method].services`. A replaced scope's original factory never runs.
  */
 export type ServiceReplacements = {
+	/** Complete replacement for the configured loader output. */
+	readonly env?: object;
 	readonly services?: unknown;
 	readonly routes?: Readonly<
 		Record<

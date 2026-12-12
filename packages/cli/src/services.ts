@@ -9,7 +9,14 @@ import {
 	unwrapExpression,
 } from "./ast.js";
 import { compareText } from "./compare-text.js";
-import { boundDeclaration, namedImportMap, parseTypeScriptFile } from "./declarations.js";
+import {
+	boundDeclaration,
+	moduleExports,
+	namedImports,
+	isPackageSpecifier,
+	namedImportMap,
+	parseTypeScriptFile,
+} from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
@@ -921,7 +928,9 @@ function contractMembers(declaration: ContractDeclaration): {
  * The type reference generated metadata uses for a contract: a type-only import from
  * `.routa/routes.gen.ts`, so nothing executes when the metadata loads.
  */
-export function contractTypeReference(services: ServiceContractMetadata): string {
+export function contractTypeReference(
+	services: Pick<ServiceContractMetadata, "file" | "name">,
+): string {
 	const file = services.file.split(sep).join("/").replace(/\.ts$/, ".js");
 	return `import(${JSON.stringify(`../${file}`)}).${services.name}`;
 }
@@ -1114,6 +1123,7 @@ function mayName(checker: ts.Checker, type: ts.Type, name: string, depth: number
 export function applicationEnvironment(
 	cwd: string,
 	parser: ts.SourceFileParser,
+	application: boolean,
 	diagnostics: Diagnostic[],
 ): string | undefined {
 	const path = join(cwd, configFile);
@@ -1147,5 +1157,31 @@ export function applicationEnvironment(
 		});
 		return;
 	}
-	return 'typeof import("../src/routa.js").default.env';
+	if (!declaration) return;
+	if (!application) return 'typeof import("../src/routa.js").default.env';
+	const { file, node } = declaration;
+	const value = ts.isExpression(node) ? unwrapExpression(node) : node;
+	if (ts.isIdentifier(value)) {
+		const source = parseTypeScriptFile(join(cwd, file), parser);
+		const imported = namedImportMap(cwd, file, source).get(value.text);
+		if (imported && imported.name !== "default") return "typeof " + contractTypeReference(imported);
+		const binding = namedImports(source).find((item) => item.local === value.text);
+		if (binding && binding.imported !== "default" && isPackageSpecifier(binding.specifier)) {
+			return `typeof import(${JSON.stringify(binding.specifier)})[${JSON.stringify(binding.imported)}]`;
+		}
+		const local = moduleExports(cwd, file, source, parser).find(
+			(item) => item.file === file && item.name === value.text,
+		);
+		if (local) return "typeof " + contractTypeReference({ file, name: local.exportedName });
+	}
+	diagnostics.push({
+		code: "ROUTA_ENV_LOADER_REQUIRED",
+		severity: "error",
+		file,
+		message:
+			"Application services need a named, exported environment loader to avoid circular type inference.",
+		suggestion:
+			'Use a named export such as import { loadEnv } from "./env.js" and set env: loadEnv. Inline callbacks, default imports and namespace access are unsupported with application services.',
+	});
+	return;
 }

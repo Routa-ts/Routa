@@ -98,7 +98,7 @@ for how to use it. The file also exports two types:
   such as `"POST /orders"`. Annotate a factory you declare on its own with it, and
   TypeScript checks the factory against that scope's contract and context without you
   repeating either.
-- `TestAppOptions`, the replacement factories `createTestApp` accepts, keyed by the same
+- `TestAppOptions`, the optional complete environment override and replacement factories `createTestApp` accepts, keyed by the same
   scopes. A route or method that declares no services has no key.
 
 The file lists every module the application loads, `src/routa.ts`, each route file, and

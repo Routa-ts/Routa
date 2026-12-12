@@ -77,15 +77,17 @@ function replacementsFrom(options: unknown): ServiceReplacements {
 
 	if (typeof options !== "object" || options === null || Array.isArray(options)) {
 		throw new TypeError(
-			"createTestApp() expects an application services factory or { services, routes }.",
+			"createTestApp() expects an application services factory or { env, services, routes }.",
 		);
 	}
 
-	const unexpected = Object.keys(options).filter((key) => key !== "services" && key !== "routes");
+	const unexpected = Object.keys(options).filter(
+		(key) => key !== "env" && key !== "services" && key !== "routes",
+	);
 
 	if (unexpected.length > 0) {
 		throw new TypeError(
-			`createTestApp() accepts only services and routes, received ${unexpected.map((key) => JSON.stringify(key)).join(", ")}.`,
+			`createTestApp() accepts only env, services and routes, received ${unexpected.map((key) => JSON.stringify(key)).join(", ")}.`,
 		);
 	}
 
