@@ -1,5 +1,95 @@
 # @routa-ts/cli
 
+## 0.7.0
+
+### Minor Changes
+
+- c5e97ae: Reject a correlation header that a configured credential scheme reads.
+
+  - `correlation` can no longer name the header an `apiKey()` scheme's `header` or a `custom()` scheme's `transport.header` declares, in any casing. `routa check` reports `ROUTA_CORRELATION_HEADER_CONFLICT` with the scheme's kind and name, such as `The correlation header "X-API-Key" in src/routa.ts names x-api-key, which the apiKey scheme "serviceKey" reads its credential from.`. It compares the scheme declarations it reads from source and never runs an authenticator or extractor; a scheme header it cannot read is reported as `ROUTA_AUTH_CONFIG_UNRESOLVED`, as before. Startup, `createApplication`, and `createHonoApp` throw a `TypeError` naming the scheme before they serve a request. `createApplication` compares the header with the schemes before the services factory runs, so a conflict constructs no services. `bearer()` and the cookie schemes read `authorization` and `cookie`, which were already rejected.
+  - `routa scaffold` reads the same scheme declarations and stops with `ROUTA_CORRELATION_HEADER_CONFLICT` before it writes any file.
+  - Routa does not support mounting one Routa app in another with Hono's `route()`. A mounted Routa app answers every request that reaches it, whether a Routa route, a Hono handler added to it, or nothing would answer it, with Routa's internal `500` problem, and runs no authenticator. The response keeps the outer app's `x-request-id`, and neither app echoes nor logs a correlation ID. The mounted app logs `http.error` and reports to its `onRequestError` with the new code `configuration_error` and the new stage `identity`. The error says the app is mounted in another Routa app, which Routa does not support, and what to do instead, and holds no header value. A Routa app mounted in a plain Hono app, a plain Hono app mounted in a Routa app, and an app reached through `fetch` or Hono's `mount()` work as before.
+
+  Migration:
+
+  - If `correlation` names a header one of your credential schemes reads, choose another header for correlation, such as `x-correlation-id`, and update the callers that send it.
+  - If you mount one Routa app in another with `route()`, move the mounted app's route files into the outer app's `src/routes/` folders, using a folder for its path prefix and folder middleware for its own middleware, or run the two apps as separate servers.
+
+- ad2e6cd: Print unexpected request errors in `routa dev` when `src/routa.ts` sets no `onRequestError`. Routa's `http.error` event leaves the error's name, message, and stack out, so a handler throw in development showed only `unexpected_failure` and `handler`. `routa dev` now prints the failed request and the thrown value, stack included, to the terminal. `routa start` and `createTestApp` are unchanged, and setting `onRequestError` replaces the output. `createProjectApplication` takes the new `defaultOnRequestError` option, which `routa dev` uses.
+
+  The `TypeError` for an `onRequestError` that is not a function now ends `Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.` instead of `Omit it to report nothing.`
+
+- ad2e6cd: Let `routa openapi breaking --update-baseline` create the first `.routa/openapi-baseline.json`. A project created without the starter OpenAPI file, an app that adopted Routa, or a second app in a monorepo had no way to start contract checks: both OpenAPI commands answered `Missing .routa/openapi-baseline.json. Run routa scaffold first.`. With no baseline, `--update-baseline` now writes one and prints `OpenAPI baseline created.`, and the missing-baseline message points to that command.
+- ad2e6cd: Accept redirect-only routes. A method whose outcomes include `301`, `302`, `303`, `307`, or `308` no longer reports `ROUTA_MISSING_SUCCESS_RESPONSE` when it declares no `2xx` outcome, so a short link can answer only `302` or `404`. The message now reads `is missing a 2xx success or redirect response.`
+- 9ab59f2: Generate a request identity for every request, add opt-in correlation, and replace the automatic request events with safe ones.
+
+  - Every request that reaches a Routa app gets a UUID that Routa generates and never takes from the request. Middleware, services factories, and handlers read it as readonly `ctx.requestId`, middleware and handlers log through the readonly request logger `ctx.logger`, every response carries it as `x-request-id`, and it holds for unmatched requests, validation failures, middleware rejects, authentication failures, `406`, automatic `OPTIONS`, `405`, and server errors. A response that a handler on the returned Hono app returns and the runtime cannot copy, such as a `101` upgrade response, goes back unchanged without identity headers, and `http.response.prepared` still records its status. A request that nothing on the returned Hono app answers, not even a middleware after `await next()`, fails as Hono's `500`, or the response of the app's `onError` handler, with identity headers and one event. Request identity holds with `logger: false`.
+  - New `correlation` option in `createRouta` and `createHonoApp`: `true` reads `x-correlation-id`, `{ header: "x-trace-ref" }` another header, compared case-insensitively. Routa accepts one value of 1 to 128 ASCII letters, digits, `.`, `_`, or `-`, exposes it as `ctx.correlationId`, binds it to the request logger, and echoes it in the same response header. An absent, empty, repeated, or otherwise invalid value is ignored without rejecting the request. A header that is not a valid name, or that names `x-request-id`, a credential header (`authorization`, `proxy-authorization`, `cookie`, `set-cookie`), or a header Routa writes itself (`content-type`, `content-length`, `transfer-encoding`, `connection`, `allow`, `access-control-allow-methods`, `vary`, `deprecation`, `sunset`, `link`, `www-authenticate`), is rejected at startup and by `routa check`. New types `RequestIdentityContext` and `CorrelationConfig`.
+  - `ctx.logger` is now a request logger: a child of the configured logger bound to `requestId`, and `correlationId` when accepted, which event data and later `child()` bindings cannot replace and `redact` paths do not redact. Without an accepted correlation ID its events carry no `correlationId`, even when the configured logger's bindings or the event data name one. The configured logger, and every module that imports it, stays without request identity. A request logger configured as another app's logger logs each request that app handles with that request's identity. Services factories receive the same request logger.
+  - `http.request` is replaced by `http.response.prepared`, written once per prepared response with `requestId`, `correlationId` when present, `method` (a standard method or `_OTHER`), `route` (the route pattern or `[Unmatched]`), `status`, and `durationMs`. It says the response was prepared, not sent. `http.error` now carries `requestId`, `method`, `route`, `status`, and for invalid handler output `issueCount` and the distinct, sorted `issueCodes`, and no longer the request path, issue paths, or any error's message, name, stack, or authentication scheme. `services.cleanup_failed` now carries `failureCount` instead of a `failures` list of error messages, names, and stacks, and the request identity when a request's cleanup failed.
+  - `requestId`, `correlationId`, and `logger` are reserved context keys like `services`: TypeScript and `routa check` (`ROUTA_CONTEXT_RESERVED`) reject middleware that provides one or passes one to `next()`, registration rejects one in `provides`, and a `next()` payload or assignment that bypasses the types fails the request that reaches it as a `500`. `x-request-id` and the configured correlation header are reserved response headers: TypeScript (for `x-request-id`), `routa check` (`ROUTA_RESPONSE_HEADER_RESERVED`), and registration reject an outcome or reject that declares one, and Routa sets `x-request-id` last on every response, echoes an accepted correlation ID over any other value, and removes the configured correlation header from a response when it accepted none, such as a value a handler forwarded from upstream. It leaves every other header alone.
+  - `routa check` reads `correlation` from `src/routa.ts` without running it and reports `ROUTA_CORRELATION_CONFIG_UNRESOLVED`, `ROUTA_CORRELATION_HEADER_INVALID`, and `ROUTA_CORRELATION_HEADER_CONFLICT`. Through the type checker, it follows a default that `src/routa.ts` imports or re-exports, such as `export { default } from "./config.js"`, and a spread or config argument bound to an object literal or a `createRouta` call, here or in another module, and reads `correlation`, `services`, and `authentication` there like local members. A `createRouta` call is one to the function `@routa-ts/core` exports, imported under any name, called on a namespace import, or imported from a module that re-exports it; an application function of that name is read by its type. `ROUTA_CORRELATION_CONFIG_UNRESOLVED` also covers any other spread, config argument, computed key, or default export whose type may hold `correlation`, including a value typed `RoutaConfig`; a part whose type has no `correlation` member, such as `{ host: string; port: number }`, is ignored. `.routa/routes.gen.ts` exports `routaCorrelationHeader` when correlation is on, and startup refuses a `src/routa.ts` that disagrees with it.
+  - Generated OpenAPI documents `x-request-id` on every operation response, and the correlation header as optional when correlation is on. `routa scaffold` and `create-routa-ts` write `x-request-id` into the baselines they create.
+
+  Migration:
+
+  - Replace `next(ctx)`, which passes the whole context on, with `next()`, or with `next({ ... })` holding only the values the middleware's `provides` declares. `ctx` now holds `requestId`, `correlationId`, and `logger`, which no middleware may pass on, so TypeScript and `routa check` report `next(ctx)` as TS2345, and at runtime the request fails as a `500`.
+  - Remove middleware that provided `requestId`, `correlationId`, or `logger`, and read `ctx.requestId` instead. To keep a caller-supplied ID, turn on `correlation` and read `ctx.correlationId`; it never replaces the request identity.
+  - Remove `x-request-id`, and the correlation header if you turn correlation on, from outcome and reject `headers`.
+  - Update log queries and alerts from `http.request` to `http.response.prepared`, and from `path` to `route`. `http.error` and `services.cleanup_failed` no longer carry error text; send request errors to an error tracker with `onRequestError` instead.
+  - Run `routa generate`, then `routa openapi breaking --update-baseline` once to accept the new response headers into `.routa/openapi-baseline.json`. `routa openapi breaking` reports no breaking change for them.
+  - A client that reads every response header should expect `x-request-id`.
+
+- ad2e6cd: Set `ROUTA_MODE` to `dev` or `start` in the server's environment, so `src/routa.ts` can tell `routa dev` from `routa start`, for example to load `pino-pretty` only in development, without a `NODE_ENV=` prefix in package scripts that Windows shells do not run. The logging guide shows that recipe with `pino-pretty` as a development dependency.
+- cc425f8: Read a shared outcome `const`. A route's `responses` and a middleware's `rejects` can name a `const` object, as `notFound` or `missing: notFound`, declared in the same file or exported from a project module imported through a relative path, so one `404` can serve every route. `routa check`, generated metadata, and OpenAPI read it like an outcome written in place, and its schema, headers, and cookies resolve in the file that declares it. An outcome imported from a package or tsconfig path alias reports `ROUTA_SCHEMA_UNSUPPORTED` naming the specifier, a default import names the import form and asks for a named import, one that names anything other than a `const` object, such as a `let`, names the outcome, and a status that is not a number literal names the outcome and the file that declares it.
+
+### Patch Changes
+
+- ad2e6cd: Stop with a clear message when Bun runs the CLI. `bun --bun run dev` failed inside TypeScript's native API with `undefined is not an object (evaluating 'stdout._handle.fd')`. Every command except `routa create` now stops with `Routa's CLI runs on Node.js 24 or later, and Bun 1.4.5 is running it.` and points to `bun run dev`, which starts the CLI under Node. The docs state that the CLI requires Node.js.
+- ad2e6cd: Print usage for `create-routa-ts --help` (and `-h`, and `routa create --help`) instead of creating `./routa-app` with defaults. An unknown option now fails with `Unknown option "<flag>".` before anything is written.
+- ad2e6cd: Read `z.enum()` values from a `const` array, such as `const eventTypes = ["created", "deleted"] as const`, declared in the same file or imported through a relative path. Only inline arrays were read before; any other argument still reports `ROUTA_SCHEMA_UNSUPPORTED`, and values imported from a package or path alias name that specifier and suggest declaring them in the project.
+- ad2e6cd: Read `.exactOptional()` and `z.exactOptional()` in contract schemas. Zod's answer to `exactOptionalPropertyTypes` reported `ROUTA_SCHEMA_UNSUPPORTED`; it now documents like `.optional()`, leaving the property out of `required`.
+- ad2e6cd: Say what changed in `routa openapi check` drift. `schema changed` now names the parts: `parameters`, `request body`, a response's headers by name with `added`, `removed`, or `changed`, and the rest of a response as `body`, such as `OPENAPI_DRIFT: GET /status schema changed: response 200 headers (x-request-id added)`. A status the baseline lacks now reads `response 422 added` instead of `response 422`.
+- ad2e6cd: Report Plug'n'Play installs instead of failing inside TypeScript. Routa runs TypeScript 7, which resolves packages only from `node_modules`, so a Plug'n'Play project failed `routa check`, `dev`, and `build` with errors such as `TS2688: Cannot find type definition file for 'node'`.
+
+  - `routa check`, `routa dev`, and `routa build` find a `.pnp.cjs` file at or above the project, before any directory with its own `node_modules`, and stop with `ROUTA_PNP_UNSUPPORTED` before running TypeScript.
+  - `create-routa-ts` writes `.yarnrc.yml` with `nodeLinker: node-modules` when Yarn 2 or later creates a standalone project, so Yarn installs into `node_modules`. Inside a workspace it leaves the linker to the workspace root.
+
+  Migration:
+
+  - In an existing Yarn 2+ project on Plug'n'Play, add `nodeLinker: node-modules` to `.yarnrc.yml` and reinstall. In a Yarn workspace, set it in the root `.yarnrc.yml`.
+
+- ad2e6cd: Make a taken port actionable. When the server cannot listen because the port is in use, `routa dev` and `routa start` print `Port 3000 on 127.0.0.1 is already in use. Stop the process using it, or set PORT to another port.` after `api.start_failed`, even with logging off. When the dev server exits by itself, `routa dev` now says so and that it restarts the server when a file changes, instead of watching silently with no server.
+- af28ca6: Read every route method Routa can see, and report the ones it cannot.
+
+  - A route file that imports `createRoute` under another name, such as `import { createRoute as defineRoute } from "@routa-ts/core"`, keeps its methods in `.routa/routes.gen.ts`, checks, and generated OpenAPI. Before, `routa check` and `routa generate` dropped those methods without a diagnostic.
+  - `routa check` and `routa generate` report the new `ROUTA_ROUTE_METHOD_UNRESOLVED` error for an HTTP method key whose value is not a `createRoute({ ... })` call from `@routa-ts/core`, such as a `createRoute` re-exported from the project's own module, instead of leaving the method out.
+  - `createRouteRoot` is recognized only when imported from `@routa-ts/core`, under any name or through a namespace import. A route file that calls one re-exported from another module now reports `ROUTA_ROUTE_CONFIG_UNRESOLVED`.
+  - When a route file repeats a method key as an explicit property, every check reads the last one, as the module does when it runs. Routa does not read spread properties in a route root, so a method a spread adds or overrides is not seen.
+
+  Migration:
+
+  - If you re-export `createRoute` or `createRouteRoot` from a module of your own, import them from `@routa-ts/core` in route files instead.
+
+- ad2e6cd: Name the outcome when a route or middleware reject refers to a shared constant, such as `responses: { notFound }`. `ROUTA_SCHEMA_UNSUPPORTED` now says `route outcome "notFound" refers to a value instead of an inline object` and suggests writing the outcome inline, instead of listing supported Zod constructs.
+- ad2e6cd: Stop the server when `routa start` receives SIGTERM or SIGINT. The CLI forwarded nothing to its runtime child, so `kill <pid>`, `docker stop`, and systemd exited the CLI and left the server listening. The CLI now forwards both signals to the runtime and exits as the runtime does: with its exit code, or `128` plus the signal number.
+- ad2e6cd: Name the package or tsconfig path alias behind schema and middleware diagnostics. A route schema imported from a workspace package, directly or through a `schemas.ts` re-export, now reports `ROUTA_SCHEMA_UNRESOLVED` with the package specifier and suggests declaring the schema in the project and checking it with `satisfies z.ZodType<T>`, instead of suggesting a relative import or reporting a missing `export const`. Middleware imported from a package reports `ROUTA_MIDDLEWARE_UNRESOLVED` with the specifier and suggests declaring the `createMiddleware` contract in the project. A new Monorepos guide shows where contracts live in a workspace.
+- ad2e6cd: Scaffold into a workspace as a workspace package. When the nearest directory above the new project with `pnpm-workspace.yaml` or a `package.json` with `workspaces` lists the project's folder in its package patterns, `create-routa-ts` leaves `.nvmrc`, `.vscode/`, and `.yarnrc.yml` to the workspace root, defaults to skipping `git init`, runs the install from the root, and prints the root's commands, such as `npm run dev -w services/api` or `pnpm --filter api dev`. A folder the patterns do not list gets a standalone project, as before.
+
+  `ROUTA_PROJECT_REQUIRED` now suggests the create command of the package manager that ran Routa, such as `npm create routa-ts@latest`, and `pnpm create routa-ts@latest` when no package manager ran it, and, run from a workspace root, names the Routa projects it finds below it.
+
+- Updated dependencies [c5e97ae]
+- Updated dependencies [ad2e6cd]
+- Updated dependencies [056f7c7]
+- Updated dependencies [bae0e43]
+- Updated dependencies [9ab59f2]
+- Updated dependencies [9392ae6]
+- Updated dependencies [fd5266a]
+- Updated dependencies [4b470f9]
+- Updated dependencies [ad2e6cd]
+- Updated dependencies [ad2e6cd]
+  - @routa-ts/core@0.7.0
+
 ## 0.6.0
 
 ### Minor Changes
