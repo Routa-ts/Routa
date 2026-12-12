@@ -62,3 +62,18 @@ it("diagnoses hidden and widened environments while allowing runtime tuning", ()
 	])
 		expect(codes(source)).not.toContain("ROUTA_ENV_CONFIG_UNRESOLVED");
 });
+
+it("explains how to narrow a spread when there is no environment loader", () => {
+	const check = configValidator();
+	const source = (tuning: string) => `import {createRouta, type RoutaConfig} from "@routa-ts/core";
+ ${tuning}
+ export default createRouta({...tuning()});`;
+	const diagnostic = (tuning: string) =>
+		check(source(tuning)).diagnostics.find((d) => d.code === "ROUTA_ENV_CONFIG_UNRESOLVED");
+	expect(
+		diagnostic("function tuning(): RoutaConfig { return {port:3000}; }")?.suggestion,
+	).toContain("narrow");
+	expect(
+		diagnostic("function tuning() { return {port:3000} satisfies RoutaConfig; }"),
+	).toBeUndefined();
+});

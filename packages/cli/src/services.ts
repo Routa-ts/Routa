@@ -1143,7 +1143,7 @@ export function applicationEnvironment(
 			file: hiding?.file ?? declaration?.file ?? configFile,
 			message: "Routa cannot infer a definite environment loader from the exported configuration.",
 			suggestion:
-				"Pass an explicit object to createRouta with a definite env loader after any spreads, or omit env. Use satisfies RoutaConfig to preserve the loader type.",
+				"Pass an explicit object to createRouta and put env after any spreads. Without a loader, omit env and narrow any spread whose type allows env. Use satisfies RoutaConfig on the returned object instead of a RoutaConfig annotation.",
 		});
 		return;
 	}
