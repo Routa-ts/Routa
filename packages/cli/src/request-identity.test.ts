@@ -1,20 +1,12 @@
-import {
-	existsSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
+import { configDiagnostics, configValidator, project } from "../test/project.js";
 import { run } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 const statusRoute = `import { createRoute, createRouteRoot } from "@routa-ts/core";
 import { z } from "zod";
@@ -495,6 +487,7 @@ export const owned = createRoute({
 
 describe("correlation config", () => {
 	it("LOG-AC-09 reads correlation from a literal, a const object, or not at all", () => {
+		const validate = configValidator({ "src/routes/status/route.ts": statusRoute });
 		for (const [members, prelude, header] of [
 			["\tcorrelation: true,", "", "x-correlation-id"],
 			['\tcorrelation: { header: "X-Trace-Ref" },', "", "x-trace-ref"],
@@ -508,19 +501,14 @@ describe("correlation config", () => {
 			["\tcorrelation: false,", "", undefined],
 			["", "", undefined],
 		] as const) {
-			const result = validateProject(
-				project({
-					"src/routa.ts": config(members, prelude),
-					"src/routes/status/route.ts": statusRoute,
-				}),
-				{ write: false },
-			);
+			const result = validate(config(members, prelude));
 			expect(result.diagnostics, members).toEqual([]);
 			expect(result.correlationHeader, members).toBe(header);
 		}
 	});
 
 	it("LOG-AC-09 rejects correlation config it cannot read, an invalid header, and conflicting headers", () => {
+		const check = configDiagnostics({ "src/routes/status/route.ts": statusRoute });
 		for (const [members, code, message] of [
 			[
 				'\tcorrelation: process.env.CORRELATION === "on",',
@@ -598,9 +586,7 @@ describe("correlation config", () => {
 				'The correlation header "WWW-Authenticate" in src/routa.ts names www-authenticate, which carries Routa\'s authentication challenges.',
 			],
 		] as const) {
-			expect(diagnostics({ "src/routa.ts": config(members) }), members).toEqual([
-				{ code, message },
-			]);
+			expect(check(config(members)), members).toEqual([{ code, message }]);
 		}
 	});
 
@@ -633,13 +619,14 @@ describe("correlation config", () => {
 			],
 		] as const;
 
+		const check = configDiagnostics({ "src/routes/status/route.ts": statusRoute });
 		for (const [header, message] of cases) {
-			expect(diagnostics({ "src/routa.ts": credentialConfig(header, sentinel) }), header).toEqual([
+			expect(check(credentialConfig(header, sentinel)), header).toEqual([
 				{ code: "ROUTA_CORRELATION_HEADER_CONFLICT", message },
 			]);
 		}
 
-		expect(diagnostics({ "src/routa.ts": credentialConfig("x-trace-ref", sentinel) })).toEqual([]);
+		expect(check(credentialConfig("x-trace-ref", sentinel))).toEqual([]);
 		expect(existsSync(sentinel)).toBe(false);
 	});
 
@@ -883,6 +870,7 @@ describe("correlation config", () => {
 				"The createRouta config in src/routa.ts has a spread, computed key, config argument, or default export whose type may hold correlation, so routa generate cannot read the correlation header.",
 		};
 
+		const check = configDiagnostics({ "src/routes/status/route.ts": statusRoute });
 		for (const routa of [
 			// The visible member comes first, so the spread decides correlation at runtime.
 			config(
@@ -914,7 +902,7 @@ describe("correlation config", () => {
 			),
 			`import type { RoutaConfig } from "@routa-ts/core";\ndeclare function load(): RoutaConfig;\nexport default load();\n`,
 		]) {
-			expect(diagnostics({ "src/routa.ts": routa }), routa).toEqual([unresolved]);
+			expect(check(routa), routa).toEqual([unresolved]);
 		}
 
 		// Behind an imported createRouta call, the value is reported where it is written.
@@ -1092,46 +1080,6 @@ type OpenApi = {
 		Record<string, { responses: Record<string, { headers?: Record<string, unknown> }> }>
 	>;
 };
-
-/** A Routa project whose TypeScript resolves `@routa-ts/core` to this checkout's source. */
-function project(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-identity-"));
-	mkdirSync(join(cwd, "node_modules/@routa-ts"), { recursive: true });
-	symlinkSync(join(repoRoot, "packages/core"), join(cwd, "node_modules/@routa-ts/core"), "dir");
-	symlinkSync(
-		join(repoRoot, "packages/core/node_modules/zod"),
-		join(cwd, "node_modules/zod"),
-		"dir",
-	);
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": JSON.stringify({
-			compilerOptions: {
-				target: "ES2022",
-				module: "NodeNext",
-				moduleResolution: "NodeNext",
-				strict: true,
-				skipLibCheck: true,
-				noEmit: true,
-				paths: {
-					"@routa-ts/core": [join(repoRoot, "packages/core/src/index.ts")],
-					"@routa-ts/core/hono": [join(repoRoot, "packages/core/src/hono.ts")],
-					"@routa-ts/core/testing": [join(repoRoot, "packages/core/src/testing.ts")],
-					zod: [join(repoRoot, "packages/core/node_modules/zod/index.d.ts")],
-				},
-			},
-			include: ["src/**/*.ts", ".routa/**/*.ts"],
-		}),
-		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
-}
 
 function diagnostics(files: Record<string, string>): Array<{ code: string; message: string }> {
 	return validateProject(

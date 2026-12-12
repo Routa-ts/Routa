@@ -1,8 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
+import { sourceProject as project } from "../test/project.js";
 import { run } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
@@ -1980,28 +1980,6 @@ export const ListProjectsQuery = z.object({
 		expect(drift.stderr).toContain("OPENAPI_DRIFT: GET /users schema changed");
 	});
 });
-
-/**
- * Creates a minimal Routa project in a temporary directory.
- */
-function project(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-schema-contracts-"));
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": "{}",
-		"src/routa.ts":
-			'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
-		".routa/.keep": "",
-		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
-}
 
 function schemasFile(body: string): string {
 	return `import { z } from "zod";\n\n${body}`;
