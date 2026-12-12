@@ -1,10 +1,10 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { createCookie } from "@routa-ts/core";
 import { describe, expect, it } from "vite-plus/test";
 import { expectNoLeak } from "@routa-ts/contract-rules/testing";
 import { z } from "zod";
+import { sourceProject as project } from "../test/project.js";
 import { run } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
@@ -51,74 +51,47 @@ const cookieFile = (...handles: string[]) =>
 	`import { createCookie } from "@routa-ts/core";\nimport { z } from "zod";\n\n${handles.join("\n")}`;
 
 describe("response cookie OpenAPI", () => {
-	it("documents declared cookies through one standard Set-Cookie header", () => {
+	it("documents Set-Cookie once and marks it required only for required handles", () => {
+		const imports = 'import { session, theme } from "../../cookies";';
 		const cwd = project({
 			"src/cookies.ts": cookieFile(session, theme),
 			"src/routes/items/route.ts": route(
 				"/items",
 				"ok: { status: 200, schema: z.object({ id: z.string() }), cookies: [session, theme] }",
-				{ imports: 'import { session, theme } from "../../cookies";' },
+				{ imports },
 			),
-		});
-
-		const document = generateOpenApi(cwd);
-		const response = responseOf(document, "/items", "get", 200);
-
-		expect(diagnosticsOf(document)).toEqual([]);
-		expect(response.headers).toEqual({
-			"Set-Cookie": {
-				description:
-					'Routa sends each declared cookie as its own repeated Set-Cookie field, never as one comma-joined value. This response may set or clear: "session" (HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age=3600); "theme" (SameSite=Strict, Domain=example.com, Path=/app, Expires=2030-01-01T00:00:00Z).',
-				schema: { type: "string" },
-			},
-			...identity,
-		});
-		expect(JSON.stringify(document)).not.toMatch(/x-routa/);
-	});
-
-	it("marks Set-Cookie required and names required cookies without values", () => {
-		const cwd = project({
-			"src/cookies.ts": cookieFile(session, theme),
-			"src/routes/items/route.ts": route(
-				"/items",
+			"src/routes/optional/route.ts": route(
+				"/optional",
+				"ok: { status: 200, cookies: [session, theme] }",
+				{ imports },
+			),
+			"src/routes/required/route.ts": route(
+				"/required",
 				"ok: { status: 200, cookies: [{ handle: session, required: true }, theme] }",
-				{ imports: 'import { session, theme } from "../../cookies";' },
+				{ imports },
 			),
+			"src/routes/plain/route.ts": route("/plain", "ok: { status: 200 }"),
 		});
 
 		const document = generateOpenApi(cwd);
+		const headers = (path: string) => responseOf(document, path, "get", 200).headers;
+		const description =
+			'Routa sends each declared cookie as its own repeated Set-Cookie field, never as one comma-joined value. This response may set or clear: "session" (HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age=3600); "theme" (SameSite=Strict, Domain=example.com, Path=/app, Expires=2030-01-01T00:00:00Z).';
+		const optional = { ...identity, "Set-Cookie": { description, schema: { type: "string" } } };
 
 		expect(diagnosticsOf(document)).toEqual([]);
-		expect(responseOf(document, "/items", "get", 200).headers).toEqual({
+		expect(headers("/plain")).toStrictEqual(identity);
+		expect(headers("/items")).toStrictEqual(optional);
+		expect(headers("/optional")).toStrictEqual(optional);
+		expect(headers("/required")).toStrictEqual({
+			...identity,
 			"Set-Cookie": {
-				description:
-					'Routa sends each declared cookie as its own repeated Set-Cookie field, never as one comma-joined value. This response may set or clear: "session" (HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age=3600); "theme" (SameSite=Strict, Domain=example.com, Path=/app, Expires=2030-01-01T00:00:00Z). It always sets or clears: "session".',
+				description: `${description} It always sets or clears: "session".`,
 				required: true,
 				schema: { type: "string" },
 			},
-			...identity,
 		});
 		expect(JSON.stringify(document)).not.toMatch(/x-routa/);
-	});
-
-	it("keeps Set-Cookie optional when every declared cookie is a bare handle", () => {
-		const cwd = project({
-			"src/cookies.ts": cookieFile(session, theme),
-			"src/routes/items/route.ts": route(
-				"/items",
-				"ok: { status: 200, cookies: [session, theme] }",
-				{
-					imports: 'import { session, theme } from "../../cookies";',
-				},
-			),
-		});
-
-		const header = (responseOf(generateOpenApi(cwd), "/items", "get", 200).headers as Json)[
-			"Set-Cookie"
-		] as Json;
-
-		expect(header).not.toHaveProperty("required");
-		expect(String(header.description)).not.toContain("always sets");
 	});
 
 	it("documents cookies on bodyless outcomes next to declared headers", () => {
@@ -163,14 +136,6 @@ describe("response cookie OpenAPI", () => {
 
 		expectNoLeak(text, "s3cr3t-marker");
 		expect(text).toContain('"Set-Cookie"');
-	});
-
-	it("omits Set-Cookie when an outcome declares no cookies", () => {
-		const cwd = project({
-			"src/routes/items/route.ts": route("/items", "ok: { status: 200 }"),
-		});
-
-		expect(responseOf(generateOpenApi(cwd), "/items", "get", 200).headers).toEqual(identity);
 	});
 
 	it("detects drift when a documented cookie is added or removed", async () => {
@@ -301,9 +266,10 @@ describe("required response cookie declarations", () => {
 });
 
 describe("response cookie drift", () => {
-	const drifted = async (change: (cookies: string) => string) => {
+	it("detects changes to a cookie while the Set-Cookie header stays present", async () => {
+		const original = cookieFile(session, theme);
 		const cwd = project({
-			"src/cookies.ts": cookieFile(session, theme),
+			"src/cookies.ts": original,
 			"src/routes/items/route.ts": route("/items", "ok: { status: 200, cookies: [session] }", {
 				imports: 'import { session, theme } from "../../cookies";',
 			}),
@@ -312,16 +278,8 @@ describe("response cookie drift", () => {
 			join(cwd, ".routa/openapi-baseline.json"),
 			JSON.stringify(generateOpenApi(cwd), null, "\t"),
 		);
-		writeFileSync(join(cwd, "src/cookies.ts"), change(cookieFile(session, theme)));
+		expect(await run(["openapi", "check"], { cwd })).toMatchObject({ code: 0 });
 
-		return run(["openapi", "check"], { cwd });
-	};
-
-	it("reports no drift when nothing changed", async () => {
-		expect(await drifted((cookies) => cookies)).toMatchObject({ code: 0 });
-	});
-
-	it("detects changes to a cookie while the Set-Cookie header stays present", async () => {
 		for (const [label, from, to] of [
 			["httpOnly", "httpOnly: true", "httpOnly: false"],
 			["secure", 'secure: true,\n\tsameSite: "lax"', 'secure: false,\n\tsameSite: "lax"'],
@@ -330,10 +288,9 @@ describe("response cookie drift", () => {
 			["scope", 'path: "/",\n\tmaxAge', 'path: "/x",\n\tmaxAge'],
 			["lifetime", "maxAge: 3600", "maxAge: 7200"],
 		] as const) {
-			const check = await drifted((cookies) => {
-				expect(cookies, label).toContain(from);
-				return cookies.replace(from, to);
-			});
+			expect(original, label).toContain(from);
+			writeFileSync(join(cwd, "src/cookies.ts"), original.replace(from, to));
+			const check = await run(["openapi", "check"], { cwd });
 
 			expect(check.code, label).toBe(1);
 			expect(check.stderr, label).toContain("OPENAPI_DRIFT: GET /items schema changed");
@@ -970,31 +927,43 @@ describe("response cookie rule parity", () => {
 		{ name: "defaulted value", overrides: { schema: 'z.string().default("x")' }, accepted: false },
 	];
 
-	for (const item of cases) {
-		it(`${item.name}: createCookie and routa check agree`, () => {
+	it("checks each declaration against the same rules as createCookie", () => {
+		const files: Record<string, string> = {};
+		cases.forEach((item, index) => {
 			const properties = Object.entries({ ...complete, ...item.overrides })
 				.map(([key, value]) => `${key}: ${value}`)
 				.join(", ");
-			const cwd = project({
-				"src/cookies.ts": cookieFile(`export const cookie = createCookie({ ${properties} });`),
-				"src/routes/items/route.ts": route("/items", "ok: { status: 200, cookies: [cookie] }", {
-					imports: 'import { cookie } from "../../cookies";',
-				}),
-			});
-			const checked = validateProject(cwd, { write: false }).diagnostics.length === 0;
-			const created = (() => {
-				try {
-					createCookie(runtimeConfig(item.overrides, base) as never);
-					return true;
-				} catch {
-					return false;
-				}
-			})();
-
-			expect(checked, "routa check").toBe(item.accepted);
-			expect(created, "createCookie").toBe(item.accepted);
+			files[`src/cookies/case${index}.ts`] = cookieFile(
+				`export const cookie = createCookie({ ${properties} });`,
+			);
+			files[`src/routes/case${index}/route.ts`] = route(
+				`/case${index}`,
+				"ok: { status: 200, cookies: [cookie] }",
+				{
+					imports: `import { cookie } from "../../cookies/case${index}";`,
+				},
+			);
 		});
-	}
+
+		const { diagnostics, routes } = validateProject(project(files), { write: false });
+		expect(routes).toHaveLength(cases.length);
+		const rejected = new Set(diagnostics.map(({ file }) => file));
+		cases.forEach((item, index) => {
+			const file = `src/cookies/case${index}.ts`;
+			expect.soft(!rejected.has(file), `${item.name}: routa check`).toBe(item.accepted);
+			rejected.delete(file);
+
+			const config = runtimeConfig(item.overrides, base);
+			let created = true;
+			try {
+				createCookie(config as never);
+			} catch {
+				created = false;
+			}
+			expect.soft(created, `${item.name}: createCookie`).toBe(item.accepted);
+		});
+		expect(rejected, "unexpected diagnostics outside the cookie declarations").toEqual(new Set());
+	});
 });
 
 function runtimeConfig(overrides: Record<string, string>, base: Record<string, unknown>) {
@@ -1014,25 +983,6 @@ function setCookieOf(cwd: string): string {
 	return String(
 		((response.headers as Json | undefined)?.["Set-Cookie"] as Json | undefined)?.description,
 	);
-}
-
-function project(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-response-cookies-"));
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": "{}",
-		"src/routa.ts":
-			'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
-		".routa/.keep": "",
-		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
 }
 
 function route(path: string, responses: string, options: { imports?: string } = {}): string {

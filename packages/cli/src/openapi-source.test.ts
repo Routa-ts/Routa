@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
+import { sourceProject as project } from "../test/project.js";
 import { run } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
@@ -420,26 +420,4 @@ function writeBaseline(cwd: string, document: unknown): void {
 
 function readBaseline(cwd: string): Json {
 	return JSON.parse(readFileSync(join(cwd, ".routa/openapi-baseline.json"), "utf8")) as Json;
-}
-
-/**
- * Creates a minimal Routa project in a temporary directory.
- */
-function project(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-openapi-source-"));
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": "{}",
-		"src/routa.ts":
-			'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
-		".routa/.keep": "",
-		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
 }

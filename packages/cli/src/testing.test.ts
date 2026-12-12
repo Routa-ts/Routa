@@ -1,11 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { beforeAll, beforeEach, describe, expect, it } from "vite-plus/test";
+import { project } from "../test/project.js";
 import { run } from "./index.js";
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 type TestApp = {
 	request: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
@@ -225,7 +223,7 @@ export async function typeChecks() {
 
 /** A project with application services, filesystem middleware, and request-scoped services. */
 function scopedProject(files: Record<string, string> = {}): string {
-	return testingProject({
+	return project({
 		"src/services.ts": clockServices,
 		"src/routa.ts": productionConfig,
 		"src/routes/middleware.ts": requestMiddleware,
@@ -240,7 +238,7 @@ function scopedProject(files: Record<string, string> = {}): string {
 
 describe("generated test applications", () => {
 	it("replaces the application services factory with the shorthand form", async () => {
-		const cwd = testingProject({
+		const cwd = project({
 			"src/services.ts": clockServices,
 			"src/routa.ts": productionConfig,
 			"src/routes/time/route.ts": timeRoute,
@@ -272,7 +270,7 @@ describe("generated test applications", () => {
 	}, 30_000);
 
 	it("keeps the previous route table when writing the testing module fails", async () => {
-		const cwd = testingProject({
+		const cwd = project({
 			"src/services.ts": clockServices,
 			"src/routa.ts": productionConfig,
 			"src/routes/time/route.ts": timeRoute,
@@ -589,44 +587,4 @@ function expectPassed(result: {
 	}
 
 	expect(result.code).toBe(0);
-}
-
-/** A Routa project whose TypeScript resolves `@routa-ts/core` to this checkout's source. */
-function testingProject(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-testing-"));
-	mkdirSync(join(cwd, "node_modules/@routa-ts"), { recursive: true });
-	symlinkSync(join(repoRoot, "packages/core"), join(cwd, "node_modules/@routa-ts/core"), "dir");
-	symlinkSync(
-		join(repoRoot, "packages/core/node_modules/zod"),
-		join(cwd, "node_modules/zod"),
-		"dir",
-	);
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": JSON.stringify({
-			compilerOptions: {
-				target: "ES2022",
-				module: "NodeNext",
-				moduleResolution: "NodeNext",
-				strict: true,
-				skipLibCheck: true,
-				noEmit: true,
-				paths: {
-					"@routa-ts/core": [join(repoRoot, "packages/core/src/index.ts")],
-					"@routa-ts/core/hono": [join(repoRoot, "packages/core/src/hono.ts")],
-					"@routa-ts/core/testing": [join(repoRoot, "packages/core/src/testing.ts")],
-					zod: [join(repoRoot, "packages/core/node_modules/zod/index.d.ts")],
-				},
-			},
-			include: ["src/**/*.ts", "test/**/*.ts", ".routa/**/*.ts"],
-		}),
-		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
 }

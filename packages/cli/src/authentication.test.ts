@@ -1,14 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vite-plus/test";
+import { configDiagnostics, project } from "../test/project.js";
 import { run } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
 import { createProjectApplication } from "./runtime.js";
-
-const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 /** The header Routa documents on every response. */
 const identity = {
@@ -594,8 +592,9 @@ describe("authentication diagnostics", () => {
 			],
 		];
 
+		const check = configDiagnostics();
 		for (const [authentication, code, message, prelude] of cases) {
-			expect(diagnostics({ "src/routa.ts": configWith(authentication, prelude) })).toEqual([
+			expect(check(configWith(authentication, prelude)), authentication).toEqual([
 				{ code, message },
 			]);
 		}
@@ -1417,10 +1416,9 @@ describe("session-cookie and API-key diagnostics", () => {
 			],
 		];
 
+		const check = configDiagnostics();
 		for (const [schemes, code, message] of cases) {
-			expect(diagnostics({ "src/routa.ts": config(schemes) }), schemes).toEqual([
-				{ code, message },
-			]);
+			expect(check(config(schemes)), schemes).toEqual([{ code, message }]);
 		}
 	});
 
@@ -1458,10 +1456,9 @@ describe("session-cookie and API-key diagnostics", () => {
 			],
 		];
 
+		const check = configDiagnostics();
 		for (const [options, code, message] of cases) {
-			expect(diagnostics({ "src/routa.ts": config(two, options) }), options).toEqual([
-				{ code, message },
-			]);
+			expect(check(config(two, options)), options).toEqual([{ code, message }]);
 		}
 	});
 
@@ -2741,18 +2738,19 @@ describe("custom credential scheme diagnostics", () => {
 			],
 		];
 
+		const check = configDiagnostics();
 		for (const [schemes, message] of cases) {
-			expect(diagnostics({ "src/routa.ts": config(schemes) }), schemes).toEqual([
+			expect(check(config(schemes)), schemes).toEqual([
 				{ code: "ROUTA_AUTH_TRANSPORT_OVERLAP", message },
 			]);
 		}
 
 		expect(
-			diagnostics({
-				"src/routa.ts": config(
+			check(
+				config(
 					`a: ${token}, b: ${header("authorization", "Basic")}, c: ${header("x-a")}, d: ${cookie("sid")}`,
 				),
-			}),
+			),
 		).toEqual([]);
 	});
 
@@ -2866,14 +2864,15 @@ describe("custom credential scheme diagnostics", () => {
 			],
 		];
 
+		const check = configDiagnostics();
 		for (const [options, code, message] of cases) {
 			expect(
-				diagnostics({
-					"src/routa.ts": config(`a: ${scheme(options)}`).replace(
+				check(
+					config(`a: ${scheme(options)}`).replace(
 						"const reject",
 						'declare const signed: { header: string };\ndeclare const name: string;\ndeclare const authScheme: string;\ndeclare const security: { type: "mutualTLS" };\ndeclare const headerName: string;\nconst reject',
 					),
-				}),
+				),
 				options,
 			).toEqual([{ code, message }]);
 		}
@@ -2888,44 +2887,4 @@ function expectPassed(result: {
 	if (result.code !== 0 || result.stderr) {
 		throw new Error(`routa check failed:\n${result.stdout ?? ""}${result.stderr ?? ""}`);
 	}
-}
-
-/** A Routa project whose TypeScript resolves `@routa-ts/core` to this checkout's source. */
-function project(files: Record<string, string>): string {
-	const cwd = mkdtempSync(join(tmpdir(), "routa-authentication-"));
-	mkdirSync(join(cwd, "node_modules/@routa-ts"), { recursive: true });
-	symlinkSync(join(repoRoot, "packages/core"), join(cwd, "node_modules/@routa-ts/core"), "dir");
-	symlinkSync(
-		join(repoRoot, "packages/core/node_modules/zod"),
-		join(cwd, "node_modules/zod"),
-		"dir",
-	);
-	const allFiles: Record<string, string> = {
-		"package.json": JSON.stringify({ type: "module" }),
-		"tsconfig.json": JSON.stringify({
-			compilerOptions: {
-				target: "ES2022",
-				module: "NodeNext",
-				moduleResolution: "NodeNext",
-				strict: true,
-				skipLibCheck: true,
-				noEmit: true,
-				paths: {
-					"@routa-ts/core": [join(repoRoot, "packages/core/src/index.ts")],
-					"@routa-ts/core/hono": [join(repoRoot, "packages/core/src/hono.ts")],
-					"@routa-ts/core/testing": [join(repoRoot, "packages/core/src/testing.ts")],
-					zod: [join(repoRoot, "packages/core/node_modules/zod/index.d.ts")],
-				},
-			},
-			include: ["src/**/*.ts", ".routa/**/*.ts"],
-		}),
-		...files,
-	};
-
-	for (const [file, content] of Object.entries(allFiles)) {
-		mkdirSync(dirname(join(cwd, file)), { recursive: true });
-		writeFileSync(join(cwd, file), content);
-	}
-
-	return cwd;
 }
