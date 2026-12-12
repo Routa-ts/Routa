@@ -24,6 +24,6 @@ overrides:
   "@emnapi/runtime": 1.11.3
   vitest@*: "catalog:"
 catalog:
-  vitest: 5.1.1
-  vite-plus: 1.8.0
-  "@vitest/coverage-v8": 5.1.1
+  vitest: 5.1.2
+  vite-plus: 1.9.0
+  "@vitest/coverage-v8": 5.1.2
