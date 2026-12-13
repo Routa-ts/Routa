@@ -658,19 +658,29 @@ it("explains how to break circular application service inference", async () => {
 	expect(check.stderr).toContain("ROUTA_ENV_LOADER_REQUIRED");
 });
 
-it("references named package loaders independently of application services", async () => {
+it.each([
+	['import { load as loadEnv } from "envpkg";', 'typeof import("envpkg")["load"]'],
+	[
+		'import { "load-env" as loadEnv } from "./env.js";',
+		'typeof import("../src/env.js")["load-env"]',
+	],
+	[
+		'const loadEnv = () => ({count:1}); export { loadEnv as "load-env" };',
+		'typeof import("../src/routa.js")["load-env"]',
+	],
+])("references the named loader independently of services for %s", async (loader, reference) => {
 	const cwd = project({
 		"src/services.ts": clockServices,
 		"src/routa.ts":
-			'import { load as loadEnv } from "envpkg";\n'
+			loader
+			+ "\n"
 			+ productionConfig
 				.replace("logger: false", "env: loadEnv, logger: false")
 				.replace("({ onCleanup }) => {", "({ onCleanup, env }) => { const n: number = env.count;"),
 		"src/routes/time/route.ts": timeRoute,
 		"src/provider.d.ts": 'declare module "envpkg" { export function load(): { count: number }; }',
+		"src/env.ts": 'const load = () => ({count:1}); export {load as "load-env"};',
 	});
 	expectPassed(await run(["check"], { cwd }));
-	expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(
-		'typeof import("envpkg")["load"]',
-	);
+	expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(reference);
 });

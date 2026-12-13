@@ -931,8 +931,16 @@ function contractMembers(declaration: ContractDeclaration): {
 export function contractTypeReference(
 	services: Pick<ServiceContractMetadata, "file" | "name">,
 ): string {
-	const file = services.file.split(sep).join("/").replace(/\.ts$/, ".js");
-	return `import(${JSON.stringify(`../${file}`)}).${services.name}`;
+	return `import(${JSON.stringify(generatedSpecifier(services.file))}).${services.name}`;
+}
+
+function generatedSpecifier(file: string): string {
+	return "../" + file.split(sep).join("/").replace(/\.ts$/, ".js");
+}
+
+/** Loader exports can be string literals that aren't valid property identifiers. */
+function loaderReference(specifier: string, name: string): string {
+	return `typeof import(${JSON.stringify(specifier)})[${JSON.stringify(name)}]`;
 }
 
 /** One middleware that requires services, where it runs in a route's chains. */
@@ -1174,15 +1182,16 @@ function namedEnvironmentLoader(
 	if (ts.isIdentifier(value)) {
 		const source = parseTypeScriptFile(join(cwd, file), parser);
 		const imported = namedImportMap(cwd, file, source).get(value.text);
-		if (imported && imported.name !== "default") return "typeof " + contractTypeReference(imported);
+		if (imported && imported.name !== "default")
+			return loaderReference(generatedSpecifier(imported.file), imported.name);
 		const binding = namedImports(source).find((item) => item.local === value.text);
 		if (binding && binding.imported !== "default" && isPackageSpecifier(binding.specifier)) {
-			return `typeof import(${JSON.stringify(binding.specifier)})[${JSON.stringify(binding.imported)}]`;
+			return loaderReference(binding.specifier, binding.imported);
 		}
 		const local = moduleExports(cwd, file, source, parser).find(
 			(item) => item.file === file && item.name === value.text,
 		);
-		if (local) return "typeof " + contractTypeReference({ file, name: local.exportedName });
+		if (local) return loaderReference(generatedSpecifier(file), local.exportedName);
 	}
 	diagnostics.push({
 		code: "ROUTA_ENV_LOADER_REQUIRED",
@@ -1191,7 +1200,7 @@ function namedEnvironmentLoader(
 		message:
 			"Application services need a named, exported environment loader to avoid circular type inference.",
 		suggestion:
-			'Use a named export such as import { loadEnv } from "./env.js" and set env: loadEnv. Inline callbacks, default imports and namespace access are unsupported with application services.',
+			'Use a named export such as import { loadEnv } from "./env.js" and set env: loadEnv. Inline callbacks, unexported local loaders, default imports and namespace access are unsupported with application services.',
 	});
 	return;
 }
