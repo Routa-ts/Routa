@@ -1159,6 +1159,16 @@ export function applicationEnvironment(
 	}
 	if (!declaration) return;
 	if (!application) return 'typeof import("../src/routa.js").default.env';
+	return namedEnvironmentLoader(cwd, parser, declaration, diagnostics);
+}
+
+/** Reference the loader independently of the application services it configures. */
+function namedEnvironmentLoader(
+	cwd: string,
+	parser: ts.SourceFileParser,
+	declaration: NonNullable<ConfigMember["declaration"]>,
+	diagnostics: Diagnostic[],
+): string | undefined {
 	const { file, node } = declaration;
 	const value = ts.isExpression(node) ? unwrapExpression(node) : node;
 	if (ts.isIdentifier(value)) {
