@@ -3,13 +3,8 @@
 	// Routa loads `src/routa.ts` and every file under `src/routes` by convention, so no
 	// import reaches them.
 	"dynamicallyLoaded": ["examples/**/src/routa.ts", "examples/**/src/routes/**/*.ts"],
-	// Maintainers run the first two by hand; CONTRIBUTING.md documents them. Pack check runs the
-	// last with Node.
-	"entry": [
-		"scripts/benchmark-tooling.mjs",
-		"scripts/check-tooling-cache.mjs",
-		"scripts/pack-check/fixtures/compiled-test-app-check.mjs",
-	],
+	// Maintainers run these by hand; CONTRIBUTING.md documents them.
+	"entry": ["scripts/benchmark-tooling.mjs", "scripts/check-tooling-cache.mjs"],
 	// The generated `.routa` graphs only list file paths, so nothing in them needs analysis. Pack
 	// check copies its fixture projects into scaffolded consumers, so nothing in the repository
 	// imports them.

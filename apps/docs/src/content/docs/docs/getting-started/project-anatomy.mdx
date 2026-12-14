@@ -33,7 +33,7 @@ checks, the runtime, and CI agree on the contract without re-deriving it.
 - openapi.yaml
 - package.json
 - tsconfig.json
-- vitest.config.ts
+- tsconfig.build.json
 - .oxfmtrc.json
 - .oxlintrc.json
 </FileTree>
@@ -87,10 +87,11 @@ The accepted OpenAPI contract. `routa openapi check` compares the current genera
 document against it to detect drift, and `routa openapi breaking` uses it to detect
 removed operations and newly required inputs.
 
-### `vitest.config.ts`
+### `tsconfig.build.json`
 
-Test runner configuration. `routa build` compiles test files into `dist/` along with the
-rest of `src/`, so the config excludes `dist/` and each test runs once from source.
+The configuration `routa build` compiles with. It extends `tsconfig.json` and leaves out
+test files and `.routa/testing.gen.ts`, so `dist/` holds only the code your application
+runs. `routa check` and your editor use `tsconfig.json`, which still type-checks the tests.
 
 ### `openapi.yaml`
 

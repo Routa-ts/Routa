@@ -134,7 +134,11 @@ export function runProjectBuild(cwd = process.cwd()): {
 		};
 	}
 
-	const build = runTypeScript(cwd, ["-p", "tsconfig.json"]);
+	// tsconfig.build.json, when the project has one, keeps tests and test helpers out of dist/.
+	const config = existsSync(join(cwd, "tsconfig.build.json"))
+		? "tsconfig.build.json"
+		: "tsconfig.json";
+	const build = runTypeScript(cwd, ["-p", config]);
 
 	if (build.code !== 0) {
 		return build;

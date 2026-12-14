@@ -217,6 +217,31 @@ describe("routa cli", () => {
 		expect(existsSync(join(cwd, "dist"))).toBe(false);
 	});
 
+	it("builds with tsconfig.build.json when the project has one", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-build-config-"));
+		createTypeScriptProject(cwd);
+		const tsconfig = JSON.parse(readFileSync(join(cwd, "tsconfig.json"), "utf8"));
+		tsconfig.compilerOptions.rootDir = ".";
+		tsconfig.compilerOptions.outDir = "dist";
+		delete tsconfig.compilerOptions.paths;
+		writeFileSync(join(cwd, "tsconfig.json"), JSON.stringify(tsconfig));
+		writeFileSync(join(cwd, "src/routa.test.ts"), "export const tested = true;\n");
+		const emitted = () =>
+			["dist/src/routa.js", "dist/src/routa.test.js"].filter((file) => existsSync(join(cwd, file)));
+
+		expect((await run(["build"], { cwd })).code).toBe(0);
+		expect(emitted()).toEqual(["dist/src/routa.js", "dist/src/routa.test.js"]);
+
+		rmSync(join(cwd, "dist"), { recursive: true });
+		writeFileSync(
+			join(cwd, "tsconfig.build.json"),
+			JSON.stringify({ extends: "./tsconfig.json", exclude: ["**/*.test.ts"] }),
+		);
+
+		expect((await run(["build"], { cwd })).code).toBe(0);
+		expect(emitted()).toEqual(["dist/src/routa.js"]);
+	});
+
 	it("checks a project with its own node_modules below an unrelated Plug'n'Play file", async () => {
 		const root = mkdtempSync(join(tmpdir(), "routa-independent-under-pnp-"));
 		const cwd = join(root, "api");

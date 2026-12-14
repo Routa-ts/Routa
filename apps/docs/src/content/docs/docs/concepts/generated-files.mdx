@@ -104,8 +104,8 @@ for how to use it. The file also exports two types:
 The file lists every module the application loads, `src/routa.ts`, each route file, and
 each filesystem middleware file, as a lazy `import()`. Importing it runs none of your code
 and no factory; `createTestApp` loads the modules when you call it. Every project gets this
-file, with or without services. It imports `@routa-ts/core/testing`, and `routa build`
-compiles it to `dist/.routa/testing.gen.js` with the rest of `.routa/`.
+file, with or without services. It imports `@routa-ts/core/testing`. Tests import it from
+source, and the scaffolded `tsconfig.build.json` keeps it out of `dist/`.
 
 ### `.routa/manifest.json`
 

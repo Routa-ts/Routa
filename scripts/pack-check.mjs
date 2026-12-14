@@ -156,9 +156,8 @@ for (const [zodVersion, label] of zodVersions) {
 	}
 
 	run("vp", ["exec", "routa", "build"], appDir);
-	run(process.execPath, [join(fixtures, "compiled-test-app-check.mjs")], appDir);
+	expectApplicationCodeOnly(appDir);
 	run("vp", ["run", "test"], appDir);
-	expectSourceTestsOnly(appDir);
 	run("vp", ["exec", "routa", "openapi", "check"], appDir);
 	// The starter has no response headers or cookies, so prove them through the packed
 	// packages with one more route after the starter's own checks: a declared header, a
@@ -179,8 +178,8 @@ const noOpenApiDir = scaffoldConsumer("app-no-openapi", ["--no-openapi"]);
 run("vp", ["run", "lint"], noOpenApiDir);
 run("vp", ["exec", "routa", "check"], noOpenApiDir);
 run("vp", ["exec", "routa", "build"], noOpenApiDir);
+expectApplicationCodeOnly(noOpenApiDir);
 run("vp", ["run", "test"], noOpenApiDir);
-expectSourceTestsOnly(noOpenApiDir);
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
 // after scaffolding, then routa check (including tsc on the narrowed ctx.auth) and routa start
@@ -752,18 +751,16 @@ function freePort() {
 }
 
 /**
- * Fails unless Vitest, after `routa build`, discovers only source test files. `routa build`
- * compiles tests into `dist/`, which the scaffolded `vitest.config.ts` excludes.
+ * Fails when `routa build` compiled test code into `dist/`. The scaffolded `tsconfig.build.json`
+ * leaves out test files and the generated test application module.
  */
-function expectSourceTestsOnly(appDir) {
-	const files = run("vp", ["exec", "vitest", "list", "--filesOnly"], appDir)
-		.split("\n")
-		.filter((line) => line.trim() !== "");
+function expectApplicationCodeOnly(appDir) {
+	const testOutput = readdirSync(join(appDir, "dist"), { recursive: true })
+		.map(String)
+		.filter((file) => /\.(test|spec)\.js$|testing\.gen\.js$/.test(file));
 
-	if (files.length === 0 || files.some((file) => !file.startsWith("src/"))) {
-		throw new Error(
-			`Vitest must discover only source tests after routa build:\n${files.join("\n")}`,
-		);
+	if (testOutput.length > 0) {
+		throw new Error(`routa build compiled test code into dist/: ${testOutput.join(", ")}`);
 	}
 }
 

@@ -72,7 +72,7 @@ export function createProject(
 		],
 		["src/routa.ts", routaSource()],
 		["tsconfig.json", tsconfigJson()],
-		["vitest.config.ts", vitestConfig()],
+		["tsconfig.build.json", tsconfigBuildJson()],
 		["src/routes/status/route.ts", statusRoute],
 		["src/routes/status/schemas.ts", statusSchemas],
 		["src/routes/status/route.test.ts", statusRouteTestSource()],
@@ -423,21 +423,18 @@ function tsconfigJson(): string {
 }
 
 /**
- * Returns the Vitest configuration for a Routa project.
+ * Returns the build configuration `routa build` compiles with: the project's TypeScript
+ * configuration without test files and the generated test application module, so `dist/` holds
+ * only the code the application runs. `routa check` and editors keep using `tsconfig.json`, which
+ * still type-checks the tests.
  *
- * `routa build` compiles test files into `dist/` with the rest of `src/`, and Vitest's default
- * exclusions do not cover `dist/`, so without this each test would run twice after a build.
- *
- * @returns The contents of `vitest.config.ts`.
+ * @returns The contents of `tsconfig.build.json`.
  */
-function vitestConfig(): string {
-	return `import { configDefaults, defineConfig } from "vitest/config";
-
-export default defineConfig({
-\ttest: {
-\t\texclude: [...configDefaults.exclude, "dist/**"],
-\t},
-});
+function tsconfigBuildJson(): string {
+	return `{
+\t"extends": "./tsconfig.json",
+\t"exclude": ["**/*.test.ts", "**/*.spec.ts", ".routa/testing.gen.ts"]
+}
 `;
 }
 

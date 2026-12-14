@@ -91,17 +91,15 @@ into an existing project. For a new project, the scaffolder installs everything 
    }
    ```
 
-6. Exclude build output from test discovery. `routa build` compiles test files into `dist/`,
-   and Vitest would otherwise run each test a second time from there.
+6. Keep tests out of the build. `routa build` compiles with `tsconfig.build.json` when it
+   exists, so `dist/` gets only the code your application runs. Without it, `routa build`
+   compiles everything `tsconfig.json` includes, tests too.
 
-   ```ts title="vitest.config.ts"
-   import { configDefaults, defineConfig } from "vitest/config";
-
-   export default defineConfig({
-   	test: {
-   		exclude: [...configDefaults.exclude, "dist/**"],
-   	},
-   });
+   ```json title="tsconfig.build.json"
+   {
+   	"extends": "./tsconfig.json",
+   	"exclude": ["**/*.test.ts", "**/*.spec.ts", ".routa/testing.gen.ts"]
+   }
    ```
 
 </Steps>
