@@ -233,7 +233,8 @@ Middleware:
 | `--format` | `markdown`, `json` | `markdown` |
 
 Both `--format json` and `--format=json` are accepted. An unrecognized value exits `1`
-with `Invalid routes format. Use --format json or --format markdown.`
+with `Invalid routes format. Use --format json or --format markdown.`, and a missing value,
+including an option where the value belongs, exits `1` with `--format needs a value.`
 
 ## `routa openapi check`
 

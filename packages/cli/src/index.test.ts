@@ -1886,9 +1886,17 @@ export default createRouteRoot("/status")({
 			"Did you mean routa routes --format?",
 		);
 		// An option after --format is not its value.
-		expect((await run(["routes", "--format", "json", "--format", "--bogus"], { cwd })).stderr).toBe(
-			"Error: routa routes does not accept --bogus.\n\nUsage: routa routes [--format json|markdown]\n",
+		const missingFormat = {
+			code: 1,
+			stderr: "Error: --format needs a value.\n\nUsage: routa routes [--format json|markdown]\n",
+		};
+		expect(await run(["routes", "--format", "json", "--format", "--bogus"], { cwd })).toEqual(
+			missingFormat,
 		);
+		expect(await run(["routes", "--format", "json", "--format", "--format=json"], { cwd })).toEqual(
+			missingFormat,
+		);
+		expect(await run(["routes", "--format"], { cwd })).toEqual(missingFormat);
 		expect(existsSync(join(cwd, ".routa"))).toBe(false);
 	});
 

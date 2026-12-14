@@ -86,6 +86,11 @@ function rejectedOptions(argv: readonly string[], ui: Ui): CommandResult | undef
 		return { code: 0, stdout: helpText(ui) };
 	}
 
+	const usageError = (message: string): CommandResult => ({
+		code: 1,
+		stderr: `${ui.error("Error:")} ${message}\n\n${ui.muted("Usage:")} ${ui.command(command.usage)}\n`,
+	});
+
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index] ?? "";
 
@@ -98,9 +103,17 @@ function rejectedOptions(argv: readonly string[], ui: Ui): CommandResult | undef
 		const takesValue = command.options[name];
 
 		if (takesValue === true) {
-			// The value is the next argument unless it came attached with `=`. An option there is
-			// not a value, so the next pass checks it.
-			index += equals === -1 && !args[index + 1]?.startsWith("-") ? 1 : 0;
+			// The value comes attached with `=`, or as the next argument, which cannot be an option.
+			if (equals === -1) {
+				const value = args[index + 1];
+
+				if (value === undefined || value.startsWith("-")) {
+					return usageError(`${name} needs a value.`);
+				}
+
+				index += 1;
+			}
+
 			continue;
 		}
 
@@ -113,10 +126,7 @@ function rejectedOptions(argv: readonly string[], ui: Ui): CommandResult | undef
 			.map((candidate) => ui.command(`routa ${candidate.name} ${name}`));
 		const suggestion = owners.length > 0 ? ` Did you mean ${owners.join(" or ")}?` : "";
 
-		return {
-			code: 1,
-			stderr: `${ui.error("Error:")} routa ${command.name} does not accept ${arg}.${suggestion}\n\n${ui.muted("Usage:")} ${ui.command(command.usage)}\n`,
-		};
+		return usageError(`routa ${command.name} does not accept ${arg}.${suggestion}`);
 	}
 
 	return undefined;
