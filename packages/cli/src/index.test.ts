@@ -1885,6 +1885,10 @@ export default createRouteRoot("/status")({
 		expect((await run(["openapi", "breaking", "--format=json"], { cwd })).stderr).toContain(
 			"Did you mean routa routes --format?",
 		);
+		// An option after --format is not its value.
+		expect((await run(["routes", "--format", "json", "--format", "--bogus"], { cwd })).stderr).toBe(
+			"Error: routa routes does not accept --bogus.\n\nUsage: routa routes [--format json|markdown]\n",
+		);
 		expect(existsSync(join(cwd, ".routa"))).toBe(false);
 	});
 

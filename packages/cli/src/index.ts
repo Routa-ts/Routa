@@ -98,8 +98,9 @@ function rejectedOptions(argv: readonly string[], ui: Ui): CommandResult | undef
 		const takesValue = command.options[name];
 
 		if (takesValue === true) {
-			// The value is the next argument unless it came attached with `=`.
-			index += equals === -1 ? 1 : 0;
+			// The value is the next argument unless it came attached with `=`. An option there is
+			// not a value, so the next pass checks it.
+			index += equals === -1 && !args[index + 1]?.startsWith("-") ? 1 : 0;
 			continue;
 		}
 

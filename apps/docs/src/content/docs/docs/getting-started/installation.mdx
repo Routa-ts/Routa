@@ -98,9 +98,13 @@ into an existing project. For a new project, the scaffolder installs everything 
    ```json title="tsconfig.build.json"
    {
    	"extends": "./tsconfig.json",
-   	"exclude": ["**/*.test.ts", "**/*.spec.ts", ".routa/testing.gen.ts"]
+   	"exclude": ["**/*.test.ts", ".routa/testing.gen.ts"]
    }
    ```
+
+   This `exclude` replaces any `exclude` in `tsconfig.json`, so copy those entries into it.
+   TypeScript never deletes old output, so if `dist/` already holds compiled tests, delete
+   `dist/` before the next `routa build`.
 
 </Steps>
 

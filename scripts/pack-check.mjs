@@ -757,7 +757,7 @@ function freePort() {
 function expectApplicationCodeOnly(appDir) {
 	const testOutput = readdirSync(join(appDir, "dist"), { recursive: true })
 		.map(String)
-		.filter((file) => /\.(test|spec)\.js$|testing\.gen\.js$/.test(file));
+		.filter((file) => /\.test\.js$|testing\.gen\.js$/.test(file));
 
 	if (testOutput.length > 0) {
 		throw new Error(`routa build compiled test code into dist/: ${testOutput.join(", ")}`);

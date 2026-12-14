@@ -9,7 +9,7 @@ import PackageManagers from "@components/PackageManagers.astro";
 The `routa` binary ships in `@routa-ts/cli`. It validates route contracts, generates
 metadata and OpenAPI, runs the development and production servers, and scaffolds projects
 from OpenAPI documents. Running it with no arguments, `--help`, or `-h` prints the command
-list. `--help` or `-h` after a command prints the same list and runs nothing.
+list, and `--help` or `-h` after a command prints the same list and runs nothing.
 
 Every command checks its options before it does any work. An option the command does not
 accept exits `1` with the command's usage, and an option that belongs to another command
@@ -187,8 +187,10 @@ emit, or `tsc -p tsconfig.json` when the project has no `tsconfig.build.json`. N
 emitted when validation fails.
 
 New projects get a `tsconfig.build.json` that extends `tsconfig.json` and leaves out
-`*.test.ts`, `*.spec.ts`, and `.routa/testing.gen.ts`, so `dist/` holds only the code the
-application runs. `routa check` keeps type-checking tests through `tsconfig.json`.
+`*.test.ts` and `.routa/testing.gen.ts`, so `dist/` holds only the code the application
+runs. `routa check` keeps type-checking tests through `tsconfig.json`. `exclude` only stops
+TypeScript from picking a file up on its own: a file that application code imports is still
+compiled, as `.routa/testing.gen.ts` is when a factory imports its `ServicesFactory` type.
 
 ```sh
 routa build

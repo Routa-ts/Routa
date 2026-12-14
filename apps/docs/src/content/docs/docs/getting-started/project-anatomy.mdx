@@ -90,7 +90,7 @@ removed operations and newly required inputs.
 ### `tsconfig.build.json`
 
 The configuration `routa build` compiles with. It extends `tsconfig.json` and leaves out
-test files and `.routa/testing.gen.ts`, so `dist/` holds only the code your application
+`*.test.ts` files and `.routa/testing.gen.ts`, so `dist/` holds only the code your application
 runs. `routa check` and your editor use `tsconfig.json`, which still type-checks the tests.
 
 ### `openapi.yaml`

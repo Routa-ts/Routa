@@ -424,7 +424,8 @@ function tsconfigJson(): string {
 
 /**
  * Returns the build configuration `routa build` compiles with: the project's TypeScript
- * configuration without test files and the generated test application module, so `dist/` holds
+ * configuration without `*.test.ts` files, which route discovery also skips, and the generated
+ * test application module, so `dist/` holds
  * only the code the application runs. `routa check` and editors keep using `tsconfig.json`, which
  * still type-checks the tests.
  *
@@ -433,7 +434,7 @@ function tsconfigJson(): string {
 function tsconfigBuildJson(): string {
 	return `{
 \t"extends": "./tsconfig.json",
-\t"exclude": ["**/*.test.ts", "**/*.spec.ts", ".routa/testing.gen.ts"]
+\t"exclude": ["**/*.test.ts", ".routa/testing.gen.ts"]
 }
 `;
 }
