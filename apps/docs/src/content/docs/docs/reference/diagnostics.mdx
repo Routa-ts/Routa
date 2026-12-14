@@ -20,8 +20,8 @@ ROUTA_MIDDLEWARE_ORDER: src/routes/admin/middleware.ts: withAdmin requires ctx.a
 Suggestion: Move middleware that provides auth before withAdmin.
 ```
 
-A validation error exits with code `1` before Routa writes metadata. A warning is printed with a `Warning:` prefix and does not fail the command
-or block the metadata write:
+A validation error exits with code `1` before Routa writes metadata. A warning
+uses the `Warning:` prefix. It allows the command and metadata write to proceed.
 
 ```txt
 Warning: ROUTA_SCHEMA_OPAQUE_INPUT: src/routes/imports/schemas.ts: z.preprocess() accepts input Routa cannot describe, so OpenAPI documents the schema after preprocessing: z.preprocess(...)
@@ -405,7 +405,8 @@ every middleware, route-file and method services factory, and handler already re
 
 The [environment loader](/docs/reference/configuration/#env) threw or returned a
 rejected promise. Check the variables your loader requires and the validation it
-runs. Routa discards the original error because it can contain secrets.
+runs. Routa discards the original error because it can contain secrets. To isolate
+a validation failure, call the loader directly in a local test with fake values.
 
 ```txt
 ROUTA_ENV_LOAD_FAILED: src/routa.ts: The env loader threw or rejected.
@@ -423,7 +424,9 @@ Suggestion: Return a non-null object that is not an array.
 ```
 
 Both environment startup errors stop the server before it listens. `routa start`
-exits with code 1. `routa dev` waits for a file change before trying again.
+exits with code 1. [`routa dev`](/docs/reference/cli/#routa-dev) retries when you
+change a TypeScript file under `src/` or the generated route metadata. If you
+change environment variables in your shell, restart `routa dev` to pick them up.
 
 ### `ROUTA_ENV_CONFIG_UNRESOLVED`
 
