@@ -6,13 +6,15 @@ description: Test Routa schemas, handlers, and the whole application in memory w
 import { Aside, CardGrid, LinkCard, Steps } from "@astrojs/starlight/components";
 import PackageManagers from "@components/PackageManagers.astro";
 
-New Routa projects ship with Vitest, a `test` script, and a starter test beside the
-generated `/status` route. This guide covers the three levels worth testing, how to replace
+New Routa projects ship with Vitest, a `test` script, a `vitest.config.ts` that keeps
+compiled tests in `dist/` out of the run, and a starter test beside the generated `/status`
+route. This guide covers the three levels worth testing, how to replace
 services in an in-memory test application, and where Routa's own checks already cover you.
 
 ## Before You Start
 
-- A project created by `create-routa-ts`, or Vitest installed and a `test` script added.
+- A project created by `create-routa-ts`, or Vitest installed and configured as
+  [Installation](/docs/getting-started/installation/) shows.
 - A passing `routa check`. Contract errors are cheaper to find there than in a test run.
 
 ## Steps

@@ -158,6 +158,7 @@ for (const [zodVersion, label] of zodVersions) {
 	run("vp", ["exec", "routa", "build"], appDir);
 	run(process.execPath, [join(fixtures, "compiled-test-app-check.mjs")], appDir);
 	run("vp", ["run", "test"], appDir);
+	expectSourceTestsOnly(appDir);
 	run("vp", ["exec", "routa", "openapi", "check"], appDir);
 	// The starter has no response headers or cookies, so prove them through the packed
 	// packages with one more route after the starter's own checks: a declared header, a
@@ -179,6 +180,7 @@ run("vp", ["run", "lint"], noOpenApiDir);
 run("vp", ["exec", "routa", "check"], noOpenApiDir);
 run("vp", ["exec", "routa", "build"], noOpenApiDir);
 run("vp", ["run", "test"], noOpenApiDir);
+expectSourceTestsOnly(noOpenApiDir);
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
 // after scaffolding, then routa check (including tsc on the narrowed ctx.auth) and routa start
@@ -747,6 +749,22 @@ function freePort() {
 			server.close(() => resolvePort(port));
 		});
 	});
+}
+
+/**
+ * Fails unless Vitest, after `routa build`, discovers only source test files. `routa build`
+ * compiles tests into `dist/`, which the scaffolded `vitest.config.ts` excludes.
+ */
+function expectSourceTestsOnly(appDir) {
+	const files = run("vp", ["exec", "vitest", "list", "--filesOnly"], appDir)
+		.split("\n")
+		.filter((line) => line.trim() !== "");
+
+	if (files.length === 0 || files.some((file) => !file.startsWith("src/"))) {
+		throw new Error(
+			`Vitest must discover only source tests after routa build:\n${files.join("\n")}`,
+		);
+	}
 }
 
 function readJson(file) {

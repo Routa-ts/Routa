@@ -72,6 +72,7 @@ export function createProject(
 		],
 		["src/routa.ts", routaSource()],
 		["tsconfig.json", tsconfigJson()],
+		["vitest.config.ts", vitestConfig()],
 		["src/routes/status/route.ts", statusRoute],
 		["src/routes/status/schemas.ts", statusSchemas],
 		["src/routes/status/route.test.ts", statusRouteTestSource()],
@@ -418,6 +419,25 @@ function tsconfigJson(): string {
 \t},
 \t"include": ["src/**/*.ts", ".routa/**/*.ts"]
 }
+`;
+}
+
+/**
+ * Returns the Vitest configuration for a Routa project.
+ *
+ * `routa build` compiles test files into `dist/` with the rest of `src/`, and Vitest's default
+ * exclusions do not cover `dist/`, so without this each test would run twice after a build.
+ *
+ * @returns The contents of `vitest.config.ts`.
+ */
+function vitestConfig(): string {
+	return `import { configDefaults, defineConfig } from "vitest/config";
+
+export default defineConfig({
+\ttest: {
+\t\texclude: [...configDefaults.exclude, "dist/**"],
+\t},
+});
 `;
 }
 
