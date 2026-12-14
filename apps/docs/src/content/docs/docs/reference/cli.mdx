@@ -187,8 +187,8 @@ emit, or `tsc -p tsconfig.json` when the project has no `tsconfig.build.json`. N
 emitted when validation fails.
 
 New projects get a `tsconfig.build.json` that extends `tsconfig.json` and leaves out
-`*.test.ts` and `.routa/testing.gen.ts`, so `dist/` holds only the code the application
-runs. `routa check` keeps type-checking tests through `tsconfig.json`. `exclude` only stops
+`*.test.ts` and `.routa/testing.gen.ts`. `routa check` keeps type-checking tests through
+`tsconfig.json`. `exclude` only stops
 TypeScript from picking a file up on its own: a file that application code imports is still
 compiled, as `.routa/testing.gen.ts` is when a factory imports its `ServicesFactory` type.
 

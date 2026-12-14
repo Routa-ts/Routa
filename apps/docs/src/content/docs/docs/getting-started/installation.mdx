@@ -92,7 +92,7 @@ into an existing project. For a new project, the scaffolder installs everything 
    ```
 
 6. Keep tests out of the build. `routa build` compiles with `tsconfig.build.json` when it
-   exists, so `dist/` gets only the code your application runs. Without it, `routa build`
+   exists, so tests stay out of `dist/` unless your application code imports them. Without it, `routa build`
    compiles everything `tsconfig.json` includes, tests too.
 
    ```json title="tsconfig.build.json"
