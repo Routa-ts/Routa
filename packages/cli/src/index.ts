@@ -104,16 +104,13 @@ function rejectedOptions(argv: readonly string[], ui: Ui): CommandResult | undef
 
 		if (takesValue === true) {
 			// The value comes attached with `=`, or as the next argument, which cannot be an option.
-			if (equals === -1) {
-				const value = args[index + 1];
+			const value = equals === -1 ? args[index + 1] : arg.slice(equals + 1);
 
-				if (value === undefined || value.startsWith("-")) {
-					return usageError(`${name} needs a value.`);
-				}
-
-				index += 1;
+			if (!value || (equals === -1 && value.startsWith("-"))) {
+				return usageError(`${name} needs a value.`);
 			}
 
+			index += equals === -1 ? 1 : 0;
 			continue;
 		}
 

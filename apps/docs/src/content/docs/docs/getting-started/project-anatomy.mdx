@@ -90,8 +90,9 @@ removed operations and newly required inputs.
 ### `tsconfig.build.json`
 
 The configuration `routa build` compiles with. It extends `tsconfig.json` and leaves out
-`*.test.ts` files and `.routa/testing.gen.ts`, so they stay out of `dist/` unless your
-application code imports them. `routa check` and your editor use `tsconfig.json`, which still type-checks the tests.
+`*.test.ts` files and `.routa/testing.gen.ts`, so they stay out of a clean build's `dist/`
+unless your application code imports them. TypeScript never deletes old output, so delete
+`dist/` to drop a file an earlier build emitted. `routa check` and your editor use `tsconfig.json`, which still type-checks the tests.
 
 ### `openapi.yaml`
 

@@ -1897,6 +1897,8 @@ export default createRouteRoot("/status")({
 			missingFormat,
 		);
 		expect(await run(["routes", "--format"], { cwd })).toEqual(missingFormat);
+		expect(await run(["routes", "--format", "json", "--format="], { cwd })).toEqual(missingFormat);
+		expect(await run(["routes", "--format", ""], { cwd })).toEqual(missingFormat);
 		expect(existsSync(join(cwd, ".routa"))).toBe(false);
 	});
 
