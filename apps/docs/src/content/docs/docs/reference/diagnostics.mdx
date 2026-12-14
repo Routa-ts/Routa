@@ -10,6 +10,9 @@ named codes instead of deep inference errors. Every command that touches a proje
 `check`, `generate`, `build`, `routes`, `dev`, `start`, and both `openapi` subcommands —
 runs the same validation and reports the same codes.
 
+Only `dev` and `start` run the environment loader. A startup error can occur after
+validation succeeds and metadata has been written.
+
 Diagnostics are printed as the code, the file, the message, and a suggestion:
 
 ```txt
@@ -17,8 +20,7 @@ ROUTA_MIDDLEWARE_ORDER: src/routes/admin/middleware.ts: withAdmin requires ctx.a
 Suggestion: Move middleware that provides auth before withAdmin.
 ```
 
-Only error diagnostics fail the command. Any error exits with code `1`, and no metadata
-is written. A warning is printed with a `Warning:` prefix and does not fail the command
+A validation error exits with code `1` before Routa writes metadata. A warning is printed with a `Warning:` prefix and does not fail the command
 or block the metadata write:
 
 ```txt
@@ -377,44 +379,6 @@ spread, or a computed key.
 **Fix:** declare `provides` as an object literal, or name a `const` object literal declared
 locally or imported. Routa would otherwise miss the context the middleware provides.
 
-### `ROUTA_ENV_CONFIG_UNRESOLVED`
-
-Routa cannot identify a definite loader from source. A spread or computed key can
-override `env`, and an annotation can hide it or make it optional. Exporting the result
-of an application function such as `makeConfig()` also hides the configuration object
-because generation never calls application code.
-
-Pass an explicit object to `createRouta`. Place `env` after any spreads and preserve
-its type with `satisfies RoutaConfig`.
-
-```ts title="src/routa.ts"
-import { createRouta, type RoutaConfig } from "@routa-ts/core";
-
-const config = {
-	env: () => ({ region: process.env.REGION ?? "local" }),
-} satisfies RoutaConfig;
-
-export default createRouta(config);
-```
-
-If you have no loader, omit `env` and check the type of each spread. For example,
-`function tuning(): RoutaConfig` can supply `env` even if it only returns a port.
-Remove the return annotation and apply `satisfies RoutaConfig` to the returned
-object so TypeScript infers only the keys you supply.
-
-```ts title="src/routa.ts"
-import { createRouta, type RoutaConfig } from "@routa-ts/core";
-
-function tuning() {
-	return { port: 3000 } satisfies RoutaConfig;
-}
-
-export default createRouta({ ...tuning() });
-```
-
-This clears the environment diagnostic. To avoid separate warnings about services
-and authentication in function results, spread a `const` object literal instead.
-
 ### `ROUTA_CONTEXT_RESERVED`
 
 A middleware provides `env`, `services`, `requestId`, `correlationId`, or `logger`, or passes one of
@@ -434,6 +398,64 @@ as an application service instead. Remove the request-ID handling from a middlew
 generated or copied a request ID, and keep anything else it does, such as authorization:
 every middleware, route-file and method services factory, and handler already reads
 `ctx.requestId`, and `correlation` accepts a caller's ID as `ctx.correlationId`.
+
+## Environment
+
+### `ROUTA_ENV_LOAD_FAILED`
+
+The [environment loader](/docs/reference/configuration/#env) threw or returned a
+rejected promise. Check the variables your loader requires and the validation it
+runs. Routa discards the original error because it can contain secrets.
+
+```txt
+ROUTA_ENV_LOAD_FAILED: src/routa.ts: The env loader threw or rejected.
+Suggestion: Check the required environment variables and validation in your loader. Routa omits the original error to protect sensitive values.
+```
+
+### `ROUTA_ENV_INVALID_RESULT`
+
+The loader completed but returned `null`, an array, or a value other than an object.
+Check every return path, including any branch that falls through without a return.
+
+```txt
+ROUTA_ENV_INVALID_RESULT: src/routa.ts: The env loader returned an invalid value.
+Suggestion: Return a non-null object that is not an array.
+```
+
+Both environment startup errors stop the server before it listens. `routa start`
+exits with code 1. `routa dev` waits for a file change before trying again.
+
+### `ROUTA_ENV_CONFIG_UNRESOLVED`
+
+Routa cannot identify a definite loader from source. A spread or computed key can
+override `env`, and an annotation can hide it or make it optional. Exporting the result
+of an application function such as `makeConfig()` also hides the configuration object
+because generation never calls application code.
+
+Pass an explicit object to `createRouta`. Place your loader after any spreads,
+or omit `env` if you have no loader. Check the type of each spread in either case.
+
+A function declared as `function tuning(): RoutaConfig` could return both `env`
+and `correlation`, even if it only returns a port. Moving `env` after the spread
+still leaves [`ROUTA_CORRELATION_CONFIG_UNRESOLVED`](#routa_correlation_config_unresolved).
+Remove the return annotation and use `satisfies RoutaConfig` on the returned
+object so TypeScript infers only the keys you supply.
+
+```ts title="src/routa.ts"
+import { createRouta, type RoutaConfig } from "@routa-ts/core";
+
+function tuning() {
+	return { port: 3000 } satisfies RoutaConfig;
+}
+
+export default createRouta({
+	...tuning(),
+	env: () => ({ region: process.env.REGION ?? "local" }),
+});
+```
+
+This clears both errors. To avoid separate warnings about services and
+authentication in function results, spread a `const` object literal instead.
 
 ## Correlation
 

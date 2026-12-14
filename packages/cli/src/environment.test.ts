@@ -77,3 +77,26 @@ it("explains how to narrow a spread when there is no environment loader", () => 
 		diagnostic("function tuning() { return {port:3000} satisfies RoutaConfig; }"),
 	).toBeUndefined();
 });
+
+it("explains why moving env after a broad spread still leaves correlation unresolved", () => {
+	const check = configValidator();
+	const source = (tuning: string, members: string) =>
+		check(`import { createRouta, type RoutaConfig } from "@routa-ts/core";
+		const loadEnv = () => ({ region: "local" });
+		${tuning}
+		export default createRouta({ ${members} });`).diagnostics;
+	const broad = "function tuning(): RoutaConfig { return { port: 3000 }; }";
+	const diagnostic = source(broad, "env: loadEnv, ...tuning()").find(
+		(d) => d.code === "ROUTA_ENV_CONFIG_UNRESOLVED",
+	);
+	expect(diagnostic?.suggestion).toContain("correlation");
+	expect(source(broad, "...tuning(), env: loadEnv").map((d) => d.code)).toEqual([
+		"ROUTA_CORRELATION_CONFIG_UNRESOLVED",
+	]);
+	expect(
+		source(
+			"function tuning() { return { port: 3000 } satisfies RoutaConfig; }",
+			"...tuning(), env: loadEnv",
+		),
+	).toEqual([]);
+});
