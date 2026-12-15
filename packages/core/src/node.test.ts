@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createLogger } from "./logger.js";
 import { createMiddleware, createRoute } from "./index.js";
 import { z } from "zod";
-import { connect, type Server } from "node:net";
+import { connect, type Socket, type Server } from "node:net";
 import { once } from "node:events";
 import * as diagnostics from "node:diagnostics_channel";
 import { expect, it } from "vite-plus/test";
@@ -694,4 +694,43 @@ it.each([
 		file,
 	});
 	expect(JSON.stringify(await server.closed)).not.toContain("private exception");
+});
+
+it("settles queued pipelined responses when their socket closes", async () => {
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	let count = 0;
+	const server = startServer(
+		routed(async () => {
+			if (++count === 3) entered.resolve();
+			await release.promise;
+		}, 500),
+	);
+	const { port } = await server.started;
+	const disconnected = Promise.withResolvers<void>();
+	const channel = diagnostics.channel("net.server.socket");
+	const observe = (message: unknown) => {
+		const { socket } = message as { socket: Socket };
+		if (socket.localPort === port) socket.once("close", () => disconnected.resolve());
+	};
+	channel.subscribe(observe);
+	const socket = connect(port, "127.0.0.1");
+	try {
+		socket.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n".repeat(3));
+		await entered.promise;
+		socket.destroy();
+		await disconnected.promise;
+		release.resolve();
+		const report = await server.shutdown();
+		expect(report).toMatchObject({
+			outcome: "completed",
+			pending: { transmissions: 0, requestExecution: 0 },
+		});
+		expect(await server.closed).toBe(report);
+	} finally {
+		channel.unsubscribe(observe);
+		socket.destroy();
+		release.resolve();
+		await server.shutdown();
+	}
 });

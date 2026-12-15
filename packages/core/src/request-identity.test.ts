@@ -1808,6 +1808,36 @@ describe("request identity (types)", () => {
 			createHonoApp(widenedSibling);
 			// @ts-expect-error Application construction has the same guard.
 			void createApplication(widenedSibling);
+			interface Indexed extends Record<string, unknown> {
+				tenant: string;
+				signal?: AbortSignal;
+			}
+			const indexed = (): Indexed => forbidden;
+			createMiddleware({
+				// @ts-expect-error An index signature does not erase an explicit optional signal.
+				run: ({ next }) => next(indexed()),
+			});
+			createHonoApp([
+				// @ts-expect-error Sync indexed context.
+				{ ...echoRoute, createContext: indexed },
+			]);
+			void createApplication([
+				// @ts-expect-error Async indexed context.
+				{ ...echoRoute, createContext: async () => indexed() },
+			]);
+			const record = (): Record<string, unknown> => ({ tenant: "ok" });
+			createMiddleware({ run: ({ next }) => next(record()) });
+			createHonoApp([{ ...echoRoute, createContext: record }]);
+			function requireSession<T extends { tenant: string }>(load: () => Promise<T>) {
+				return createMiddleware({
+					provides: { tenant: z.string() },
+					run: async ({ next }) => {
+						const session = await load();
+						return next({ tenant: session.tenant });
+					},
+				});
+			}
+			requireSession(async () => ({ tenant: "a", plan: "pro" }));
 			const nullSignal = { signal: null };
 			const undefinedSignal = { signal: undefined };
 			createMiddleware({

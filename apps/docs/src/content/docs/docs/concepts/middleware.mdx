@@ -50,6 +50,23 @@ outputs and never a partial update. Undeclared top-level keys are omitted. A nor
 must be rejected. This validation runs in both `routa dev` and `routa start`, independent
 of the response-validation policy.
 
+In a generic middleware factory, a constraint such as `T extends { tenant: string }`
+does not rule out a reserved key on `T`. If TypeScript rejects `next(await load())`,
+pass the declared fields explicitly. This keeps the application record private
+and gives Routa a concrete payload to check.
+
+```ts
+function requireSession<T extends { tenant: string }>(load: () => Promise<T>) {
+	return createMiddleware({
+		provides: { tenant: z.string() },
+		run: async ({ next }) => {
+			const session = await load()
+			return next({ tenant: session.tenant })
+		},
+	})
+}
+```
+
 `rejects` declares early responses. Returning `{ type: "unauthorized", data }` ends the
 request with the declared status and skips the rest of the chain, including the handler.
 A reject is a full outcome: it may omit `schema` to be bodyless and declare `headers` and

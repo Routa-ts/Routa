@@ -19,3 +19,6 @@ may need a concrete context type. Prefer `satisfies HonoRoute[]` to preserve
 individual factory results.
 When calling a handler's `run` directly in tests, include
 `signal: new AbortController().signal` in the context you construct.
+
+Generic middleware factories passing a whole record to `next()` may now need
+to pass the declared fields explicitly, such as `next({ tenant: session.tenant })`.

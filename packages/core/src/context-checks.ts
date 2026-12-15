@@ -32,10 +32,11 @@ export type ReservedContextKeys = {
 type ReservedKeysOf<T> = 0 extends 1 & T
 	? never
 	: T extends unknown
-		? string extends keyof T
-			? DeclaredReservedKeys<T>
-			: SuppliedReservedKeys<T>
+		? SuppliedReservedKeys<NamedProperties<T>>
 		: never;
+
+// Drop the broad string index while retaining explicitly declared optional keys.
+type NamedProperties<T> = { [K in keyof T as string extends K ? never : K]: T[K] };
 
 export type ReservedContextChecks<TCtx> = [ReservedKeysOf<TCtx>] extends [never]
 	? unknown
@@ -52,15 +53,6 @@ type SuppliedReservedKeys<TCtx> = {
 			: K
 		: K;
 }[keyof TCtx & keyof ReservedContextKeys];
-
-/**
- * The reserved keys a type declares as required properties, which an index signature cannot. An
- * optional reserved key next to an index signature cannot be told apart from the signature, so
- * Routa rejects it at runtime instead.
- */
-type DeclaredReservedKeys<TCtx> = {
-	[K in keyof ReservedContextKeys]: TCtx extends { readonly [P in K]: unknown } ? K : never;
-}[keyof ReservedContextKeys];
 
 // Check each route before combining keys. An any-valued sibling must not erase a known key.
 type RouteKeys<R> = R extends { createContext?: () => infer C }

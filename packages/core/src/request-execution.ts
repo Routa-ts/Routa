@@ -443,10 +443,14 @@ async function runWithMiddleware(
 					input,
 					ctx,
 					next: (providedCtx = {}) => {
-						if (finished || nextCalled)
-							return Promise.reject(
+						if (finished || nextCalled) {
+							const refused = Promise.reject(
 								new Error("Middleware next() called multiple times or after middleware settled."),
 							);
+							// Keep the rejection observable to callers even if they detach it.
+							void refused.catch(() => {});
+							return refused;
+						}
 						nextCalled = true;
 						continuationWork = proceed(providedCtx);
 						// Observe a detached rejection even while the middleware is still running.

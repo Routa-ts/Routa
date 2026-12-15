@@ -1,6 +1,6 @@
 import { isNativeError } from "node:util/types";
 import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { initializeApplication, environmentFailures, stoppingResponder } from "./hono-runtime.js";
 import { requestLifetimes } from "./request-lifecycle.js";
@@ -176,8 +176,11 @@ export function startServer(app: Definition) {
 		hono: Awaited<ReturnType<typeof initializeApplication>>,
 		stopping: ReturnType<typeof stoppingResponder>,
 	) {
+		// Early Node 24 releases omit response close events for queued pipelined
+		// requests. Share one socket listener across the entire pipeline.
+		const transmissions = new WeakMap<Socket, Set<() => void>>();
 		return getRequestListener(
-			async (request, { outgoing }) => {
+			async (request, { incoming, outgoing }) => {
 				const admitted = state === "running";
 				// Either half can settle first. A disconnected handler and a queued
 				// response both retain the signal until the other half settles.
@@ -193,13 +196,25 @@ export function startServer(app: Definition) {
 					if (state === "stopping" && !active.size) drained.resolve();
 				}
 				pending.transmissions++;
+				const socket = incoming.socket;
+				let queue = transmissions.get(socket);
+				if (!queue) {
+					const responses = new Set<() => void>();
+					transmissions.set(socket, responses);
+					socket.once("close", () => {
+						for (const settle of responses) settle();
+					});
+					queue = responses;
+				}
 				const sent = () => {
+					if (!queue.delete(sent)) return;
 					outgoing.off("finish", sent);
 					outgoing.off("close", sent);
 					pending.transmissions--;
 					settleHalf();
 					if (state === "stopping" && !pending.transmissions) transmitted.resolve();
 				};
+				queue.add(sent);
 				outgoing.once("finish", sent);
 				outgoing.once("close", sent);
 
