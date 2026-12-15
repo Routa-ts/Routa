@@ -69,6 +69,7 @@ export function startServer(app: Definition) {
 	let logger: RoutaLogger | undefined;
 	let server: Server | undefined;
 	let timeout = 30000;
+	let unfinishedUploads = 0;
 	let began = 0;
 	let primaryFailure: Failure | undefined;
 	const failures: Failure[] = [];
@@ -117,12 +118,19 @@ export function startServer(app: Definition) {
 		// finish writing. Close admission first, then let close() reap idle sockets.
 		if (pending.transmissions) await transmitted.promise;
 		const disconnected = new Promise<void>((resolve) => {
-			if (server) {
-				server.close(() => resolve());
-				// No response remains to flush. Half-read headers and abandoned uploads
-				// are not application work, even when Node keeps their sockets open.
-				server.closeAllConnections();
-			} else resolve();
+			const listener = server;
+			if (!listener) return resolve();
+			// A client may still be writing before reading an early response. Give Node
+			// a short chance to close normally, reserving time for application cleanup.
+			const remaining = timeout - (performance.now() - began);
+			const grace = unfinishedUploads ? Math.min(100, remaining / 4) : 0;
+			let reap: ReturnType<typeof setTimeout> | undefined;
+			listener.close(() => {
+				clearTimeout(reap);
+				resolve();
+			});
+			if (grace > 0) reap = setTimeout(() => listener.closeAllConnections(), grace);
+			else listener.closeAllConnections();
 		});
 		await Promise.all([initialization.promise, disconnected]);
 		if (active.size) await drained.promise;
@@ -210,6 +218,12 @@ export function startServer(app: Definition) {
 					if (!queue.delete(sent)) return;
 					outgoing.off("finish", sent);
 					outgoing.off("close", sent);
+					if (!incoming.complete && !socket.destroyed) {
+						unfinishedUploads++;
+						incoming.once("close", () => {
+							unfinishedUploads--;
+						});
+					}
 					pending.transmissions--;
 					settleHalf();
 					if (state === "stopping" && !pending.transmissions) transmitted.resolve();

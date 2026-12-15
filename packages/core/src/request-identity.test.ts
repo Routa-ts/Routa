@@ -1764,7 +1764,7 @@ describe("request identity (types)", () => {
 			// @ts-expect-error The explicit context type still names signal.
 			createHonoApp([typed]);
 			const validRoutes: HonoRoute[] = [
-				{ ...echoRoute, createContext: () => ({ then: { call: "sales" } }) },
+				{ ...echoRoute, createContext: () => ({ then: { call: "sales", apply: "later" } }) },
 				{ ...echoRoute, createContext: async () => valid },
 			];
 			createHonoApp(validRoutes);
@@ -1808,6 +1808,14 @@ describe("request identity (types)", () => {
 			createHonoApp(widenedSibling);
 			// @ts-expect-error Application construction has the same guard.
 			void createApplication(widenedSibling);
+			const sameMethod = [
+				{ ...echoRoute, path: "/a", createContext: () => valid },
+				{ ...echoRoute, path: "/b", createContext: payload },
+			] as const satisfies readonly HonoRoute[];
+			// @ts-expect-error The tuple keeps the second GET's explicit undefined.
+			createHonoApp(sameMethod);
+			// @ts-expect-error Both constructors check the tuple.
+			void createApplication(sameMethod);
 			interface Indexed extends Record<string, unknown> {
 				tenant: string;
 				signal?: AbortSignal;

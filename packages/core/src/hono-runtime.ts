@@ -74,6 +74,7 @@ type CheckedRoutes<R extends readonly HonoRoute<unknown>[]> = {
 
 // An annotated route must check a promise's resolved value, not the promise as an object.
 type InitialContext = object & { readonly signal?: never };
+// Functions inherit Symbol.hasInstance. Plain data can have fields named call and apply.
 type SynchronousContext = InitialContext & {
 	readonly then?:
 		| string
@@ -83,7 +84,7 @@ type SynchronousContext = InitialContext & {
 		| symbol
 		| null
 		| undefined
-		| (object & ({ readonly call?: never } | { readonly apply?: never }));
+		| (object & { readonly [Symbol.hasInstance]?: never });
 };
 export type HonoRoute<TCtx = SynchronousContext> = {
 	method: HttpMethod;

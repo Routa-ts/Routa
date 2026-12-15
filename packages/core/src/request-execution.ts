@@ -438,7 +438,7 @@ async function runWithMiddleware(
 		}
 		let result: unknown;
 		try {
-			result = await Reflect.apply(run, item, [
+			result = Reflect.apply(run, item, [
 				{
 					input,
 					ctx,
@@ -459,6 +459,13 @@ async function runWithMiddleware(
 					},
 				},
 			]);
+			// A synchronous return closes next() before any queued microtask can call it.
+			if (
+				result !== null
+				&& (typeof result === "object" || typeof result === "function")
+				&& "then" in result
+			)
+				result = await result;
 		} finally {
 			finished = true;
 			// Promise.all([next(), audit()]) can reject while next() still uses services.

@@ -222,6 +222,24 @@ process.stdout.write("Packed authenticated consumer passed.\n");
 // Routa's own logs must not carry.
 const identityDir = scaffoldConsumer("app-identity", []);
 copyFixture("identity", identityDir);
+run(
+	"vp",
+	[
+		"exec",
+		"tsc",
+		"--ignoreConfig",
+		"--strict",
+		"--exactOptionalPropertyTypes",
+		"--skipLibCheck",
+		"--noEmit",
+		"--module",
+		"NodeNext",
+		"--target",
+		"ES2022",
+		"optional-context.ts",
+	],
+	identityDir,
+);
 run("vp", ["exec", "routa", "check"], identityDir);
 run("vp", ["exec", "routa", "build"], identityDir);
 run("vp", ["run", "test"], identityDir);

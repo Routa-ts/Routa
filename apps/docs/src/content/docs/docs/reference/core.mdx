@@ -72,6 +72,11 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   `completed` or `deadlineExceeded`, `elapsedMs`, and `pending` counts for
   `initialization`, `requestExecution`, `transmissions`, `requestCleanup` and
   `applicationCleanup`. Each cleanup count tracks scopes of work, not individual callbacks.
+  Transmission completion means Node finished writing or the connection closed.
+  If a response arrives before the client finishes uploading, Routa allows a
+  short pause within the shutdown budget before closing stalled connections.
+  A client still writing may see a transport error. Completion cannot confirm
+  client receipt.
 - `closed` resolves only after actual completion. Check `failureCount` even on
   completion. Reports preserve `primaryFailure` for startup or listener errors
   and the first ten `failures` with their codes and phases. A failed callback
@@ -1145,9 +1150,10 @@ a known `signal` key in the result of a synchronous or asynchronous `createConte
 Keep the inferred return type, including when writing a wrapper. A generic factory
 returning an unconstrained `T` may need a concrete context type.
 
-Prefer `satisfies HonoRoute[]` over a `HonoRoute[]` annotation to preserve the
-individual return types. With `exactOptionalPropertyTypes` off, that annotation
-can hide an explicit `signal: undefined`. Routa rejects the key at runtime even
+Use `as const satisfies readonly HonoRoute[]` to preserve each route's return
+type. With `satisfies HonoRoute[]` alone, TypeScript can combine two GET routes
+and lose a key present on only one. With `exactOptionalPropertyTypes` off,
+a `HonoRoute[]` annotation can also hide an explicit `signal: undefined`. Routa rejects the key at runtime even
 when a type annotation or JavaScript bypasses the static check.
 
 Builds the Hono application from route definitions. It provides no application services:

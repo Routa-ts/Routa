@@ -734,3 +734,48 @@ it("settles queued pipelined responses when their socket closes", async () => {
 		await server.shutdown();
 	}
 });
+
+it.each(["complete", "stalled"])("delivers an early rejection during a %s upload", async (mode) => {
+	const server = startServer({
+		...project({ lifecycle: { shutdownTimeoutMs: 2000 } }),
+		modules: {
+			".routa/routes.gen.ts": async () => ({
+				routaRoutes: [{ file: "route.ts", path: "/", methods: ["POST"] }],
+			}),
+			"route.ts": async () => ({
+				default: {
+					post: {
+						middleware: [
+							{
+								rejects: { no: { status: 401 } },
+								run: () => {
+									void server.shutdown();
+									return { type: "no" };
+								},
+							},
+						],
+						responses: { ok: { status: 204 } },
+						run: () => ({ type: "ok" }),
+					},
+				},
+			}),
+		},
+	});
+	const socket = connect((await server.started).port, "127.0.0.1");
+	try {
+		const body = Buffer.alloc(5_000_000);
+		socket.write(
+			"POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: "
+				+ body.length
+				+ "\r\n\r\n",
+		);
+		if (!socket.write(mode === "complete" ? body : body.subarray(0, 1)))
+			await once(socket, "drain");
+		const [bytes] = await once(socket, "data");
+		expect(String(bytes)).toMatch(/^HTTP\/1.1 401/);
+		expect((await server.shutdown()).outcome).toBe("completed");
+	} finally {
+		socket.destroy();
+		await server.shutdown();
+	}
+});

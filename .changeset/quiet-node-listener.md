@@ -15,7 +15,7 @@ against a rejecting timer no longer returns an early error response.
 Apply timeouts to the operation that needs to stop.
 
 Keep the inferred return type of low-level context factories. Generic wrappers
-may need a concrete context type. Prefer `satisfies HonoRoute[]` to preserve
+may need a concrete context type. Prefer `as const satisfies readonly HonoRoute[]` to preserve
 individual factory results.
 When calling a handler's `run` directly in tests, include
 `signal: new AbortController().signal` in the context you construct.

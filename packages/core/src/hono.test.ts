@@ -1801,6 +1801,7 @@ it("rejects late next calls without running the handler or leaking detached reje
 		rejects: { slow: { status: 504 } },
 		run: ({ next }) => {
 			late = next;
+			queueMicrotask(() => void next());
 			return { type: "slow" };
 		},
 	});

@@ -489,7 +489,7 @@ export type MiddlewareContinuation = SelectedOutcome;
  */
 export type MiddlewareNext<TProvides extends MiddlewareProvidesSpec> = keyof TProvides extends never
 	? <TCtx extends object>(
-			...args: [ctx?: TCtx] & [ctx?: ReservedContextChecks<TCtx>]
+			...args: [ctx?: TCtx | undefined] & [ctx?: ReservedContextChecks<TCtx> | undefined]
 		) => Promise<MiddlewareContinuation>
 	: <Args extends [object]>(
 			...args: [
