@@ -45,6 +45,7 @@ describe("create-routa-ts", () => {
 		expect(result.files).toContain("src/routa.ts");
 		expect(result.files).toContain("src/routes/status/route.test.ts");
 		expect(result.files).toContain("tsconfig.json");
+		expect(result.files).toContain("tsconfig.build.json");
 		expect(result.files).toContain(".routa/manifest.json");
 		expect(result.files).toContain(".routa/openapi-baseline.json");
 		expect(result.files).toContain(".routa/routes.gen.ts");

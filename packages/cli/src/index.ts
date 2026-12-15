@@ -24,21 +24,109 @@ export type CommandResult = {
 	stderr?: string | undefined;
 };
 
+/**
+ * The commands `run` dispatches, after `create`, which validates its own options. Each lists the
+ * options it accepts; `true` marks one that takes a value, as `--format json` or `--format=json`.
+ */
+const commands: readonly {
+	name: string;
+	usage: string;
+	options: Readonly<Record<string, boolean>>;
+}[] = [
+	{
+		name: "scaffold",
+		usage: "routa scaffold <openapi.yaml|openapi.json>",
+		options: { "--preview": false, "--yes": false },
+	},
+	{ name: "dev", usage: "routa dev", options: { "--print": false } },
+	{ name: "start", usage: "routa start", options: { "--print": false } },
+	{ name: "check", usage: "routa check", options: {} },
+	{ name: "generate", usage: "routa generate", options: {} },
+	{ name: "build", usage: "routa build", options: {} },
+	{ name: "routes", usage: "routa routes [--format json|markdown]", options: { "--format": true } },
+	{ name: "openapi check", usage: "routa openapi check", options: {} },
+	{
+		name: "openapi breaking",
+		usage: "routa openapi breaking [--update-baseline]",
+		options: { "--update-baseline": false },
+	},
+];
+
 function helpText(ui: Ui): string {
+	const usages = ["routa create [dir]", ...commands.map((command) => command.usage)];
+
 	return `${ui.heading("Routa")}
 
 ${ui.muted("Usage:")}
-  ${ui.command("routa create [dir]")}
-  ${ui.command("routa scaffold <openapi.yaml|openapi.json>")}
-  ${ui.command("routa dev")}
-  ${ui.command("routa start")}
-  ${ui.command("routa check")}
-  ${ui.command("routa generate")}
-  ${ui.command("routa build")}
-  ${ui.command("routa routes [--format json|markdown]")}
-  ${ui.command("routa openapi check")}
-  ${ui.command("routa openapi breaking [--update-baseline]")}
-`;
+${usages.map((usage) => `  ${ui.command(usage)}\n`).join("")}`;
+}
+
+/**
+ * Checks a command's options before it does any work. `--help` or `-h` after a command prints the
+ * help instead of running it.
+ *
+ * @param argv - Command-line arguments after the executable name
+ * @param ui - Output styling
+ * @returns The help, a usage error for the first option the command does not accept, or
+ * `undefined` when the command is not one of `commands` or every option is accepted
+ */
+function rejectedOptions(argv: readonly string[], ui: Ui): CommandResult | undefined {
+	const [first, second] = argv;
+	const command = commands.find(
+		(candidate) => candidate.name === first || candidate.name === `${first} ${second}`,
+	);
+
+	if (!command) {
+		return undefined;
+	}
+
+	const args = argv.slice(command.name.split(" ").length);
+
+	if (args.includes("--help") || args.includes("-h")) {
+		return { code: 0, stdout: helpText(ui) };
+	}
+
+	const usageError = (message: string): CommandResult => ({
+		code: 1,
+		stderr: `${ui.error("Error:")} ${message}\n\n${ui.muted("Usage:")} ${ui.command(command.usage)}\n`,
+	});
+
+	for (let index = 0; index < args.length; index += 1) {
+		const arg = args[index] ?? "";
+
+		if (!arg.startsWith("-")) {
+			continue;
+		}
+
+		const equals = arg.indexOf("=");
+		const name = equals === -1 ? arg : arg.slice(0, equals);
+		const takesValue = command.options[name];
+
+		if (takesValue === true) {
+			// The value comes attached with `=`, or as the next argument, which cannot be an option.
+			const value = equals === -1 ? args[index + 1] : arg.slice(equals + 1);
+
+			if (!value || (equals === -1 && value.startsWith("-"))) {
+				return usageError(`${name} needs a value.`);
+			}
+
+			index += equals === -1 ? 1 : 0;
+			continue;
+		}
+
+		if (takesValue === false && equals === -1) {
+			continue;
+		}
+
+		const owners = commands
+			.filter((candidate) => candidate.options[name] !== undefined)
+			.map((candidate) => ui.command(`routa ${candidate.name} ${name}`));
+		const suggestion = owners.length > 0 ? ` Did you mean ${owners.join(" or ")}?` : "";
+
+		return usageError(`routa ${command.name} does not accept ${arg}.${suggestion}`);
+	}
+
+	return undefined;
 }
 
 export type RunOptions = {
@@ -71,6 +159,12 @@ export function run(
 
 	if (command === "create") {
 		return runCreateCommand(argv.slice(1), cwd);
+	}
+
+	const rejected = rejectedOptions(argv, ui);
+
+	if (rejected) {
+		return rejected;
 	}
 
 	if (command === "scaffold") {
@@ -268,6 +362,15 @@ export function main(argv = process.argv.slice(2)): void {
 				process.exitCode = 1;
 			});
 		return;
+	}
+
+	if (argv[0] === "dev" || argv[0] === "start") {
+		const rejected = rejectedOptions(argv, createUi(shouldUseColor()));
+
+		if (rejected) {
+			writeCommandResult(rejected);
+			return;
+		}
 	}
 
 	if (argv[0] === "dev") {

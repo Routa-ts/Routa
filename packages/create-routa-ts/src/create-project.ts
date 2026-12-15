@@ -72,6 +72,7 @@ export function createProject(
 		],
 		["src/routa.ts", routaSource()],
 		["tsconfig.json", tsconfigJson()],
+		["tsconfig.build.json", tsconfigBuildJson()],
 		["src/routes/status/route.ts", statusRoute],
 		["src/routes/status/schemas.ts", statusSchemas],
 		["src/routes/status/route.test.ts", statusRouteTestSource()],
@@ -417,6 +418,23 @@ function tsconfigJson(): string {
 \t\t"types": ["node"]
 \t},
 \t"include": ["src/**/*.ts", ".routa/**/*.ts"]
+}
+`;
+}
+
+/**
+ * Returns the build configuration `routa build` compiles with: the project's TypeScript
+ * configuration without `*.test.ts` files, which route discovery also skips, and the generated
+ * test application module. TypeScript still compiles an excluded file that application code
+ * imports, such as the test module for its `ServicesFactory` type. `routa check` and editors keep using `tsconfig.json`, which
+ * still type-checks the tests.
+ *
+ * @returns The contents of `tsconfig.build.json`.
+ */
+function tsconfigBuildJson(): string {
+	return `{
+\t"extends": "./tsconfig.json",
+\t"exclude": ["**/*.test.ts", ".routa/testing.gen.ts"]
 }
 `;
 }

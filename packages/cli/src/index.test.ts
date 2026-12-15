@@ -24,7 +24,7 @@ import {
 	stubEmptyRouteFiles,
 } from "./commands.js";
 import { routesMetadataSource } from "./generate.js";
-import { run, unsupportedRuntimeMessage } from "./index.js";
+import { main, run, unsupportedRuntimeMessage } from "./index.js";
 import { generateOpenApi } from "./openapi.js";
 import { validateProject } from "./project.js";
 import { createProjectApplication } from "./runtime.js";
@@ -215,6 +215,31 @@ describe("routa cli", () => {
 		expect(result.code).toBe(1);
 		expect(result.stderr).toContain("ROUTA_PNP_UNSUPPORTED: ../../.pnp.cjs:");
 		expect(existsSync(join(cwd, "dist"))).toBe(false);
+	});
+
+	it("builds with tsconfig.build.json when the project has one", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-build-config-"));
+		createTypeScriptProject(cwd);
+		const tsconfig = JSON.parse(readFileSync(join(cwd, "tsconfig.json"), "utf8"));
+		tsconfig.compilerOptions.rootDir = ".";
+		tsconfig.compilerOptions.outDir = "dist";
+		delete tsconfig.compilerOptions.paths;
+		writeFileSync(join(cwd, "tsconfig.json"), JSON.stringify(tsconfig));
+		writeFileSync(join(cwd, "src/routa.test.ts"), "export const tested = true;\n");
+		const emitted = () =>
+			["dist/src/routa.js", "dist/src/routa.test.js"].filter((file) => existsSync(join(cwd, file)));
+
+		expect((await run(["build"], { cwd })).code).toBe(0);
+		expect(emitted()).toEqual(["dist/src/routa.js", "dist/src/routa.test.js"]);
+
+		rmSync(join(cwd, "dist"), { recursive: true });
+		writeFileSync(
+			join(cwd, "tsconfig.build.json"),
+			JSON.stringify({ extends: "./tsconfig.json", exclude: ["**/*.test.ts"] }),
+		);
+
+		expect((await run(["build"], { cwd })).code).toBe(0);
+		expect(emitted()).toEqual(["dist/src/routa.js"]);
 	});
 
 	it("checks a project with its own node_modules below an unrelated Plug'n'Play file", async () => {
@@ -1801,6 +1826,106 @@ export default createRouteRoot("/status")({
 
 		const updated = await run(["openapi", "breaking", "--update-baseline"], { cwd });
 		expect(updated).toEqual({ code: 0, stdout: "OpenAPI baseline updated.\n" });
+	});
+
+	it("rejects an option of another command before checking OpenAPI", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-openapi-misplaced-option-"));
+		createTypeScriptProject(cwd);
+		const routeFile = join(cwd, "src/routes/status/route.ts");
+		const route = (
+			fields: string,
+		) => `import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/status")({
+\tget: createRoute({
+\t\tresponses: { success: { status: 200, schema: z.object({ ${fields} }) } },
+\t\trun: () => ({ type: "success", data: { ok: true } }) as never,
+\t}),
+});
+`;
+		mkdirSync(dirname(routeFile), { recursive: true });
+		writeFileSync(routeFile, route("ok: z.boolean()"));
+		expect((await run(["openapi", "breaking", "--update-baseline"], { cwd })).code).toBe(0);
+		const baselineFile = join(cwd, ".routa/openapi-baseline.json");
+		const baseline = readFileSync(baselineFile, "utf8");
+		const rejection = {
+			code: 1,
+			stderr:
+				"Error: routa openapi check does not accept --update-baseline. Did you mean routa openapi breaking --update-baseline?\n\nUsage: routa openapi check\n",
+		};
+
+		expect(await run(["openapi", "check", "--update-baseline"], { cwd })).toEqual(rejection);
+
+		writeFileSync(routeFile, route("ok: z.boolean(), version: z.string()"));
+		expect(await run(["openapi", "check", "--update-baseline"], { cwd })).toEqual(rejection);
+		expect(readFileSync(baselineFile, "utf8")).toBe(baseline);
+		expect((await run(["openapi", "check"], { cwd })).stderr).toContain("OPENAPI_DRIFT");
+	});
+
+	it("rejects unknown and misplaced options before any command runs", async () => {
+		// The directory holds no project, so any command that started would fail differently.
+		const cwd = mkdtempSync(join(tmpdir(), "routa-unknown-option-"));
+
+		expect(await run(["check", "--bogus"], { cwd })).toEqual({
+			code: 1,
+			stderr: "Error: routa check does not accept --bogus.\n\nUsage: routa check\n",
+		});
+		expect(await run(["build", "--print"], { cwd })).toEqual({
+			code: 1,
+			stderr:
+				"Error: routa build does not accept --print. Did you mean routa dev --print or routa start --print?\n\nUsage: routa build\n",
+		});
+		expect((await run(["dev", "--print=yes"], { cwd })).stderr).toBe(
+			"Error: routa dev does not accept --print=yes. Did you mean routa dev --print or routa start --print?\n\nUsage: routa dev\n",
+		);
+		expect(
+			(await run(["scaffold", "openapi.yaml", "--update-baseline"], { cwd })).stderr,
+		).toContain("Error: routa scaffold does not accept --update-baseline.");
+		expect((await run(["openapi", "breaking", "--format=json"], { cwd })).stderr).toContain(
+			"Did you mean routa routes --format?",
+		);
+		// An option after --format is not its value.
+		const missingFormat = {
+			code: 1,
+			stderr: "Error: --format needs a value.\n\nUsage: routa routes [--format json|markdown]\n",
+		};
+		expect(await run(["routes", "--format", "json", "--format", "--bogus"], { cwd })).toEqual(
+			missingFormat,
+		);
+		expect(await run(["routes", "--format", "json", "--format", "--format=json"], { cwd })).toEqual(
+			missingFormat,
+		);
+		expect(await run(["routes", "--format"], { cwd })).toEqual(missingFormat);
+		expect(await run(["routes", "--format", "json", "--format="], { cwd })).toEqual(missingFormat);
+		expect(await run(["routes", "--format", ""], { cwd })).toEqual(missingFormat);
+		expect(existsSync(join(cwd, ".routa"))).toBe(false);
+	});
+
+	it("prints help for --help after a command instead of running it", async () => {
+		const cwd = mkdtempSync(join(tmpdir(), "routa-command-help-"));
+		const help = await run([]);
+
+		expect(await run(["check", "--help"], { cwd })).toEqual(help);
+		expect(await run(["openapi", "breaking", "-h"], { cwd })).toEqual(help);
+	});
+
+	it("rejects unknown options for the dev and start processes", () => {
+		const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+		const exitCode = process.exitCode;
+
+		try {
+			for (const command of ["dev", "start"]) {
+				main([command, "--watch"]);
+				expect(process.exitCode).toBe(1);
+				expect(stderr).toHaveBeenLastCalledWith(
+					expect.stringContaining(`routa ${command} does not accept --watch.`),
+				);
+			}
+		} finally {
+			stderr.mockRestore();
+			process.exitCode = exitCode;
+		}
 	});
 
 	it("keeps one x-request-id when the source documents it in another case", async () => {

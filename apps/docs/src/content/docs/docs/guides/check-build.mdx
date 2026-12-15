@@ -56,12 +56,12 @@ Routa build passed for 4 route file(s).
 
 ## What Each Command Does
 
-| Command          | Validates | Writes `routes.gen.ts` and `testing.gen.ts` | Runs TypeScript |
-| ---------------- | --------- | ------------------------------------------- | --------------- |
-| `routa check`    | Yes       | On success                                  | `tsc --noEmit`  |
-| `routa generate` | Yes       | On success                                  | No              |
-| `routa build`    | Yes       | On success                                  | `tsc` with emit |
-| `routa routes`   | Yes       | On success                                  | No              |
+| Command          | Validates | Writes `routes.gen.ts` and `testing.gen.ts` | Runs TypeScript                                             |
+| ---------------- | --------- | ------------------------------------------- | ----------------------------------------------------------- |
+| `routa check`    | Yes       | On success                                  | `tsc --noEmit`                                              |
+| `routa generate` | Yes       | On success                                  | No                                                          |
+| `routa build`    | Yes       | On success                                  | `tsc` with emit, through `tsconfig.build.json` when present |
+| `routa routes`   | Yes       | On success                                  | No                                                          |
 
 Validation is the same in all four. It covers project structure, route discovery,
 duplicate paths, missing 2xx responses, duplicate schema names, handler result shapes,

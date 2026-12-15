@@ -91,6 +91,21 @@ into an existing project. For a new project, the scaffolder installs everything 
    }
    ```
 
+6. Keep tests out of the build. `routa build` compiles with `tsconfig.build.json` when it
+   exists, so `*.test.ts` files stay out of `dist/` unless your application code imports them. Without it, `routa build`
+   compiles everything `tsconfig.json` includes, tests too.
+
+   ```json title="tsconfig.build.json"
+   {
+   	"extends": "./tsconfig.json",
+   	"exclude": ["**/*.test.ts", ".routa/testing.gen.ts"]
+   }
+   ```
+
+   This `exclude` replaces any `exclude` in `tsconfig.json`, so copy those entries into it.
+   TypeScript never deletes old output, so if `dist/` already holds compiled tests, delete
+   `dist/` before the next `routa build`.
+
 </Steps>
 
 ## Verify

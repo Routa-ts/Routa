@@ -156,7 +156,7 @@ for (const [zodVersion, label] of zodVersions) {
 	}
 
 	run("vp", ["exec", "routa", "build"], appDir);
-	run(process.execPath, [join(fixtures, "compiled-test-app-check.mjs")], appDir);
+	expectApplicationCodeOnly(appDir);
 	run("vp", ["run", "test"], appDir);
 	run("vp", ["exec", "routa", "openapi", "check"], appDir);
 	// The starter has no response headers or cookies, so prove them through the packed
@@ -178,6 +178,7 @@ const noOpenApiDir = scaffoldConsumer("app-no-openapi", ["--no-openapi"]);
 run("vp", ["run", "lint"], noOpenApiDir);
 run("vp", ["exec", "routa", "check"], noOpenApiDir);
 run("vp", ["exec", "routa", "build"], noOpenApiDir);
+expectApplicationCodeOnly(noOpenApiDir);
 run("vp", ["run", "test"], noOpenApiDir);
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
@@ -229,6 +230,7 @@ copyFixture("environment", envDir);
 function buildEnvironment() {
 	run("vp", ["exec", "routa", "check"], envDir);
 	run("vp", ["exec", "routa", "build"], envDir);
+	expectApplicationCodeOnly(envDir);
 	run("vp", ["exec", "routa", "openapi", "breaking", "--update-baseline"], envDir);
 	for (const file of ["routes.gen.ts", "testing.gen.ts", "openapi-baseline.json"]) {
 		const source = readFileSync(join(envDir, ".routa", file), "utf8");
@@ -238,7 +240,7 @@ function buildEnvironment() {
 }
 buildEnvironment();
 for (const count of [undefined, "7"]) {
-	run(process.execPath, ["test-env.mjs"], envDir, { ROUTA_SAMPLE_COUNT: count });
+	run("vp", ["exec", "vitest", "run", "src/env.test.ts"], envDir, { ROUTA_SAMPLE_COUNT: count });
 }
 const secret = "fake-loader-secret";
 const failed = spawnSync(
@@ -747,6 +749,20 @@ function freePort() {
 			server.close(() => resolvePort(port));
 		});
 	});
+}
+
+/**
+ * Fails when `routa build` compiled test code into `dist/`. The scaffolded `tsconfig.build.json`
+ * leaves out test files and the generated test application module.
+ */
+function expectApplicationCodeOnly(appDir) {
+	const testOutput = readdirSync(join(appDir, "dist"), { recursive: true })
+		.map(String)
+		.filter((file) => /\.test\.js$|testing\.gen\.js$/.test(file));
+
+	if (testOutput.length > 0) {
+		throw new Error(`routa build compiled test code into dist/: ${testOutput.join(", ")}`);
+	}
 }
 
 function readJson(file) {
