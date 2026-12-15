@@ -672,8 +672,11 @@ it("keeps pre-shutdown request failures out of application cleanup results", asy
 	});
 });
 
-it("identifies the generated import without disclosing the thrown error", async () => {
-	const file = "src/routes/orders/route.ts";
+it.each([
+	"src/routes/orders/route.ts",
+	"src/routes/(private)/admin/route.ts",
+	"src/routes/legacy.$id.ts",
+])("identifies %s without disclosing the thrown error", async (file) => {
 	const server = startServer({
 		...project(),
 		modules: {
@@ -681,7 +684,7 @@ it("identifies the generated import without disclosing the thrown error", async 
 				routaRoutes: [{ file, path: "/orders", methods: ["GET"] }],
 			}),
 			[file]: async () => {
-				throw Error("private");
+				throw Error("private exception");
 			},
 		},
 	});
@@ -690,5 +693,5 @@ it("identifies the generated import without disclosing the thrown error", async 
 		phase: "configuration",
 		file,
 	});
-	expect(JSON.stringify(await server.closed)).not.toContain("private");
+	expect(JSON.stringify(await server.closed)).not.toContain("private exception");
 });

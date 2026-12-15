@@ -1146,21 +1146,21 @@ response header. Routa does not support mounting one Routa app in another with `
 mounted app [refuses every request](/docs/reference/runtime-behavior/#request-identity) it
 receives.
 
-| Parameter                    | Type                        | Purpose                                                                                 |
-| ---------------------------- | --------------------------- | --------------------------------------------------------------------------------------- |
-| `routes[].method`            | `HttpMethod`                | Lowercase method name                                                                   |
-| `routes[].path`              | `string`                    | Hono path with `:name` parameters                                                       |
-| `routes[].contract`          | `AnyRouteContract`          | The `createRoute` result                                                                |
-| `routes[].createContext`     | `() => object`              | Optional base context, must return a plain object without `signal`, `services` or `env` |
-| `routes[].services`          | `RouteServices`             | Optional `routeFile` and `method` request services                                      |
-| `routes[].middlewareNames`   | `readonly string[]`         | Names each middleware of the chain in messages                                          |
-| `options.logger`             | `RoutaLogger`               | A `createLogger` logger; enables `http.response.prepared` and `http.error` logging      |
-| `options.correlation`        | `CorrelationConfig`         | Accepts and echoes a caller's correlation ID; off when omitted                          |
-| `options.onRequestError`     | `RequestErrorReporter`      | Receives the original error of each unexpected failure, with or without a logger        |
-| `options.lifecycleHeaders`   | `boolean`                   | Emit `Deprecation`, `Sunset`, and `Link`                                                |
-| `options.responseValidation` | `"development" \| "always"` | Response schema policy; defaults to `"development"`                                     |
-| `options.runtimeMode`        | `"dev" \| "start"`          | Explicit mode; defaults to `"dev"` for direct use                                       |
-| `options.authentication`     | `AuthenticationConfig`      | Resolves `ctx.auth` and enforces `requireAuth`                                          |
+| Parameter                    | Type                              | Purpose                                                                                 |
+| ---------------------------- | --------------------------------- | --------------------------------------------------------------------------------------- |
+| `routes[].method`            | `HttpMethod`                      | Lowercase method name                                                                   |
+| `routes[].path`              | `string`                          | Hono path with `:name` parameters                                                       |
+| `routes[].contract`          | `AnyRouteContract`                | The `createRoute` result                                                                |
+| `routes[].createContext`     | `() => object \| Promise<object>` | Optional base context, must return a plain object without `signal`, `services` or `env` |
+| `routes[].services`          | `RouteServices`                   | Optional `routeFile` and `method` request services                                      |
+| `routes[].middlewareNames`   | `readonly string[]`               | Names each middleware of the chain in messages                                          |
+| `options.logger`             | `RoutaLogger`                     | A `createLogger` logger; enables `http.response.prepared` and `http.error` logging      |
+| `options.correlation`        | `CorrelationConfig`               | Accepts and echoes a caller's correlation ID; off when omitted                          |
+| `options.onRequestError`     | `RequestErrorReporter`            | Receives the original error of each unexpected failure, with or without a logger        |
+| `options.lifecycleHeaders`   | `boolean`                         | Emit `Deprecation`, `Sunset`, and `Link`                                                |
+| `options.responseValidation` | `"development" \| "always"`       | Response schema policy; defaults to `"development"`                                     |
+| `options.runtimeMode`        | `"dev" \| "start"`                | Explicit mode; defaults to `"dev"` for direct use                                       |
+| `options.authentication`     | `AuthenticationConfig`            | Resolves `ctx.auth` and enforces `requireAuth`                                          |
 
 Registration throws for an explicitly declared `options` method, a duplicate
 method-and-path pair, a `GET` or `HEAD` contract declaring a body, duplicate reject
@@ -2015,9 +2015,9 @@ registered, then fails startup with that error.
 
 ```ts
 type RequestServicesContext<TCtx = Record<string, unknown>> = {
-	readonly ctx: EnvironmentContext & Readonly<Omit<TCtx, "logger" | keyof RequestIdentityContext>>
+	readonly ctx: EnvironmentContext & Readonly<Omit<TCtx, "logger" | "signal" | keyof RequestIdentityContext>>
 		& RequestIdentityContext
-		& { readonly logger: RoutaLogger }
+		& { readonly logger: RoutaLogger; readonly signal: AbortSignal }
 	readonly onCleanup: OnCleanup
 }
 ```

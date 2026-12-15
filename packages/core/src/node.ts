@@ -158,7 +158,9 @@ export function startServer(app: Definition) {
 		const source =
 			typeof file === "string"
 			&& file.length <= 240
-			&& /^(?:src\/(?:[a-zA-Z0-9_.$-]+\/)*[a-zA-Z0-9_$-]+\.ts|\.routa\/routes\.gen\.ts)$/.test(file)
+			&& /^(?:src\/(?:[a-zA-Z0-9_.$()-]+\/)*[a-zA-Z0-9_.$-]+\.ts|\.routa\/routes\.gen\.ts)$/.test(
+				file,
+			)
 			&& !file.includes("..")
 				? file
 				: undefined;

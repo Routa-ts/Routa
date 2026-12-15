@@ -67,15 +67,24 @@ export type {
 
 type RuntimeMode = "dev" | "start";
 
-type InitialContext<T> = T & { readonly signal?: never };
+// Inspect the resolved value, including each union member. Optional never alone
+// accepts an explicit undefined under a generated project's compiler settings.
+type ClaimsSignal<T> = T extends { readonly signal: unknown } ? true : false;
+type CheckedRoutes<R extends readonly HonoRoute[]> = {
+	[K in keyof R]: R[K] extends { createContext: () => infer C }
+		? true extends ClaimsSignal<Awaited<C>>
+			? { createContext: never }
+			: unknown
+		: unknown;
+};
+
 export type HonoRoute<TCtx = object> = {
 	method: HttpMethod;
 	path: string;
 	contract: AnyRouteContract;
-	// Without the then guard, a Promise itself satisfies the synchronous object branch.
 	createContext?: () =>
-		| (InitialContext<TCtx> & { readonly then?: never })
-		| Promise<InitialContext<TCtx>>;
+		| (TCtx & { readonly signal?: never })
+		| Promise<TCtx & { readonly signal?: never }>;
 	/**
 	 * The route file's and the method's services. Each factory runs once per request, after the
 	 * middleware that precede it; its services join `ctx.services` for the rest of the chain.
@@ -146,8 +155,8 @@ export type RoutaApplication = {
  * @returns The application instance, once its services are constructed
  * @throws {TypeError} When `options.logger` is not a logger `createLogger` created
  */
-export async function createApplication(
-	routes: readonly HonoRoute[],
+export async function createApplication<const R extends readonly HonoRoute[]>(
+	routes: R & CheckedRoutes<R>,
 	options: CreateApplicationOptions = {},
 ): Promise<RoutaApplication> {
 	const { services: declaration, env, ...appOptions } = options;
@@ -297,8 +306,8 @@ export async function createProjectApplication(
  * @returns The configured Hono app
  * @throws {TypeError} When `options.logger` is not a logger `createLogger` created
  */
-export function createHonoApp(
-	routes: readonly HonoRoute[],
+export function createHonoApp<const R extends readonly HonoRoute[]>(
+	routes: R & CheckedRoutes<R>,
 	options: CreateHonoAppOptions = {},
 ): Hono {
 	const settled = settleOptions(options, {

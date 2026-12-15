@@ -513,13 +513,15 @@ type ReservedContextKeys = {
  * otherwise. A widened record names no key, so Routa rejects it at runtime instead, unless it also
  * declares a reserved key, as `ctx` itself does where no context keys are registered.
  */
-type ReservedContextChecks<TCtx> = string extends keyof TCtx
-	? [DeclaredReservedKeys<TCtx>] extends [never]
-		? unknown
-		: { readonly [K in DeclaredReservedKeys<TCtx>]: ReservedContextKeys[K] }
-	: [SuppliedReservedKeys<TCtx>] extends [never]
-		? unknown
-		: { readonly [K in SuppliedReservedKeys<TCtx>]: ReservedContextKeys[K] };
+type ReservedKeysOf<T> = T extends unknown
+	? string extends keyof T
+		? DeclaredReservedKeys<T>
+		: SuppliedReservedKeys<T>
+	: never;
+
+type ReservedContextChecks<TCtx> = [ReservedKeysOf<TCtx>] extends [never]
+	? unknown
+	: { readonly [K in ReservedKeysOf<TCtx>]: ReservedContextKeys[K] };
 
 /**
  * A required property is present even when its value is null or undefined.
@@ -546,15 +548,13 @@ type DeclaredReservedKeys<TCtx> = {
  * Continues the chain. Middleware without `provides` may pass any object, which Routa ignores,
  * except one claiming a key Routa reserves.
  */
-export type MiddlewareNext<TProvides extends MiddlewareProvidesSpec> = keyof TProvides extends never
-	? <TCtx extends object = {}>(
-			ctx?: TCtx & ReservedContextChecks<TCtx>,
-		) => Promise<MiddlewareContinuation>
-	: (
-			ctx: MiddlewareProvidedCtx<TProvides> & {
-				readonly [K in keyof ReservedContextKeys]?: ReservedContextKeys[K];
-			},
-		) => Promise<MiddlewareContinuation>;
+export type MiddlewareNext<TProvides extends MiddlewareProvidesSpec> = <
+	TArgs extends (keyof TProvides extends never
+		? [ctx?: object]
+		: [ctx: MiddlewareProvidedCtx<TProvides>]),
+>(
+	...args: TArgs & [ctx?: ReservedContextChecks<TArgs[0]>]
+) => Promise<MiddlewareContinuation>;
 
 /**
  * The request's identity, which middleware, services factories, and handlers all receive.

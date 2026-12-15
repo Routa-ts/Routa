@@ -1715,6 +1715,26 @@ describe("request identity (types)", () => {
 				{ ...echoRoute, createContext: () => valid },
 				{ ...echoRoute, createContext: async () => valid },
 			]);
+			createHonoApp([{ ...echoRoute, createContext: () => ({ now: 5, then: 1 }) }]);
+			const payload = () => ({ tenant: "a", signal: undefined });
+			createHonoApp([
+				// @ts-expect-error Explicit undefined still claims the signal.
+				{ ...echoRoute, createContext: payload },
+			]);
+			void createApplication([
+				// @ts-expect-error The resolved context also claims the signal.
+				{ ...echoRoute, createContext: async () => payload() },
+			]);
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error Providing tenant does not authorize signal.
+				run: ({ next }) => next(payload()),
+			});
+			const union = (): { tenant: string } | { tenant: string; signal: AbortSignal } => forbidden;
+			createMiddleware({
+				// @ts-expect-error One union member can replace the signal.
+				run: ({ next }) => next(union()),
+			});
 			const nullSignal = { signal: null };
 			const undefinedSignal = { signal: undefined };
 			createMiddleware({
