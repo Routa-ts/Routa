@@ -230,6 +230,7 @@ copyFixture("environment", envDir);
 function buildEnvironment() {
 	run("vp", ["exec", "routa", "check"], envDir);
 	run("vp", ["exec", "routa", "build"], envDir);
+	expectApplicationCodeOnly(envDir);
 	run("vp", ["exec", "routa", "openapi", "breaking", "--update-baseline"], envDir);
 	for (const file of ["routes.gen.ts", "testing.gen.ts", "openapi-baseline.json"]) {
 		const source = readFileSync(join(envDir, ".routa", file), "utf8");
@@ -239,7 +240,7 @@ function buildEnvironment() {
 }
 buildEnvironment();
 for (const count of [undefined, "7"]) {
-	run(process.execPath, ["test-env.mjs"], envDir, { ROUTA_SAMPLE_COUNT: count });
+	run("vp", ["exec", "vitest", "run", "src/env.test.ts"], envDir, { ROUTA_SAMPLE_COUNT: count });
 }
 const secret = "fake-loader-secret";
 const failed = spawnSync(
