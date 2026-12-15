@@ -1,0 +1,17 @@
+import { strict as assert } from "node:assert";
+import { startServer } from "@routa-ts/core/node";
+import { app } from "../.routa/app.gen.js";
+
+const server = startServer({ ...app, config: { ...app.config, port: 0 } });
+try {
+	const { port } = await server.started;
+	const response = await fetch(`http://127.0.0.1:${port}/status`);
+	assert.equal(response.status, 200);
+	assert.deepEqual(await response.json(), { ok: true });
+	console.log(import.meta.resolve("@routa-ts/core/node"), response.status);
+} finally {
+	const report = await server.shutdown();
+	assert.equal(report.outcome, "completed");
+	assert.equal(report.failureCount, 0);
+	assert.equal(report, await server.closed);
+}

@@ -144,6 +144,7 @@ for (const [zodVersion, label] of zodVersions) {
 
 	// The untouched starter passes its own lint and format check.
 	run("vp", ["run", "lint"], appDir);
+	const scaffoldedApp = readFileSync(join(appDir, ".routa/app.gen.ts"), "utf8");
 	const scaffoldedTesting = readFileSync(join(appDir, ".routa/testing.gen.ts"), "utf8");
 	// A consumer test of the generated test application module, and one of the packed public
 	// logger: a sink receives redacted events, the default sink writes JSON lines, and TypeScript
@@ -151,12 +152,23 @@ for (const [zodVersion, label] of zodVersions) {
 	copyFixture("starter", appDir);
 	run("vp", ["exec", "routa", "check"], appDir);
 
+	if (readFileSync(join(appDir, ".routa/app.gen.ts"), "utf8") !== scaffoldedApp)
+		throw new Error("routa check rewrote the starter app definition.");
 	if (readFileSync(join(appDir, ".routa/testing.gen.ts"), "utf8") !== scaffoldedTesting) {
 		throw new Error("routa check rewrote the .routa/testing.gen.ts that create-routa-ts wrote.");
 	}
 
 	run("vp", ["exec", "routa", "build"], appDir);
 	expectApplicationCodeOnly(appDir);
+	const nodeConsumer = spawnSync(process.execPath, ["dist/src/node-consumer.js"], {
+		cwd: appDir,
+		timeout: 10000,
+		killSignal: "SIGKILL",
+		encoding: "utf8",
+	});
+	if (nodeConsumer.status !== 0)
+		throw new Error(`Node consumer failed: ${nodeConsumer.stderr} ${nodeConsumer.error ?? ""}`);
+	process.stdout.write(nodeConsumer.stdout);
 	run("vp", ["run", "test"], appDir);
 	run("vp", ["exec", "routa", "openapi", "check"], appDir);
 	// The starter has no response headers or cookies, so prove them through the packed
@@ -232,7 +244,7 @@ function buildEnvironment() {
 	run("vp", ["exec", "routa", "build"], envDir);
 	expectApplicationCodeOnly(envDir);
 	run("vp", ["exec", "routa", "openapi", "breaking", "--update-baseline"], envDir);
-	for (const file of ["routes.gen.ts", "testing.gen.ts", "openapi-baseline.json"]) {
+	for (const file of ["routes.gen.ts", "app.gen.ts", "testing.gen.ts", "openapi-baseline.json"]) {
 		const source = readFileSync(join(envDir, ".routa", file), "utf8");
 		expectNoLeak(source, "ROUTA_SAMPLE_COUNT");
 		expectNoLeak(source, "fake-loader-secret");

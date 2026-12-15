@@ -1008,6 +1008,14 @@ ${body}
 	it("LOG-AC-10 rejects middleware that provides or passes on the identity or the logger", () => {
 		for (const [body, message] of [
 			[
+				"provides: { signal: z.string() },",
+				"Middleware withIdentity provides ctx.signal, which Routa reserves for cooperative cancellation.",
+			],
+			[
+				'run: ({ next }) => next({ signal: "forged" }),',
+				"Middleware withIdentity passes ctx.signal to next(), which Routa reserves for cooperative cancellation.",
+			],
+			[
 				'\tprovides: { requestId: z.string() },\n\trun: ({ next }) => next({ requestId: "r" }),',
 				"Middleware withIdentity provides ctx.requestId, which Routa reserves for the request identity it generates.",
 			],

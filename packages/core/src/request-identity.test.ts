@@ -632,7 +632,7 @@ describe("request identity", () => {
 	});
 
 	it("LOG-AC-07 rejects middleware that provides a reserved context key through a compiler bypass", () => {
-		for (const key of ["requestId", "correlationId", "logger"]) {
+		for (const key of ["signal", "requestId", "correlationId", "logger"]) {
 			const provides = createMiddleware({
 				provides: { [key]: z.string() } as Record<string, z.ZodTypeAny>,
 			});
@@ -1677,10 +1677,13 @@ describe("request identity (types)", () => {
 			createRoute({
 				responses: { ok: { status: 200 } },
 				run: ({ ctx }) => {
+					expectType<AbortSignal>(ctx.signal);
 					expectType<string>(ctx.requestId);
 					expectType<string | undefined>(ctx.correlationId);
 					// @ts-expect-error The request identity is readonly.
 					ctx.requestId = "forged";
+					// @ts-expect-error The framework owns cancellation.
+					ctx.signal = new AbortController().signal;
 					// @ts-expect-error So is the correlation ID.
 					ctx.correlationId = "forged";
 					return { type: "ok" };
@@ -1689,6 +1692,7 @@ describe("request identity (types)", () => {
 
 			createMiddleware({
 				run: ({ ctx, next }) => {
+					expectType<AbortSignal>(ctx.signal);
 					expectType<string>(ctx.requestId);
 					expectType<RoutaLogger>(ctx.logger);
 					ctx.logger.info("admission.accepted", "Request admitted.");
@@ -1698,6 +1702,15 @@ describe("request identity (types)", () => {
 				},
 			});
 
+			const supplied = { signal: z.string() };
+			createMiddleware({
+				// @ts-expect-error Named declarations cannot claim the request signal.
+				provides: supplied,
+			});
+			createMiddleware({
+				// @ts-expect-error next cannot override cancellation.
+				run: ({ next }) => next({ signal: "forged" }),
+			});
 			// A payload whose type promises a reserved key is absent claims nothing.
 			const sourceOf = (): { source: string; requestId?: never } => ({ source: "worker" });
 			createMiddleware({
@@ -1709,6 +1722,7 @@ describe("request identity (types)", () => {
 			});
 
 			const factory: RequestServicesFactory<{ audit: string }> = ({ ctx }) => {
+				expectType<AbortSignal>(ctx.signal);
 				expectType<string>(ctx.requestId);
 				expectType<string | undefined>(ctx.correlationId);
 				return { audit: ctx.requestId };

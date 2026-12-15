@@ -59,6 +59,7 @@ export default defineConfig({
 		entry: [
 			"src/index.ts",
 			"src/hono.ts",
+			"src/node.ts",
 			"src/logger.ts",
 			"src/query/helpers.ts",
 			"src/testing.ts",

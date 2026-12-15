@@ -5,6 +5,7 @@ import { requestErrorCodes, requestErrorStages } from "./request-errors.js";
 describe("reserved context", () => {
 	it("reserves the framework's context keys, and ctx.auth separately", () => {
 		expect(Object.keys(reservedContext)).toEqual([
+			"signal",
 			"env",
 			"services",
 			"requestId",

@@ -27,6 +27,7 @@ checks, the runtime, and CI agree on the contract without re-deriving it.
       - route.test.ts
 - .routa/
   - routes.gen.ts
+  - app.gen.ts
   - testing.gen.ts
   - manifest.json
   - openapi-baseline.json
@@ -68,6 +69,12 @@ Middleware that applies to every route in that folder and below. A `middleware.t
 Generated route metadata: paths, methods, middleware chains, provided context keys, reject
 outcomes, groups, and segments. It also augments core types so `createRouteRoot("/users")`
 knows the context available at that path.
+
+### `.routa/app.gen.ts`
+
+Exports the reusable `app` definition for [startServer](/docs/reference/core/#startserver).
+Importing it loads configuration without calling the environment loader, constructing
+services or listening. Route modules load when you start an instance.
 
 ### `.routa/testing.gen.ts`
 

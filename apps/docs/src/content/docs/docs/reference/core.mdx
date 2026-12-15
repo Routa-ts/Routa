@@ -8,7 +8,7 @@ import PackageManagers from "@components/PackageManagers.astro";
 import RequestErrorType from "@components/RequestErrorType.astro";
 
 `@routa-ts/core` holds the helpers you write against and the runtime primitives generated
-code uses. It exposes four entry points, and `hono` and `zod` are peer dependencies rather
+code uses. It exposes six entry points, and `hono` and `zod` are peer dependencies rather
 than bundled.
 
 <PackageManagers type="add" args="@routa-ts/core hono zod" />
@@ -16,9 +16,89 @@ than bundled.
 | Entry point                    | Contents                                                                                                                                                                                    |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `@routa-ts/core`               | `createRouta`, `defineServices`, `createRoute`, `createRouteRoot`, `createRouteRootFactory`, `createMiddleware`, `bearer`, `apiKey`, `sessionCookie`, `requireAuth`, and the contract types |
+| `@routa-ts/core/node`          | `startServer`                                                                                                                                                                               |
+| `@routa-ts/core/testing`       | `createTestApplication` and test types                                                                                                                                                      |
 | `@routa-ts/core/hono`          | `createHonoApp`, `createApplication`, `isBodylessStatus`                                                                                                                                    |
 | `@routa-ts/core/logger`        | `createLogger` and the logger types                                                                                                                                                         |
 | `@routa-ts/core/query/helpers` | `Sort`, `Fields`                                                                                                                                                                            |
+
+## `startServer`
+
+`startServer(app)` from `@routa-ts/core/node` starts an isolated Node HTTP server.
+Import the generated definition after building your project. You can reuse it for
+multiple instances. Each runs its own environment loader and factories. Ordinary
+module imports can still share resources and run application code.
+
+```ts title="src/lifecycle.ts"
+import { startServer } from "@routa-ts/core/node";
+import { app } from "../.routa/app.gen.js";
+
+const server = startServer(app);
+try {
+	const address = await server.started;
+	console.log("Listening on", address.port);
+	// Replace this one request with your executable's shutdown trigger.
+	const response = await fetch(`http://127.0.0.1:${address.port}/status`);
+	console.log(response.status);
+} finally {
+	const report = await server.shutdown();
+	if (report.outcome === "deadlineExceeded") console.error(report.pending);
+	const final = await server.closed;
+	console.log(final.outcome, final.failureCount);
+}
+```
+
+This example assumes the starter's loopback host and status route. The handle
+exists immediately. Its readonly `state` moves from `starting` to `running` when
+the listener admits requests. Your application decides whether dependencies are
+ready. Shutdown moves through `stopping` to `stopped` and cannot restart the instance.
+
+- `started` resolves to the listening address. Stopping during startup rejects it
+  with code `startupInterrupted` and skips subsequent stages. An initialization
+  or listener failure starts teardown automatically. Inspect the safe `code` and
+  `phase` on the rejection. A fatal listener error after startup also starts teardown.
+- `shutdown()` closes admission. Late requests receive a 503 when writable.
+  Every call returns the same promise. Its immutable report has an `outcome` of
+  `completed` or `deadlineExceeded`, `elapsedMs`, and `pending` counts for
+  `initialization`, `requestExecution`, `transmissions`, `requestCleanup` and
+  `applicationCleanup`. Each cleanup count tracks scopes of work, not individual callbacks.
+- `closed` resolves only after actual completion. Check `failureCount` even on
+  completion. Reports preserve `primaryFailure` for startup or listener errors
+  and the first ten `failures` with their codes and phases. A failed callback
+  may leave external resources open. A pending callback holds later cleanup in
+  reverse registration order and can keep `closed` pending indefinitely.
+
+Configure `lifecycle: { shutdownTimeoutMs: 5000 }` in `createRouta` to change the
+default 30,000 ms. Supply an integer from 0 through 2,147,483,647. Other values
+reject startup with `invalidShutdownTimeoutMs` before environment or service
+initialization. Zero expires immediately. The first stop sets one budget across
+startup, draining and cleanup. Expiry closes connections and requests cancellation.
+It cannot preempt JavaScript. Your supervisor enforces wall-clock limits if the
+event loop stalls.
+
+Routa installs no signal handlers and never exits your process through this API.
+Wait for every instance's `closed` before flushing shared application resources.
+Set `logger: false` to suppress lifecycle events while keeping reports. Test
+applications keep their deadline-free `dispose()` behavior.
+
+## `RequestCancellationError`
+
+Rename any middleware-provided `signal` key, including its declarations, `next()`
+payloads and readers. Regenerate and commit the project files. Middleware, request
+factories and handlers receive the same readonly `ctx.signal`. Pass it to cancellable
+work such as `fetch(url, { signal: ctx.signal })`. During ordinary draining it stays
+active. A client disconnect alone does not abort it.
+
+At shutdown expiry Routa aborts the signal with `new RequestCancellationError()`
+from `@routa-ts/core`. Its readonly `reason` is `"shutdown"`.
+
+```ts title="src/cancellation.ts"
+import { RequestCancellationError } from "@routa-ts/core";
+
+export function shuttingDown(signal: AbortSignal) {
+	return signal.reason instanceof RequestCancellationError;
+}
+```
 
 ## `createRouta`
 
@@ -39,6 +119,7 @@ the default export of `src/routa.ts`, which the runtime imports at boot.
 | `logger`                                    | `RoutaLogger \| false`            | JSON console logger at `info` |
 | `correlation`                               | `CorrelationConfig`               | Off                           |
 | `onRequestError`                            | `RequestErrorReporter`            | None                          |
+| `lifecycle.shutdownTimeoutMs`               | `number`                          | `30000`                       |
 | `lifecycleHeaders`                          | `boolean`                         | `false`                       |
 | `responseValidation`                        | `"development" \| "always"`       | `"development"`               |
 | `services`                                  | `ApplicationServicesFactory`      | None                          |

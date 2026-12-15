@@ -1,3 +1,4 @@
+import { requestLifetimes } from "./request-lifecycle.js";
 import { reservedContext } from "@routa-ts/contract-rules";
 import { ZodError, type z } from "zod";
 import {
@@ -127,6 +128,7 @@ type Stage = {
 	/** The request's `ctx.auth`, the same in every stage; absent without authentication. */
 	readonly auth?: AuthContext | undefined;
 	/** The request's identity, the same in every stage. */
+	readonly signal: AbortSignal;
 	readonly identity: RequestIdentity;
 	/** The request logger, bound to the identity, the same in every stage. */
 	readonly logger: RoutaLogger;
@@ -199,6 +201,7 @@ export function createRequestExecutor(
 		const ctx = await failures.at("context", async () => {
 			const value = toRecord(options.createContext ? await options.createContext() : {});
 			assertNotReserved(value, "createContext() returned", "env");
+			assertNotReserved(value, "createContext() returned", "signal");
 			assertNoServices(value, "createContext() returned");
 			// A copy, so `ctx.services` can be defined even when createContext returns a frozen
 			// object. Copying reads its getters, so a getter that throws fails this stage.
@@ -209,6 +212,7 @@ export function createRequestExecutor(
 			ctx: middlewareContext(ctx, options.env),
 			services: options.services,
 			auth: resolved?.auth,
+			signal: requestLifetimes.get(request)?.signal ?? new AbortController().signal,
 			identity: identityOf(state),
 			logger: state.logger,
 		};
@@ -221,7 +225,7 @@ export function createRequestExecutor(
 			first,
 			inputReader,
 			failures,
-			{ scopes: options.requestServices ?? [], constructed },
+			{ scopes: options.requestServices ?? [], constructed, request },
 			(index) =>
 				`${options.middlewareNames?.[index] || `middleware[${index}]`}${options.route ? ` on ${options.route}` : ""}`,
 			select,
@@ -263,6 +267,7 @@ export function createRequestExecutor(
 				options.application.report?.(thrown, diagnostic);
 			}
 		} finally {
+			if (constructed.length) requestLifetimes.get(request)?.cleaning();
 			for (const scope of constructed.reverse()) {
 				await scope
 					.release()
@@ -310,7 +315,11 @@ async function runWithMiddleware(
 	first: Stage,
 	inputReader: RequestInputReader,
 	failures: FailureStages,
-	requestServices: { scopes: readonly RequestScope[]; constructed: CleanupScope[] },
+	requestServices: {
+		request: Request;
+		scopes: readonly RequestScope[];
+		constructed: CleanupScope[];
+	},
 	label: (index: number) => string,
 	select: (produced: ProducedResult) => Response,
 ): Promise<Response> {
@@ -325,7 +334,7 @@ async function runWithMiddleware(
 
 		// Registered before the factory runs, so a failed factory's partial cleanup is released
 		// with the other scopes once the chain has unwound.
-		const cleanup = createCleanupScope();
+		const cleanup = createCleanupScope(requestLifetimes.get(requestServices.request)?.failed);
 		requestServices.constructed.push(cleanup);
 		let mapping: ServiceMapping;
 		try {
@@ -512,6 +521,7 @@ function withoutFramework(stage: Stage): Record<string, unknown> {
 			([key]) =>
 				key !== "env"
 				&& key !== "services"
+				&& key !== "signal"
 				&& key !== "requestId"
 				&& key !== "correlationId"
 				&& key !== "logger"
@@ -777,7 +787,7 @@ function assertNotReserved(
  */
 function exposeFramework(
 	ctx: Record<string, unknown>,
-	stage: Pick<Stage, "env" | "services" | "auth" | "identity" | "logger">,
+	stage: Pick<Stage, "signal" | "env" | "services" | "auth" | "identity" | "logger">,
 ): void {
 	const define = (key: string, value: unknown) =>
 		Object.defineProperty(ctx, key, {
@@ -797,6 +807,7 @@ function exposeFramework(
 		}
 	}
 
+	define("signal", stage.signal);
 	define("requestId", stage.identity.requestId);
 	define("correlationId", stage.identity.correlationId);
 	define("logger", stage.logger);
@@ -961,7 +972,7 @@ function jsonAcceptSpecificity(type: string, subtype: string): number {
 	return -1;
 }
 
-function problem(
+export function problem(
 	type: string,
 	title: string,
 	status: number,

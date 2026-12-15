@@ -490,6 +490,7 @@ export type MiddlewareContinuation = SelectedOutcome;
 type ReservedContextMessages = ForEachReservedKey<{
 	env: "ctx.env is reserved for the application environment. Rename this context key.";
 	services: "ctx.services is reserved for injected services. Rename this context key.";
+	signal: "ctx.signal is reserved for cooperative cancellation. Rename this context key.";
 	requestId: "ctx.requestId is reserved for the request identity Routa generates. Rename this context key.";
 	correlationId: "ctx.correlationId is reserved for the correlation ID Routa accepts. Rename this context key.";
 	logger: "ctx.logger is reserved for the request logger. Rename this context key.";
@@ -564,6 +565,8 @@ export type RequestIdentityContext = {
 	readonly correlationId?: string | undefined;
 };
 
+type RequestContext = RequestIdentityContext & { readonly signal: AbortSignal };
+
 export type MiddlewareRunArgs<
 	TRequires extends readonly RegisteredCtxKey[],
 	TProvides extends MiddlewareProvidesSpec,
@@ -574,7 +577,7 @@ export type MiddlewareRunArgs<
 	ctx: RequiredMiddlewareCtx<TRequires>
 		& EnvironmentContext
 		& MiddlewareServicesCtx<TServices>
-		& RequestIdentityContext & { readonly logger: RoutaLogger };
+		& RequestContext & { readonly logger: RoutaLogger };
 	next: MiddlewareNext<TProvides>;
 };
 
@@ -694,7 +697,7 @@ type EnvironmentContext = Register extends { environment: infer E }
 	? { readonly env: Readonly<E> }
 	: unknown;
 export type RoutaRouteContext = EnvironmentContext
-	& RequestIdentityContext
+	& RequestContext
 	& (Register extends { applicationServices: infer TServices }
 		? { readonly logger: RoutaLogger; readonly services: Readonly<TServices> }
 		: { readonly logger: RoutaLogger });
@@ -705,8 +708,10 @@ export type RoutaRouteContext = EnvironmentContext
  * declaration replaces the application-only mapping.
  */
 type HandlerFrameworkContext<TCtx> = TCtx extends { readonly services: infer TServices }
-	? EnvironmentContext
-			& RequestIdentityContext & { readonly logger: RoutaLogger; readonly services: TServices }
+	? EnvironmentContext & { readonly signal: AbortSignal } & RequestIdentityContext & {
+				readonly logger: RoutaLogger;
+				readonly services: TServices;
+			}
 	: RoutaRouteContext;
 
 export type RouteHandlerArgs<
@@ -866,8 +871,8 @@ export type ApplicationServicesFactory<TServices extends object = object> = (
  */
 export type RequestServicesContext<TCtx = Record<string, unknown>> = {
 	readonly ctx: EnvironmentContext
-		& Readonly<Omit<TCtx, "logger" | keyof RequestIdentityContext>>
-		& RequestIdentityContext & { readonly logger: RoutaLogger };
+		& Readonly<Omit<TCtx, "logger" | keyof RequestContext>>
+		& RequestContext & { readonly logger: RoutaLogger };
 	readonly onCleanup: OnCleanup;
 };
 
@@ -951,6 +956,7 @@ export type RequestErrorReporter = (
 ) => void | Promise<void>;
 
 export type RoutaConfig = {
+	readonly lifecycle?: { readonly shutdownTimeoutMs?: number };
 	env?: () => MaybePromise<object>;
 	host?: string;
 	port?: number;
@@ -1196,3 +1202,12 @@ type RepeatedNames<TNames extends readonly unknown[], TSeen = never> = TNames ex
 ]
 	? (THead extends TSeen ? THead : never) | RepeatedNames<TRest, TSeen | THead>
 	: never;
+
+/** The reason supplied to cooperative work when the shutdown budget expires. */
+export class RequestCancellationError extends Error {
+	readonly reason = "shutdown";
+	constructor() {
+		super("Shutdown deadline exceeded.");
+		this.name = "RequestCancellationError";
+	}
+}
