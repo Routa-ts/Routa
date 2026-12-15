@@ -101,6 +101,17 @@ export type LoadedProject = {
 	readonly services: ApplicationServicesDeclaration | undefined;
 };
 
+export function projectLogger(config: RoutaConfig) {
+	// Read once, so the logger checked here is the one the application uses. An omitted logger is
+	// the JSON console logger at info; `false` leaves the application's loggers as no-ops without
+	// touching any logger the project shares elsewhere. Any other value, `null` included, goes to
+	// settleOptions as written, which rejects it unless createLogger created it.
+	const configured = config.logger;
+	const logger =
+		configured === false ? undefined : configured === undefined ? createLogger() : configured;
+	return logger;
+}
+
 /**
  * Loads a project's generated metadata, `src/routa.ts`, its route modules, and their middleware,
  * and settles its configuration once, checked against the metadata, before any service is built.
@@ -108,6 +119,7 @@ export type LoadedProject = {
 export async function loadProject(
 	load: ProjectModuleLoader,
 	options: CreateProjectApplicationOptions,
+	definition?: Pick<LoadedProject, "config" | "logger">,
 ): Promise<LoadedProject> {
 	const metadata = (await load(".routa/routes.gen.ts")) as MetadataModule;
 	const replacements = options.replacements ?? {};
@@ -117,14 +129,9 @@ export async function loadProject(
 	const routes = await loadRoutes(load, metadata.routaRoutes, replacements, {
 		checkFolderGuards: metadata.routaAuthenticationSchemes !== undefined,
 	});
-	const config = ((await load("src/routa.ts")) as { default?: RoutaConfig }).default ?? {};
-	// Read once, so the logger checked here is the one the application uses. An omitted logger is
-	// the JSON console logger at info; `false` leaves the application's loggers as no-ops without
-	// touching any logger the project shares elsewhere. Any other value, `null` included, goes to
-	// settleOptions as written, which rejects it unless createLogger created it.
-	const configured = config.logger;
-	const logger =
-		configured === false ? undefined : configured === undefined ? createLogger() : configured;
+	const config =
+		definition?.config ?? ((await load("src/routa.ts")) as { default?: RoutaConfig }).default ?? {};
+	const logger = definition ? definition.logger : projectLogger(config);
 	// Read once, like every option below: only an omitted reporter falls back to the default, so
 	// settleOptions still rejects one that is not a function.
 	const reporter = config.onRequestError;

@@ -346,6 +346,7 @@ it("shares one signal and holds application services through interrupted request
 });
 
 it("keeps a stalled socket transmission distinct from handler work", async () => {
+	let signal: AbortSignal | undefined;
 	const server = startServer({
 		...project({ lifecycle: { shutdownTimeoutMs: 20 } }),
 		modules: {
@@ -356,7 +357,10 @@ it("keeps a stalled socket transmission distinct from handler work", async () =>
 				default: {
 					get: createRoute({
 						responses: { ok: { status: 200, schema: z.string() } },
-						run: () => ({ type: "ok", data: "a".repeat(16 * 1024 * 1024) }),
+						run: ({ ctx }) => {
+							signal = ctx.signal;
+							return { type: "ok", data: "a".repeat(16 * 1024 * 1024) };
+						},
 					}),
 				},
 			}),
@@ -373,6 +377,7 @@ it("keeps a stalled socket transmission distinct from handler work", async () =>
 			outcome: "deadlineExceeded",
 			pending: { requestExecution: 0, transmissions: 1 },
 		});
+		expect(signal?.reason).toMatchObject({ reason: "shutdown" });
 		expect((await server.closed).pending.transmissions).toBe(0);
 	} finally {
 		socket.destroy();
@@ -448,4 +453,14 @@ it("keeps a disconnected handler live until the one shutdown deadline", async ()
 		socket.destroy();
 		await server.shutdown();
 	}
+});
+
+it("logs configuration and import failures through the configured safe logger", async () => {
+	const events: string[] = [];
+	const logger = createLogger({ sink: (event) => events.push(event.event) });
+	const broken = startServer(project({ logger, lifecycle: { shutdownTimeoutMs: -1 } }));
+	await broken.closed;
+	const missing = startServer({ ...project({ logger }), modules: {} });
+	await missing.closed;
+	expect(events.filter((name) => name === "api.failed")).toHaveLength(2);
 });

@@ -6,7 +6,9 @@ import { requestLifetimes } from "./request-lifecycle.js";
 import { problem } from "./request-execution.js";
 import { RequestCancellationError, type RoutaConfig } from "./index.js";
 import type { RoutaLogger } from "./logger.js";
-import { loadProject } from "./project.js";
+import { requestIdHeader } from "@routa-ts/contract-rules";
+import { assertCreatedLogger } from "./logger-registry.js";
+import { loadProject, projectLogger } from "./project.js";
 import { createCleanupScope } from "./services.js";
 import type { ProjectModules } from "./testing.js";
 
@@ -155,6 +157,14 @@ export function startServer(app: Definition) {
 	async function initialize() {
 		let phase: Phase = "configuration";
 		try {
+			const configured = projectLogger(app.config);
+			if (configured !== undefined)
+				assertCreatedLogger(
+					configured,
+					"src/routa.ts configures",
+					"Set logger: false to turn logging off.",
+				);
+			logger = configured;
 			const value = budget(app.config);
 			if (value === undefined) {
 				fail("invalidShutdownTimeoutMs", phase);
@@ -166,14 +176,15 @@ export function startServer(app: Definition) {
 			const project = await loadProject(
 				async (file) => {
 					checkpoint();
-					if (file === "src/routa.ts") return { default: app.config };
+
 					const load = app.modules[file];
 					if (!load) throw new Error("Missing application module. Run routa generate.");
 					return load();
 				},
 				{ runtimeMode: "start" },
+				{ config: app.config, logger },
 			);
-			logger = project.logger;
+
 			checkpoint();
 			phase = "initialization";
 			const hono = await initializeApplication(
@@ -195,20 +206,33 @@ export function startServer(app: Definition) {
 							503,
 						);
 						response.headers.set("connection", "close");
-						response.headers.set("x-request-id", crypto.randomUUID());
+						response.headers.set(requestIdHeader, crypto.randomUUID());
 						return response;
+					}
+					// Either half can settle first. A disconnected handler and a queued
+					// response both retain the signal until the other half settles.
+					const controller = new AbortController();
+					active.add(controller);
+					let oneSettled = false;
+					function settleHalf() {
+						if (!oneSettled) {
+							oneSettled = true;
+							return;
+						}
+						active.delete(controller);
+						if (state === "stopping" && !active.size) drained.resolve();
 					}
 					pending.transmissions++;
 					const sent = () => {
 						outgoing.off("finish", sent);
 						outgoing.off("close", sent);
 						pending.transmissions--;
+						settleHalf();
 						if (state === "stopping" && !pending.transmissions) transmitted.resolve();
 					};
 					outgoing.once("finish", sent);
 					outgoing.once("close", sent);
-					const controller = new AbortController();
-					active.add(controller);
+
 					let cleaning = false;
 					pending.requestExecution++;
 					requestLifetimes.set(request, {
@@ -228,8 +252,7 @@ export function startServer(app: Definition) {
 						if (cleaning) pending.requestCleanup--;
 						else pending.requestExecution--;
 						requestLifetimes.delete(request);
-						active.delete(controller);
-						if (state !== "running" && !active.size) drained.resolve();
+						settleHalf();
 					}
 				},
 				{ overrideGlobalObjects: false },

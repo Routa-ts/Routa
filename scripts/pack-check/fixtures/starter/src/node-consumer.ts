@@ -15,3 +15,33 @@ try {
 	assert.equal(report.failureCount, 0);
 	assert.equal(report, await server.closed);
 }
+
+// The parent bounds this process even if the runtime never reaches its deadline.
+let entered!: () => void;
+let finish!: () => void;
+const loading = new Promise<void>((resolve) => {
+	entered = resolve;
+});
+const gate = new Promise<void>((resolve) => {
+	finish = resolve;
+});
+const interrupted = startServer({
+	...app,
+	config: {
+		...app.config,
+		logger: false,
+		lifecycle: { shutdownTimeoutMs: 20 },
+		env: async () => {
+			entered();
+			await gate;
+			return {};
+		},
+	},
+});
+await loading;
+const deadline = await interrupted.shutdown();
+assert.equal(deadline.outcome, "deadlineExceeded");
+assert.equal(deadline.pending.initialization, 1);
+assert.equal(interrupted.state, "stopping");
+finish();
+assert.equal((await interrupted.closed).pending.initialization, 0);

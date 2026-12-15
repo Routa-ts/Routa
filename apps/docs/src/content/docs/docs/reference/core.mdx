@@ -24,6 +24,16 @@ than bundled.
 
 ## `startServer`
 
+```ts
+function startServer(app: { readonly config: RoutaConfig; readonly modules: ProjectModules }): ServerHandle
+```
+
+| Parameter | Value                                   |
+| --------- | --------------------------------------- |
+| `app`     | The definition from `.routa/app.gen.ts` |
+
+`ServerHandle` here describes the return value. Use `ReturnType<typeof startServer>` in your code.
+
 `startServer(app)` from `@routa-ts/core/node` starts an isolated Node HTTP server.
 Import the generated definition after building your project. You can reuse it for
 multiple instances. Each runs its own environment loader and factories. Ordinary
@@ -82,6 +92,12 @@ Set `logger: false` to suppress lifecycle events while keeping reports. Test
 applications keep their deadline-free `dispose()` behavior.
 
 ## `RequestCancellationError`
+
+```ts
+new RequestCancellationError()
+```
+
+The constructor takes no arguments. Routa creates the error for you.
 
 Rename any middleware-provided `signal` key, including its declarations, `next()`
 payloads and readers. Regenerate and commit the project files. Middleware, request

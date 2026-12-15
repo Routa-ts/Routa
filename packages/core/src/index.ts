@@ -638,6 +638,7 @@ type RegisteredCtxByKey = Register extends {
 
 /** Context Routa gives every middleware, which `requires` may name without a provider. */
 type FrameworkCtxByKey = {
+	readonly signal: AbortSignal;
 	readonly requestId: string;
 	readonly correlationId: string | undefined;
 	readonly logger: RoutaLogger;
@@ -646,7 +647,7 @@ type FrameworkCtxByKey = {
 type RegisteredCtxKey = keyof RegisteredCtxByKey | keyof FrameworkCtxByKey;
 
 type RequiredMiddlewareCtx<TRequires extends readonly string[]> = {
-	[K in TRequires[number]]: K extends keyof FrameworkCtxByKey
+	[K in Exclude<TRequires[number], "signal">]: K extends keyof FrameworkCtxByKey
 		? FrameworkCtxByKey[K]
 		: K extends keyof RegisteredCtxByKey
 			? RegisteredCtxByKey[K]
@@ -708,7 +709,8 @@ export type RoutaRouteContext = EnvironmentContext
  * declaration replaces the application-only mapping.
  */
 type HandlerFrameworkContext<TCtx> = TCtx extends { readonly services: infer TServices }
-	? EnvironmentContext & { readonly signal: AbortSignal } & RequestIdentityContext & {
+	? EnvironmentContext
+			& RequestContext & {
 				readonly logger: RoutaLogger;
 				readonly services: TServices;
 			}
