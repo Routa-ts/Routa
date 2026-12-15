@@ -22,6 +22,36 @@ export default createRouta({
 });
 ```
 
+## `env`
+
+```ts
+env?: () => object | Promise<object>
+```
+
+Routa awaits your loader once per application instance before constructing services or
+accepting requests. Your application loads and validates its own values. For the examples
+below, set `PAGE_SIZE=25` in the process environment before starting Node.
+
+```ts title="src/routa.ts"
+import { createRouta } from "@routa-ts/core";
+import { z } from "zod";
+
+const settings = z.object({ PAGE_SIZE: z.coerce.number().int().positive() });
+
+export default createRouta({ env: () => settings.parse(process.env) });
+```
+
+After generation, middleware and handlers read `ctx.env.PAGE_SIZE` as a number.
+The reference and top-level properties are readonly in TypeScript. Routa shares the
+original object without copying or freezing it. Nested values retain their declared types.
+Omitting the loader leaves `ctx.env` absent. Rename any middleware-provided `env` key
+and its consumers before upgrading, even if you omit the loader.
+
+A throw, rejection, null, array or primitive stops startup with
+`Routa environment initialization failed.` Routa discards the provider error.
+Your application controls its own logs and import-time side effects. The loader does
+not change how Routa reads `HOST` or `PORT`.
+
 ## `host`
 
 ```ts

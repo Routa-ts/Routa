@@ -377,10 +377,48 @@ spread, or a computed key.
 **Fix:** declare `provides` as an object literal, or name a `const` object literal declared
 locally or imported. Routa would otherwise miss the context the middleware provides.
 
+### `ROUTA_ENV_CONFIG_UNRESOLVED`
+
+Routa cannot identify a definite loader from source. A spread or computed key can
+override `env`, and an annotation can hide it or make it optional. Exporting the result
+of an application function such as `makeConfig()` also hides the configuration object
+because generation never calls application code.
+
+Pass an explicit object to `createRouta`. Place `env` after any spreads and preserve
+its type with `satisfies RoutaConfig`.
+
+```ts title="src/routa.ts"
+import { createRouta, type RoutaConfig } from "@routa-ts/core";
+
+const config = {
+	env: () => ({ region: process.env.REGION ?? "local" }),
+} satisfies RoutaConfig;
+
+export default createRouta(config);
+```
+
+If you have no loader, omit `env` and check the type of each spread. For example,
+`function tuning(): RoutaConfig` can supply `env` even if it only returns a port.
+Remove the return annotation and apply `satisfies RoutaConfig` to the returned
+object so TypeScript infers only the keys you supply.
+
+```ts title="src/routa.ts"
+import { createRouta, type RoutaConfig } from "@routa-ts/core";
+
+function tuning() {
+	return { port: 3000 } satisfies RoutaConfig;
+}
+
+export default createRouta({ ...tuning() });
+```
+
+This clears the environment diagnostic. To avoid separate warnings about services
+and authentication in function results, spread a `const` object literal instead.
+
 ### `ROUTA_CONTEXT_RESERVED`
 
-A middleware provides `services`, `requestId`, `correlationId`, or `logger`, or passes one of
-them to `next()`. Routa reserves `ctx.services` for injected
+A middleware provides `env`, `services`, `requestId`, `correlationId`, or `logger`, or passes one of
+them to `next()`. Routa reserves `ctx.env` for the [application environment](/docs/reference/configuration/#env), `ctx.services` for injected
 [services](/docs/concepts/services/), `ctx.requestId` and `ctx.correlationId` for the
 [request identity](/docs/reference/runtime-behavior/#request-identity), and `ctx.logger` for
 the request logger. When `src/routa.ts` configures `authentication`, a middleware that

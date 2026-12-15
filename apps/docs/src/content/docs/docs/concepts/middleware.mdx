@@ -86,7 +86,7 @@ export const withLocale = createMiddleware({
 
 Every middleware also reads the readonly [request identity](/docs/reference/core/#requestidentitycontext),
 `ctx.requestId` and `ctx.correlationId`, without requiring it. Routa generates `requestId` for
-each request, so no middleware provides it: `services`, `requestId`, `correlationId`, and
+each request, so no middleware provides it: `env`, `services`, `requestId`, `correlationId`, and
 `logger` are reserved. TypeScript and `routa check` (`ROUTA_CONTEXT_RESERVED`) reject a
 middleware that provides one or passes one to `next()`, registration rejects one in `provides`,
 and a request whose middleware passes one to `next()` past the types fails as a `500`.
@@ -321,6 +321,7 @@ What changes with the move:
   the TypeScript step of `routa check`.
 - `provides` is an object literal or a `const` object literal it names. Anything else
   produces `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`.
+- `ctx.env` is reserved for the [application environment](/docs/reference/configuration/#env), even without a loader.
 - `ctx.services` is reserved for injected [services](/docs/concepts/services/).
   Providing `services` or passing it to `next()` fails TypeScript and `routa check`
   (`ROUTA_CONTEXT_RESERVED`); see the

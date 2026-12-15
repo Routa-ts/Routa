@@ -25,23 +25,24 @@ than bundled.
 ```ts
 function createRouta<const TConfig extends RoutaConfig>(
 	config: TConfig & AuthenticationChecks<NoInfer<TConfig>>,
-): TConfig & RoutaConfig
+): TConfig & Omit<RoutaConfig, "env">
 ```
 
 Preserves an application configuration object with Routa's typing. Export the result as
 the default export of `src/routa.ts`, which the runtime imports at boot.
 
-| Option               | Type                         | Default                       |
-| -------------------- | ---------------------------- | ----------------------------- |
-| `host`               | `string`                     | `"127.0.0.1"`                 |
-| `port`               | `number`                     | `3000`                        |
-| `logger`             | `RoutaLogger \| false`       | JSON console logger at `info` |
-| `correlation`        | `CorrelationConfig`          | Off                           |
-| `onRequestError`     | `RequestErrorReporter`       | None                          |
-| `lifecycleHeaders`   | `boolean`                    | `false`                       |
-| `responseValidation` | `"development" \| "always"`  | `"development"`               |
-| `services`           | `ApplicationServicesFactory` | None                          |
-| `authentication`     | `AuthenticationConfig`       | None                          |
+| Option                                      | Type                              | Default                       |
+| ------------------------------------------- | --------------------------------- | ----------------------------- |
+| [`env`](/docs/reference/configuration/#env) | `() => object \| Promise<object>` | None                          |
+| `host`                                      | `string`                          | `"127.0.0.1"`                 |
+| `port`                                      | `number`                          | `3000`                        |
+| `logger`                                    | `RoutaLogger \| false`            | JSON console logger at `info` |
+| `correlation`                               | `CorrelationConfig`               | Off                           |
+| `onRequestError`                            | `RequestErrorReporter`            | None                          |
+| `lifecycleHeaders`                          | `boolean`                         | `false`                       |
+| `responseValidation`                        | `"development" \| "always"`       | `"development"`               |
+| `services`                                  | `ApplicationServicesFactory`      | None                          |
+| `authentication`                            | `AuthenticationConfig`            | None                          |
 
 `AuthenticationChecks` fails a scheme whose authenticator returns a principal the principal
 schema does not accept as input, a rejection with fields besides `type`, or a `priority` entry
@@ -58,7 +59,8 @@ export default createRouta({
 });
 ```
 
-See [Configuration](/docs/reference/configuration/) for environment precedence.
+See [Configuration](/docs/reference/configuration/#env) for loader timing and typed context access.
+The [transport variables](/docs/reference/configuration/#environment-variables) still control host and port.
 
 ## `defineServices`
 
@@ -1096,15 +1098,16 @@ function createApplication(
 ): Promise<RoutaApplication>
 ```
 
-Creates one application instance. It runs the services factory once, checks the returned
+Creates one application instance. It awaits the optional [environment loader](/docs/reference/configuration/#env) once before it runs the services factory once, checks the returned
 names, and registers the routes with the services exposed as `ctx.services`. `routa dev` and
 `routa start` call it for you.
 
-| Option             | Type                         | Purpose                                                          |
-| ------------------ | ---------------------------- | ---------------------------------------------------------------- |
-| `services.factory` | `ApplicationServicesFactory` | The factory from `createRouta`                                   |
-| `services.names`   | `readonly string[]`          | The contract's names, as generated in `routaApplicationServices` |
-| Every other option | `CreateHonoAppOptions`       | Same as `createHonoApp`                                          |
+| Option             | Type                              | Purpose                                                          |
+| ------------------ | --------------------------------- | ---------------------------------------------------------------- |
+| `env`              | `() => object \| Promise<object>` | The optional application environment loader                      |
+| `services.factory` | `ApplicationServicesFactory`      | The factory from `createRouta`                                   |
+| `services.names`   | `readonly string[]`               | The contract's names, as generated in `routaApplicationServices` |
+| Every other option | `CreateHonoAppOptions`            | Same as `createHonoApp`                                          |
 
 The instance has two members:
 

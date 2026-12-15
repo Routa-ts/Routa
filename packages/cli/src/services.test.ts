@@ -591,6 +591,8 @@ export default createRouteRoot("/time")({
 \t\trun: ({ ctx }) => {
 \t\t\t// Type assertions only; never called.
 \t\t\tconst typeChecks = () => {
+\t\t\t\t// @ts-expect-error No loader configured.
+\t\t\t\tvoid ctx.env;
 \t\t\t\t// @ts-expect-error No services are configured.
 \t\t\t\tvoid ctx.services;
 \t\t\t};
@@ -931,6 +933,20 @@ const middlewareFile = (body: string) => `import { createMiddleware } from "@rou
 import { z } from "zod";
 
 ${body}`;
+
+it("reserves ctx.env without a configured loader", () => {
+	const cwd = servicesProject({
+		"src/routes/middleware.ts": middlewareFile(
+			"export const withDb = createMiddleware({ provides: { env: z.string() }, run: ({next}) => next({env:'fake'}) });",
+		),
+		"src/routes/status/route.ts": statusRoute,
+	});
+	expect(
+		validateProject(cwd, { write: false }).diagnostics.filter(
+			(d) => d.code === "ROUTA_CONTEXT_RESERVED" && d.message.includes("ctx.env"),
+		),
+	).toHaveLength(2);
+});
 
 describe("reserved ctx.services (routa check)", () => {
 	it("reports middleware that provides services, literally or through a named binding", () => {

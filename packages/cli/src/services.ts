@@ -1011,3 +1011,141 @@ export function requirementPlacements(route: RouteMetadata): RequirementPlacemen
 
 	return placements;
 }
+
+/** Check unresolved spreads and computed keys without running application code. */
+export function mayHoldConfigMember(
+	cwd: string,
+	parser: ts.SourceFileParser,
+	part: HiddenPart,
+	name: string,
+): boolean {
+	return (
+		parser.withChecker(join(cwd, part.file), (checker) => {
+			const type = checker.getTypeAtLocation(part.node);
+			return (
+				!type
+				|| (part.kind === "key"
+					? mayName(checker, type, name, 0)
+					: mayHaveMember(checker, type, name, 0))
+			);
+		}) ?? true
+	);
+}
+
+/** Types Routa does not look through further, which may hold anything. */
+const maxTypeDepth = 8;
+
+/**
+ * Whether a value of `type`, spread into an object, may set member `name`: when the type is
+ * `any`, `unknown`, or unresolved, declares the member, even optionally, as `RoutaConfig` does,
+ * or has a string index signature. A union may when any of its members may. `undefined`, `null`,
+ * and `never` add nothing.
+ */
+function mayHaveMember(checker: ts.Checker, type: ts.Type, name: string, depth: number): boolean {
+	if (depth > maxTypeDepth || type.flags & ts.TypeFlags.AnyOrUnknown || type.isErrorType()) {
+		return true;
+	}
+
+	if (type.flags & (ts.TypeFlags.Nullable | ts.TypeFlags.Void | ts.TypeFlags.Never)) {
+		return false;
+	}
+
+	if (type.isUnionType()) {
+		return (type.getTypes() ?? []).some((member) =>
+			mayHaveMember(checker, member, name, depth + 1),
+		);
+	}
+
+	if (type.flags & ts.TypeFlags.Instantiable) {
+		const constraint = checker.getBaseConstraintOfType(type);
+		return !constraint || constraint.id === type.id
+			? true
+			: mayHaveMember(checker, constraint, name, depth + 1);
+	}
+
+	const apparent = checker.getApparentType(type) ?? type;
+	return (
+		checker.getPropertyOfType(apparent, name) !== undefined
+		|| checker
+			.getIndexInfosOfType(apparent)
+			.some((info) => !(info.keyType.flags & (ts.TypeFlags.NumberLike | ts.TypeFlags.ESSymbolLike)))
+	);
+}
+
+/**
+ * Whether a computed key of `type` may be `name`: a string literal type only when it is `name`,
+ * and number and symbol types never. Any other string type, such as `string` or a template
+ * literal, may.
+ */
+function mayName(checker: ts.Checker, type: ts.Type, name: string, depth: number): boolean {
+	if (depth > maxTypeDepth || type.flags & ts.TypeFlags.AnyOrUnknown || type.isErrorType()) {
+		return true;
+	}
+
+	if (type.isUnionType()) {
+		return (type.getTypes() ?? []).some((member) => mayName(checker, member, name, depth + 1));
+	}
+
+	if (type.isStringLiteralType()) {
+		return type.value === name;
+	}
+
+	if (
+		type.flags
+		& (ts.TypeFlags.NumberLike
+			| ts.TypeFlags.ESSymbolLike
+			| ts.TypeFlags.Never
+			| ts.TypeFlags.BigIntLike)
+	) {
+		return false;
+	}
+
+	if (type.flags & ts.TypeFlags.Instantiable && !(type.flags & ts.TypeFlags.StringLike)) {
+		const constraint = checker.getBaseConstraintOfType(type);
+		return !constraint || constraint.id === type.id
+			? true
+			: mayName(checker, constraint, name, depth + 1);
+	}
+
+	return true;
+}
+
+/** Only generate a reference when the exported config preserves the loader type. */
+export function applicationEnvironment(
+	cwd: string,
+	parser: ts.SourceFileParser,
+	diagnostics: Diagnostic[],
+): string | undefined {
+	const path = join(cwd, configFile);
+	if (!existsSync(path)) return;
+	const { declaration, hidden } = routaConfigMember(cwd, parser, "env");
+	const hiding = hidden.find((part) => mayHoldConfigMember(cwd, parser, part, "env"));
+	if (!declaration && !hiding) return;
+	const exported = defaultExport(parseTypeScriptFile(path, parser));
+	const unresolved =
+		exported
+		&& parser.withChecker(path, (checker) => {
+			const type = checker.getTypeAtLocation(exported);
+			const property = type && checker.getPropertyOfType(type, "env");
+			if (!property || property.flags & ts.SymbolFlags.Optional) return true;
+			const loader = checker.getTypeOfSymbol(property);
+			return (
+				loader
+				&& (loader.isUnionType() ? loader.getTypes() : [loader])?.some(
+					(member) => (member.flags & ts.TypeFlags.Undefined) !== 0,
+				)
+			);
+		});
+	if (hiding || unresolved) {
+		diagnostics.push({
+			code: "ROUTA_ENV_CONFIG_UNRESOLVED",
+			severity: "error",
+			file: hiding?.file ?? declaration?.file ?? configFile,
+			message: "Routa cannot infer a definite environment loader from the exported configuration.",
+			suggestion:
+				"Pass an explicit object to createRouta and put env after any spreads. Without a loader, omit env and narrow any spread whose type allows env. Use satisfies RoutaConfig on the returned object instead of a RoutaConfig annotation.",
+		});
+		return;
+	}
+	return 'typeof import("../src/routa.js").default.env';
+}

@@ -15,6 +15,7 @@ import { applicationCorrelation } from "./request-identity.js";
 import { discoverRoutes } from "./route-discovery.js";
 import {
 	applicationServices,
+	applicationEnvironment,
 	type RouteServicesMetadata,
 	type ServiceContractMetadata,
 } from "./services.js";
@@ -113,6 +114,8 @@ export type ProjectModel = {
 	correlationHeader: string | undefined;
 	/** The application service contract `src/routa.ts` declares, when it declares one. */
 	services: ServiceContractMetadata | undefined;
+	/** The loader type used by generated request contexts. */
+	environment?: string | undefined;
 	schemas: ContractSchemaProjection;
 	/** The errors reading each part reported. `checks` reports them in their place. */
 	errors: {
@@ -158,7 +161,14 @@ function validateProjectInSession(
 	const diagnostics = checks.flatMap((check) => check(project));
 
 	if (write && diagnostics.length === 0) {
-		writeGeneratedState(cwd, routes, project.services, authentication, correlationHeader);
+		writeGeneratedState(
+			cwd,
+			routes,
+			project.services,
+			authentication,
+			correlationHeader,
+			project.environment,
+		);
 	}
 
 	return {
@@ -199,6 +209,7 @@ function readProject(cwd: string, parser: ts.SourceFileParser): ProjectModel {
 		routes,
 		authentication,
 		correlationHeader,
+		environment: applicationEnvironment(cwd, parser, services.diagnostics),
 		services: services.services,
 		schemas,
 		errors: {

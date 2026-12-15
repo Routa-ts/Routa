@@ -110,6 +110,7 @@ export type CreateHonoAppOptions = {
 };
 
 export type CreateApplicationOptions = CreateHonoAppOptions & {
+	env?: () => object | Promise<object>;
 	/** The `services` factory from `createRouta` and the names its contract declares. */
 	services?: ApplicationServicesDeclaration;
 };
@@ -143,20 +144,34 @@ export async function createApplication(
 	routes: readonly HonoRoute[],
 	options: CreateApplicationOptions = {},
 ): Promise<RoutaApplication> {
-	const { services: declaration, ...appOptions } = options;
+	const { services: declaration, env, ...appOptions } = options;
 	// Settled before the services factory runs, so the factory cannot change what requests use.
 	const settled = settleOptions(appOptions, {
 		where: "createApplication received",
 		turnOff: "Omit logger to turn logging off.",
 	});
-	return startApplication(routes, settled, declaration);
+	return startApplication(routes, settled, declaration, env);
+}
+
+async function initializeEnvironment(
+	load: NonNullable<CreateApplicationOptions["env"]>,
+): Promise<object> {
+	try {
+		const value = await load();
+		if (value !== null && typeof value === "object" && !Array.isArray(value)) return value;
+	} catch {
+		// Provider errors can contain credentials, including in their stack and cause.
+	}
+	throw new Error("Routa environment initialization failed.");
 }
 
 async function startApplication(
 	routes: readonly HonoRoute[],
 	settled: SettledOptions,
 	declaration: ApplicationServicesDeclaration | undefined,
+	loadEnv: CreateApplicationOptions["env"],
 ): Promise<RoutaApplication> {
+	const env = loadEnv === undefined ? undefined : await initializeEnvironment(loadEnv);
 	const { logger } = settled;
 	const scope = createCleanupScope();
 	const services =
@@ -171,7 +186,7 @@ async function startApplication(
 	let app: Hono;
 
 	try {
-		app = honoApp(routes, settled, services);
+		app = honoApp(routes, settled, services, env);
 	} catch (error) {
 		await scope.release().catch((cleanupError: unknown) => logCleanupFailure(logger, cleanupError));
 		throw error;
@@ -218,7 +233,7 @@ export async function createProjectApplication(
 	options: CreateProjectApplicationOptions,
 ): Promise<ProjectApplication> {
 	const { config, logger, routes, settled, services } = await loadProject(load, options);
-	const application = await startApplication(routes, settled, services);
+	const application = await startApplication(routes, settled, services, config.env);
 	return { application, config, logger, routes };
 }
 
@@ -246,6 +261,7 @@ function honoApp(
 	routes: readonly HonoRoute[],
 	settled: SettledOptions,
 	services: ServiceMapping | undefined,
+	env?: object,
 ): Hono {
 	const app = new Hono();
 	const methodsByShape = new Map<string, Set<string>>();
@@ -323,6 +339,7 @@ function honoApp(
 		const executeRoute = createRequestExecutor(contract, {
 			application: settled,
 			createContext: route.createContext,
+			env,
 			services,
 			authentication: prepared.authentication,
 			head: method === "HEAD",

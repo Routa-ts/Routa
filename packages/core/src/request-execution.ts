@@ -95,6 +95,7 @@ type RequestExecutorOptions = {
 	createContext?: (() => unknown | Promise<unknown>) | undefined;
 	/** The application instance's services, exposed as `ctx.services`. */
 	services?: ServiceMapping | undefined;
+	env?: object | undefined;
 	/**
 	 * Credential orchestration for this route, which resolves `ctx.auth` from the schemes it
 	 * accepts before anything else reads the request.
@@ -121,6 +122,7 @@ export type RequestScope = RequestServicesDeclaration & { readonly label: string
  */
 type Stage = {
 	readonly ctx: Record<string, unknown>;
+	readonly env: object | undefined;
 	readonly services: ServiceMapping | undefined;
 	/** The request's `ctx.auth`, the same in every stage; absent without authentication. */
 	readonly auth?: AuthContext | undefined;
@@ -196,13 +198,15 @@ export function createRequestExecutor(
 		const input = await failures.at("input", () => inputReader.parse(contract.input));
 		const ctx = await failures.at("context", async () => {
 			const value = toRecord(options.createContext ? await options.createContext() : {});
+			assertNotReserved(value, "createContext() returned", "env");
 			assertNoServices(value, "createContext() returned");
 			// A copy, so `ctx.services` can be defined even when createContext returns a frozen
 			// object. Copying reads its getters, so a getter that throws fails this stage.
 			return { ...value };
 		});
 		const first: Stage = {
-			ctx,
+			env: options.env,
+			ctx: middlewareContext(ctx, options.env),
 			services: options.services,
 			auth: resolved?.auth,
 			identity: identityOf(state),
@@ -313,7 +317,7 @@ async function runWithMiddleware(
 	const middleware = contract.middleware ?? [];
 
 	async function startStage(scope: RequestScope, stage: Stage): Promise<Stage> {
-		assertServicesKept(stage);
+		assertBindingsKept(stage);
 		const earlier = withoutFramework(stage);
 		const factoryCtx: Record<string, unknown> = { ...earlier };
 		exposeFramework(factoryCtx, stage);
@@ -336,7 +340,7 @@ async function runWithMiddleware(
 		}
 
 		const services = Object.freeze({ ...stage.services, ...mapping });
-		const next: Stage = { ...stage, ctx: earlier, services };
+		const next: Stage = { ...stage, ctx: middlewareContext(earlier, stage.env), services };
 		exposeFramework(earlier, next);
 		return next;
 	}
@@ -366,14 +370,14 @@ async function runWithMiddleware(
 	}
 
 	async function runHandler(stage: Stage): Promise<Response> {
-		const { ctx, services } = stage;
+		const { ctx } = stage;
 		// Framework-owned context is applied last so middleware or a low-level
 		// createContext implementation cannot replace the configured logger or services.
 		const response = Object.create(null) as Record<string, (...args: unknown[]) => RuntimeResult>;
 		for (const [type, outcome] of Object.entries(contract.responses)) {
 			response[type] = (...args) => buildResult(type, outcome, args);
 		}
-		assertServicesKept({ ctx, services });
+		assertBindingsKept(stage);
 		const handlerCtx = { ...ctx };
 		exposeFramework(handlerCtx, stage);
 		const result = await contract.run({
@@ -431,13 +435,14 @@ async function runWithMiddleware(
 					for (const stage of stages) {
 						Object.assign(stage.ctx, provided);
 					}
+					assertBindingsKept(stages.at(-1) as Stage);
 					downstream = await dispatch(index + 1, stages);
 					return continuation;
 				},
 			},
 		]);
 
-		assertServicesKept({ ctx, services });
+		assertBindingsKept(stages.at(-1) as Stage);
 
 		if (nextCalled) {
 			if (!downstream || result !== continuation) {
@@ -464,11 +469,33 @@ async function runWithMiddleware(
 	return await dispatch(0, [first]);
 }
 
+// An absent key cannot use a non-writable own property: "env" in ctx must remain false.
+// Protect the shared stage even while downstream middleware is awaiting next().
+function middlewareContext(
+	ctx: Record<string, unknown>,
+	env: object | undefined,
+): Record<string, unknown> {
+	if (env !== undefined) return ctx;
+	return new Proxy(ctx, {
+		defineProperty(target, key, descriptor) {
+			if (key === "env")
+				throw new InvalidHandlerOutputError(
+					"Middleware cannot define the reserved application environment ctx.env.",
+				);
+			return Reflect.defineProperty(target, key, descriptor);
+		},
+		setPrototypeOf() {
+			throw new InvalidHandlerOutputError("Middleware cannot change the context prototype.");
+		},
+	});
+}
+
 /**
- * Fails when middleware wrote `ctx.services`. Without services the key has no guard, so a write
+ * Fails when middleware wrote `ctx.env` or `ctx.services`. An absent key has no guard, so a write
  * that bypassed the types, before or after `next()`, is caught here.
  */
-function assertServicesKept(stage: Pick<Stage, "ctx" | "services">): void {
+function assertBindingsKept(stage: Stage): void {
+	if (stage.env === undefined) assertNotReserved(stage.ctx, "Middleware wrote", "env");
 	if (servicesChanged(stage.ctx, stage.services)) {
 		assertNoServices(stage.ctx, "Middleware wrote");
 	}
@@ -483,7 +510,8 @@ function withoutFramework(stage: Stage): Record<string, unknown> {
 	return Object.fromEntries(
 		Object.entries(stage.ctx).filter(
 			([key]) =>
-				key !== "services"
+				key !== "env"
+				&& key !== "services"
 				&& key !== "requestId"
 				&& key !== "correlationId"
 				&& key !== "logger"
@@ -749,7 +777,7 @@ function assertNotReserved(
  */
 function exposeFramework(
 	ctx: Record<string, unknown>,
-	stage: Pick<Stage, "services" | "auth" | "identity" | "logger">,
+	stage: Pick<Stage, "env" | "services" | "auth" | "identity" | "logger">,
 ): void {
 	const define = (key: string, value: unknown) =>
 		Object.defineProperty(ctx, key, {
@@ -760,6 +788,7 @@ function exposeFramework(
 		});
 
 	for (const [key, value] of [
+		["env", stage.env],
 		["services", stage.services],
 		["auth", stage.auth],
 	] as const) {
