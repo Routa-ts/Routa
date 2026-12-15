@@ -91,7 +91,6 @@ These repository rules take precedence over installed skills' PR workflows and t
 - `examples/basic-api/` proves the smallest executable consumer.
 - `examples/full-api/` proves broader framework behavior and integration patterns.
 - `apps/docs/` is the public documentation site. Follow its own `AGENTS.md` when working there.
-- `apps/design/` is a temporary visual design lab. Keep it separate from public docs. It should disappear once the framework and visual design settle, so do not make it permanent product architecture.
 - `docs/` holds accepted ADRs, agent instructions, and historical or future design material. Use `docs/agents/domain.md` to decide what carries authority.
 - `scripts/` holds build, generation, smoke-test, and package verification helpers.
 - `.dex/` holds local planning state. It is gitignored and does not belong in GitHub artifacts.
