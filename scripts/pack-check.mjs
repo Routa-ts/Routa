@@ -224,6 +224,79 @@ for (const [logging, env] of [
 }
 process.stdout.write("Packed identity consumer passed.\n");
 
+const envDir = scaffoldConsumer("app-environment", []);
+copyFixture("environment", envDir);
+function buildEnvironment() {
+	run("vp", ["exec", "routa", "check"], envDir);
+	run("vp", ["exec", "routa", "build"], envDir);
+	run("vp", ["exec", "routa", "openapi", "breaking", "--update-baseline"], envDir);
+	for (const file of ["routes.gen.ts", "testing.gen.ts", "openapi-baseline.json"]) {
+		const source = readFileSync(join(envDir, ".routa", file), "utf8");
+		expectNoLeak(source, "ROUTA_SAMPLE_COUNT");
+		expectNoLeak(source, "fake-loader-secret");
+	}
+}
+buildEnvironment();
+for (const count of [undefined, "7"]) {
+	run(process.execPath, ["test-env.mjs"], envDir, { ROUTA_SAMPLE_COUNT: count });
+}
+const secret = "fake-loader-secret";
+const failed = spawnSync(
+	process.execPath,
+	[
+		join(
+			envDir,
+			"node_modules/@routa-ts/cli",
+			readJson(join(envDir, "node_modules/@routa-ts/cli/package.json")).bin.routa,
+		),
+		"start",
+	],
+	{
+		cwd: envDir,
+		encoding: "utf8",
+		timeout: 10000,
+		env: {
+			...process.env,
+			HOST: "127.0.0.1",
+			PORT: String(await freePort()),
+			ROUTA_SAMPLE_COUNT: "7",
+			ROUTA_SAMPLE_THROW: secret,
+		},
+	},
+);
+const output = failed.stdout + failed.stderr;
+expectNoLeak(output, secret);
+if (
+	failed.status !== 1
+	|| !output.includes("Routa environment initialization failed.")
+	|| output.includes("api.started")
+)
+	throw new Error("Failed loader did not safely stop startup: " + output);
+process.stdout.write("Node startup rejected the loader before listening. No sentinel in output.\n");
+async function checkEnvironment(count) {
+	const server = await startServer(envDir, { ROUTA_SAMPLE_COUNT: String(count) });
+	try {
+		const response = await fetch(`http://127.0.0.1:${server.port}/settings`, {
+			signal: server.signal,
+		});
+		const body = await response.json();
+		if (body.count !== count || body.imported !== count)
+			throw new Error("Wrong provider result: " + JSON.stringify(body));
+	} finally {
+		await server.stop();
+	}
+	expectNoLeak(server.output(), secret);
+	process.stdout.write(`Node instance served count ${count} through context and plain import.\n`);
+}
+await checkEnvironment(7);
+await checkEnvironment(11);
+copyFixture("varlock", envDir);
+run("vp", ["add", "varlock@1.26.0"], envDir);
+run("vp", ["exec", "varlock", "codegen"], envDir);
+buildEnvironment();
+await checkEnvironment(13);
+process.stdout.write("Packed Zod and Varlock consumers passed.\n");
+
 process.stdout.write(`Pack check passed in ${basename(tmp)}.\n`);
 
 /** Copies a fixture directory into a consumer project, over the files already there. */
@@ -678,8 +751,9 @@ function readJson(file) {
 	return JSON.parse(readFileSync(file, "utf8"));
 }
 
-function run(command, args, cwd) {
+function run(command, args, cwd, env = {}) {
 	const result = spawnSync(command, args, {
+		env: { ...process.env, ...env },
 		cwd,
 		encoding: "utf8",
 		stdio: ["ignore", "pipe", "pipe"],
