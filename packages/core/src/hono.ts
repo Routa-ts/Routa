@@ -153,6 +153,16 @@ export async function createApplication(
 	return startApplication(routes, settled, declaration, env);
 }
 
+/** Safe startup failure. Never carries a loader error, cause or returned value. */
+export class EnvironmentInitializationError extends Error {
+	readonly code: "ROUTA_ENV_LOAD_FAILED" | "ROUTA_ENV_INVALID_RESULT";
+
+	constructor(code: EnvironmentInitializationError["code"]) {
+		super("Routa environment initialization failed.");
+		this.code = code;
+	}
+}
+
 async function initializeEnvironment(
 	load: NonNullable<CreateApplicationOptions["env"]>,
 ): Promise<object> {
@@ -161,8 +171,9 @@ async function initializeEnvironment(
 		if (value !== null && typeof value === "object" && !Array.isArray(value)) return value;
 	} catch {
 		// Provider errors can contain credentials, including in their stack and cause.
+		throw new EnvironmentInitializationError("ROUTA_ENV_LOAD_FAILED");
 	}
-	throw new Error("Routa environment initialization failed.");
+	throw new EnvironmentInitializationError("ROUTA_ENV_INVALID_RESULT");
 }
 
 async function startApplication(

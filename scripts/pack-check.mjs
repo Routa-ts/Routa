@@ -268,7 +268,9 @@ const output = failed.stdout + failed.stderr;
 expectNoLeak(output, secret);
 if (
 	failed.status !== 1
-	|| !output.includes("Routa environment initialization failed.")
+	|| !failed.stderr.includes("ROUTA_ENV_LOAD_FAILED")
+	|| !failed.stderr.includes("src/routa.ts")
+	|| output.includes("node_modules/")
 	|| output.includes("api.started")
 )
 	throw new Error("Failed loader did not safely stop startup: " + output);

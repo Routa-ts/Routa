@@ -955,20 +955,26 @@ describe("application environment", () => {
 	});
 	it("discards arbitrary loader errors and invalid values before construction", async () => {
 		let started = false;
-		for (const env of [
-			() => {
-				throw new Error("fake-secret");
-			},
-			() => Promise.reject({ token: "fake-secret" }),
-			() => null,
-			() => ["fake-secret"],
-			() => "fake-secret",
-		]) {
+		for (const [env, code] of [
+			[
+				() => {
+					throw new Error("fake-secret");
+				},
+				"ROUTA_ENV_LOAD_FAILED",
+			],
+			[() => Promise.reject({ token: "fake-secret" }), "ROUTA_ENV_LOAD_FAILED"],
+			[() => null, "ROUTA_ENV_INVALID_RESULT"],
+			[() => ["fake-secret"], "ROUTA_ENV_INVALID_RESULT"],
+			[() => "fake-secret", "ROUTA_ENV_INVALID_RESULT"],
+		] as const) {
 			const app = createApplication([], {
 				env: env as () => object,
 				services: declaration(["db"], () => ({ db: (started = true) })),
 			});
-			await expect(app).rejects.toThrow(/^Routa environment initialization failed\.$/);
+			await expect(app).rejects.toMatchObject({
+				code,
+				message: "Routa environment initialization failed.",
+			});
 			await expect(app).rejects.not.toHaveProperty("cause");
 		}
 		expect(started).toBe(false);

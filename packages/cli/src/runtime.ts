@@ -6,6 +6,7 @@ import { serve } from "@hono/node-server";
 import type { RequestErrorDiagnostic } from "@routa-ts/core";
 import {
 	createProjectApplication as createApplicationFromModules,
+	EnvironmentInitializationError,
 	type ProjectApplication,
 } from "@routa-ts/core/hono";
 
@@ -136,5 +137,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 		throw new Error('Routa runtime mode must be explicitly set to "dev" or "start".');
 	}
 
-	await startRuntime(cwd, runtimeRoot, runtimeMode);
+	try {
+		await startRuntime(cwd, runtimeRoot, runtimeMode);
+	} catch (error) {
+		if (!(error instanceof EnvironmentInitializationError)) throw error;
+		const diagnostic =
+			error.code === "ROUTA_ENV_LOAD_FAILED"
+				? "The env loader threw or rejected.\nSuggestion: Check the required environment variables and validation in your loader. Routa omits the original error to protect sensitive values."
+				: "The env loader returned an invalid value.\nSuggestion: Return a non-null object that is not an array.";
+		// Flush the diagnostic before exiting, even if the application opened handles during import.
+		process.stderr.write(`${error.code}: src/routa.ts: ${diagnostic}\n`, () => process.exit(1));
+	}
 }

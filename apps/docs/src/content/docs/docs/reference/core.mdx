@@ -1138,6 +1138,38 @@ It rejects with the factory's error after running the factory's registered clean
 `TypeError` when the returned names differ from `services.names`, and with any
 `createHonoApp` registration error after releasing the services.
 
+## `EnvironmentInitializationError`
+
+```ts
+class EnvironmentInitializationError extends Error {
+	readonly code: "ROUTA_ENV_LOAD_FAILED" | "ROUTA_ENV_INVALID_RESULT";
+	constructor(code: "ROUTA_ENV_LOAD_FAILED" | "ROUTA_ENV_INVALID_RESULT");
+}
+```
+
+| Parameter | Type                                                    | Purpose                                                                                                                                                                   |
+| --------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `code`    | `"ROUTA_ENV_LOAD_FAILED" \| "ROUTA_ENV_INVALID_RESULT"` | Identifies [a throw or rejection](/docs/reference/diagnostics/#routa_env_load_failed) or [an invalid return value](/docs/reference/diagnostics/#routa_env_invalid_result) |
+
+If environment initialization fails, [`createApplication`](#createapplication) rejects
+with this error. Its message is `Routa environment initialization failed.`
+The error carries no provider error or cause.
+
+```ts
+import { createApplication, EnvironmentInitializationError } from "@routa-ts/core/hono";
+
+try {
+	await createApplication([], {
+		env: () => {
+			throw new Error("Missing configuration");
+		},
+	});
+} catch (error) {
+	if (!(error instanceof EnvironmentInitializationError)) throw error;
+	console.error(error.code); // ROUTA_ENV_LOAD_FAILED
+}
+```
+
 ## `createProjectApplication`
 
 ```ts

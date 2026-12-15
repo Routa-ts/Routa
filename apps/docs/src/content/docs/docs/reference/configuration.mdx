@@ -47,8 +47,11 @@ original object without copying or freezing it. Nested values retain their decla
 Omitting the loader leaves `ctx.env` absent. Rename any middleware-provided `env` key
 and its consumers before upgrading, even if you omit the loader.
 
-A throw, rejection, null, array or primitive stops startup with
-`Routa environment initialization failed.` Routa discards the provider error.
+If the loader throws or rejects, `routa start` and `routa dev` report
+[`ROUTA_ENV_LOAD_FAILED`](/docs/reference/diagnostics/#routa_env_load_failed).
+If it returns `null`, an array or a primitive, they report
+[`ROUTA_ENV_INVALID_RESULT`](/docs/reference/diagnostics/#routa_env_invalid_result).
+Both failures stop startup before services run. Routa discards the provider error.
 Your application controls its own logs and import-time side effects. The loader does
 not change how Routa reads `HOST` or `PORT`.
 
@@ -112,22 +115,6 @@ A [test override](/docs/guides/testing/) changes the injected object. It cannot 
 `offset` or intercept an error or process exit during imports. For fresh validation on
 each instance, move the parse into the loader and pass values to the service.
 
-### Use Varlock
-
-If your application already initializes Varlock, return its typed `ENV` directly.
-For example, with Varlock 1.26 and the [generated declarations](https://varlock.dev/guides/code-generation/)
-included in your TypeScript project, replace the preceding `src/env.ts` with this module.
-
-```ts title="src/env.ts"
-import "varlock/auto-load";
-import { ENV } from "varlock/env";
-
-export const settings = ENV;
-export const loadEnv = () => settings;
-```
-
-Your application supplies the Varlock schema, generates the declarations before
-typechecking, and controls provider diagnostics. Routa does not revalidate the fields.
 Supply platform values before starting Node. Changing them does not reload a running
 application. Keep secrets out of handler responses and application logs.
 

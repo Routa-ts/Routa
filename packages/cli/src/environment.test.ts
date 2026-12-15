@@ -63,17 +63,23 @@ it("diagnoses hidden and widened environments while allowing runtime tuning", ()
 		expect(codes(source)).not.toContain("ROUTA_ENV_CONFIG_UNRESOLVED");
 });
 
-it("explains how to narrow a spread when there is no environment loader", () => {
+it("explains why moving env after a broad spread still leaves correlation unresolved", () => {
 	const check = configValidator();
-	const source = (tuning: string) => `import {createRouta, type RoutaConfig} from "@routa-ts/core";
- ${tuning}
- export default createRouta({...tuning()});`;
-	const diagnostic = (tuning: string) =>
-		check(source(tuning)).diagnostics.find((d) => d.code === "ROUTA_ENV_CONFIG_UNRESOLVED");
-	expect(
-		diagnostic("function tuning(): RoutaConfig { return {port:3000}; }")?.suggestion,
-	).toContain("narrow");
-	expect(
-		diagnostic("function tuning() { return {port:3000} satisfies RoutaConfig; }"),
-	).toBeUndefined();
+	const source = (tuning: string, members: string) =>
+		check(`import { createRouta, type RoutaConfig } from "@routa-ts/core";
+		const loadEnv = () => ({ region: "local" });
+		${tuning}
+		export default createRouta({ ${members} });`).diagnostics;
+	const broad = "function tuning(): RoutaConfig { return { port: 3000 }; }";
+	const narrow = "function tuning() { return { port: 3000 } satisfies RoutaConfig; }";
+	const correlation = "ROUTA_CORRELATION_CONFIG_UNRESOLVED";
+	const env = "ROUTA_ENV_CONFIG_UNRESOLVED";
+	for (const members of ["...tuning()", "env: loadEnv, ...tuning()"]) {
+		const diagnostics = source(broad, members);
+		expect(diagnostics.map((d) => d.code).sort(), members).toEqual([correlation, env]);
+		expect(diagnostics.find((d) => d.code === env)?.suggestion).toMatch(/correlation.*narrow/);
+	}
+	expect(source(broad, "...tuning(), env: loadEnv").map((d) => d.code)).toEqual([correlation]);
+	expect(source(narrow, "...tuning()")).toEqual([]);
+	expect(source(narrow, "...tuning(), env: loadEnv")).toEqual([]);
 });
