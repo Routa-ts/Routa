@@ -5,7 +5,7 @@ import type {
 } from "@routa-ts/contract-rules";
 import type { z } from "zod";
 import type { AuthenticationChecks, AuthenticationConfig } from "./authentication.js";
-import type { ReservedContextChecks } from "./context-checks.js";
+import type { ReservedContextChecks, ReservedContextKeys } from "./context-checks.js";
 import type { RoutaLogger } from "./logger.js";
 import { defineCookie } from "./response-cookies.js";
 
@@ -491,13 +491,21 @@ export type MiddlewareNext<TProvides extends MiddlewareProvidesSpec> = keyof TPr
 	? <TCtx extends object>(
 			...args: [ctx?: TCtx] & [ctx?: ReservedContextChecks<TCtx>]
 		) => Promise<MiddlewareContinuation>
-	: // Infer only the keys. The provided schemas still contextually type nested literals.
-		<TCtx extends object>(
-			ctx: MiddlewareProvidedCtx<TProvides>
-				& ReservedContextChecks<TCtx> & {
-					[K in keyof TCtx]: K extends keyof TProvides ? unknown : never;
-				},
+	: <Args extends [object]>(
+			...args: [
+				ctx: MiddlewareProvidedCtx<TProvides>
+					& Partial<ReservedContextKeys>
+					& ReservedContextChecks<Args[0]>,
+			]
+				& ContextualPayload<Args, MiddlewareProvidedCtx<TProvides>>
 		) => Promise<MiddlewareContinuation>;
+
+// Infer the whole argument before checking reserved keys, including keys present in
+// just one union member. Contextually type valid literals by the schema so TypeScript
+// still checks excess properties without rejecting named objects or spreads.
+type ContextualPayload<Args extends [object], Shape> = {
+	[K in keyof Args]: Args[K] extends Shape ? Shape : Args[K];
+};
 
 /**
  * The request's identity, which middleware, services factories, and handlers all receive.

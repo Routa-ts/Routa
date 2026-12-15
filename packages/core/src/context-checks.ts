@@ -18,7 +18,7 @@ type ForEachReservedKey<T extends Record<keyof typeof reservedContext, string>> 
 /**
  * The context keys Routa reserves, each typed so the property name carries the message.
  */
-type ReservedContextKeys = {
+export type ReservedContextKeys = {
 	readonly [K in keyof typeof reservedContext]: {
 		readonly [M in ReservedContextMessages[K]]: never;
 	};
@@ -62,5 +62,9 @@ type DeclaredReservedKeys<TCtx> = {
 	[K in keyof ReservedContextKeys]: TCtx extends { readonly [P in K]: unknown } ? K : never;
 }[keyof ReservedContextKeys];
 
-export type SignalCheck<T> =
-	"signal" extends ReservedKeysOf<T> ? { createContext: ReservedContextKeys["signal"] } : unknown;
+// Check each route before combining keys. An any-valued sibling must not erase a known key.
+type RouteKeys<R> = R extends { createContext?: () => infer C }
+	? ReservedKeysOf<Awaited<C>>
+	: never;
+export type SignalCheck<R> =
+	"signal" extends RouteKeys<R> ? { createContext: ReservedContextKeys["signal"] } : unknown;

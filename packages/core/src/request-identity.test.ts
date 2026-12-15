@@ -1764,7 +1764,7 @@ describe("request identity (types)", () => {
 			// @ts-expect-error The explicit context type still names signal.
 			createHonoApp([typed]);
 			const validRoutes: HonoRoute[] = [
-				{ ...echoRoute, createContext: () => ({ then: { active: true } }) },
+				{ ...echoRoute, createContext: () => ({ then: { call: "sales" } }) },
 				{ ...echoRoute, createContext: async () => valid },
 			];
 			createHonoApp(validRoutes);
@@ -1773,6 +1773,41 @@ describe("request identity (types)", () => {
 				{ ...echoRoute, createContext: async (): Promise<{ signal?: AbortSignal }> => forbidden },
 			]);
 			createHonoApp([{ ...echoRoute, createContext: () => JSON.parse("{}") }]);
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error The union still claims signal with declared provides.
+				run: ({ next }) => next(union()),
+			});
+			const sometimesUndefined = (): { tenant: string } | { tenant: string; signal: undefined } =>
+				payload();
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error Even an explicit undefined in one branch claims the key.
+				run: ({ next }) => next(sometimesUndefined()),
+			});
+			const withLogger = (): { tenant: string } | { tenant: string; logger: string } => ({
+				tenant: "a",
+				logger: "x",
+			});
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error Existing reserved keys have the same protection.
+				run: ({ next }) => next(withLogger()),
+			});
+			const session = { tenant: "a", plan: "pro" };
+			createMiddleware({ provides: { tenant: z.string() }, run: ({ next }) => next(session) });
+			createMiddleware({
+				provides: { tenant: z.string(), n: z.number() },
+				run: ({ next }) => next({ ...session, n: 1 }),
+			});
+			const widenedSibling = [
+				{ ...echoRoute, method: "post", createContext: () => JSON.parse("{}") },
+				{ ...echoRoute, method: "get", createContext: async () => payload() },
+			] satisfies HonoRoute[];
+			// @ts-expect-error Check the GET independently from the widened POST.
+			createHonoApp(widenedSibling);
+			// @ts-expect-error Application construction has the same guard.
+			void createApplication(widenedSibling);
 			const nullSignal = { signal: null };
 			const undefinedSignal = { signal: undefined };
 			createMiddleware({

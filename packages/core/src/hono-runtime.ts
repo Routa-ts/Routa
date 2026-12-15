@@ -68,10 +68,8 @@ export type {
 
 type RuntimeMode = "dev" | "start";
 
-// Distribute over mixed arrays before inspecting each resolved context.
-type RouteContext<R> = R extends { createContext?: () => infer C } ? Awaited<C> : never;
 type CheckedRoutes<R extends readonly HonoRoute<unknown>[]> = {
-	[K in keyof R]: SignalCheck<RouteContext<R[K]>>;
+	[K in keyof R]: SignalCheck<R[K]>;
 };
 
 // An annotated route must check a promise's resolved value, not the promise as an object.
@@ -85,7 +83,7 @@ type SynchronousContext = InitialContext & {
 		| symbol
 		| null
 		| undefined
-		| (object & { readonly call?: never });
+		| (object & ({ readonly call?: never } | { readonly apply?: never }));
 };
 export type HonoRoute<TCtx = SynchronousContext> = {
 	method: HttpMethod;
