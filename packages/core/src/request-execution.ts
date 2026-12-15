@@ -240,6 +240,8 @@ export function createRequestExecutor(
 		try {
 			response = await execute(request, params, state, constructed, failures);
 		} catch (error) {
+			const signal = requestLifetimes.get(request)?.signal;
+			if (signal?.aborted && thrownValue(error) === signal.reason) return stoppingResponse();
 			response = failedResponse(error);
 
 			// Only a failure Routa answers with a server error is unexpected. Rejected input answers
@@ -424,32 +426,41 @@ async function runWithMiddleware(
 		const continuation = Object.freeze(Object.create(null) as object);
 		const input = await failures.at("input", () => inputReader.parse(item.input));
 		// Called as a method of its contract, so a `run() {}` method can read `this`.
-		const result = await Reflect.apply(run, item, [
-			{
-				input,
-				ctx,
-				/**
-				 * Continues the middleware chain. Callers must `await next(...)` (or return its
-				 * promise). Fire-and-forget `next()` without awaiting drops the downstream result
-				 * and can leave the request hanging or returning invalid middleware output.
-				 */
-				next: async (providedCtx = {}) => {
-					if (nextCalled) {
-						throw new Error("Middleware next() called multiple times.");
-					}
-
-					nextCalled = true;
-					assertNoReservedContext(providedCtx, "Middleware passed next()");
-					const provided = parseMiddlewareProvides(item.provides, providedCtx);
-					for (const stage of stages) {
-						Object.assign(stage.ctx, provided);
-					}
-					assertBindingsKept(stages.at(-1) as Stage);
-					downstream = await dispatch(index + 1, stages);
-					return continuation;
+		let finished = false;
+		let continuationWork: Promise<object> | undefined;
+		async function proceed(providedCtx: Record<string, unknown>) {
+			assertNoReservedContext(providedCtx, "Middleware passed next()");
+			const provided = parseMiddlewareProvides(item.provides, providedCtx);
+			for (const stage of stages) Object.assign(stage.ctx, provided);
+			assertBindingsKept(stages.at(-1) as Stage);
+			downstream = await dispatch(index + 1, stages);
+			return continuation;
+		}
+		let result: unknown;
+		try {
+			result = await Reflect.apply(run, item, [
+				{
+					input,
+					ctx,
+					next: (providedCtx = {}) => {
+						if (finished || nextCalled)
+							return Promise.reject(
+								new Error("Middleware next() called multiple times or after middleware settled."),
+							);
+						nextCalled = true;
+						continuationWork = proceed(providedCtx);
+						// Observe a detached rejection even while the middleware is still running.
+						void continuationWork.catch(() => {});
+						return continuationWork;
+					},
 				},
-			},
-		]);
+			]);
+		} finally {
+			finished = true;
+			// Promise.all([next(), audit()]) can reject while next() still uses services.
+			// Join it without replacing the middleware's own outcome.
+			if (continuationWork) await Promise.allSettled([continuationWork]);
+		}
 
 		assertBindingsKept(stages.at(-1) as Stage);
 
@@ -972,7 +983,11 @@ function jsonAcceptSpecificity(type: string, subtype: string): number {
 	return -1;
 }
 
-export function problem(
+export function stoppingResponse() {
+	return problem("https://routa-ts.dev/problems/stopping", "Service Unavailable", 503);
+}
+
+function problem(
 	type: string,
 	title: string,
 	status: number,

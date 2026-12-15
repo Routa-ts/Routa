@@ -168,6 +168,8 @@ for (const [zodVersion, label] of zodVersions) {
 	});
 	if (nodeConsumer.status !== 0)
 		throw new Error(`Node consumer failed: ${nodeConsumer.stderr} ${nodeConsumer.error ?? ""}`);
+	if (!nodeConsumer.stdout.includes("Node lifecycle completed without process ownership."))
+		throw new Error("Early process exit in the Node lifecycle consumer.");
 	process.stdout.write(nodeConsumer.stdout);
 	run("vp", ["run", "test"], appDir);
 	run("vp", ["exec", "routa", "openapi", "check"], appDir);

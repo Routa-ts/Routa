@@ -194,12 +194,15 @@ The [logging guide](/docs/guides/logging/) shows how to share this logger with y
 ### Events Routa Writes
 
 Routa enables logging when a logger is configured. Set `logger: false` to disable it. The
-runtime emits two startup lifecycle events and two request events. Request events go through
+runtime emits lifecycle and request events. Request events go through
 the request logger, so their data starts with `requestId`, then `correlationId` when present:
 
 | Event                    | Level   | Data                                                                                                |
 | ------------------------ | ------- | --------------------------------------------------------------------------------------------------- |
-| `api.started`            | `info`  | `host`, `port`, `routes`                                                                            |
+| `api.started`            | `info`  | `port`, `routes`, plus `host` in the CLI                                                            |
+| `api.failed`             | `error` | `startServer` failure code and phase                                                                |
+| `api.deadline_exceeded`  | `error` | The shutdown budget expired                                                                         |
+| `api.stopped`            | `info`  | Tracked work and cleanup settled                                                                    |
 | `api.start_failed`       | `error` | `error`, `host`, `port`                                                                             |
 | `http.response.prepared` | `info`  | `requestId`, `method`, `route`, `status`, `durationMs`                                              |
 | `http.error`             | `error` | `requestId`, `method`, `route`, `status`, `code`, `stage`, and sometimes `issueCount`, `issueCodes` |
@@ -432,6 +435,24 @@ services factory that fails at startup rejects `createApplication` and stops `ro
 a server that cannot listen logs `api.start_failed`. A cleanup callback that fails logs
 `services.cleanup_failed`, and `dispose()` rejects with its error. An error thrown by a handler
 you add to the Hono app goes to Hono's `app.onError()`.
+
+## `lifecycle`
+
+```ts
+lifecycle?: { readonly shutdownTimeoutMs?: number }
+```
+
+[Programmatic Node servers](/docs/reference/core/#startserver) use one shutdown
+budget for startup, requests, transmission and cleanup. Set an integer from 0 to
+2,147,483,647 milliseconds. The default is 30,000. Zero requests immediate expiry,
+even for an idle instance. An invalid value rejects startup before the environment
+loader runs. The current CLI and in-memory test helper do not use this budget.
+
+```ts title="src/routa.ts"
+import { createRouta } from "@routa-ts/core";
+
+export default createRouta({ lifecycle: { shutdownTimeoutMs: 5000 } });
+```
 
 ## `lifecycleHeaders`
 

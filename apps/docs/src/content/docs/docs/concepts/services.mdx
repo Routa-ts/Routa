@@ -579,10 +579,10 @@ Your application owns the services, their configuration, the resources they acqu
 those resources are released, and every business decision the services make. Service
 contracts never appear in OpenAPI, and adopting services does not change any HTTP response.
 
-<Aside type="caution" title="Partial: no graceful shutdown yet">
+<Aside type="caution" title="Programmatic shutdown">
 	Application, route-file, and method services, middleware service requirements, their
 	cleanup, the generated test application with scope replacement, and the reserved
-	`ctx.services` are implemented. Graceful shutdown is not implemented. `routa dev` and
+	`ctx.services` are implemented. Use [startServer](/docs/reference/core/#startserver) for graceful shutdown. `routa dev` and
 	`routa start` do not yet run application cleanup when the process receives `SIGINT` or
 	`SIGTERM`.
 </Aside>

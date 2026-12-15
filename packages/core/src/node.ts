@@ -1,12 +1,12 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
-import { initializeApplication, environmentFailures } from "./hono-runtime.js";
+import { initializeApplication, environmentFailures, stoppingResponder } from "./hono-runtime.js";
 import { requestLifetimes } from "./request-lifecycle.js";
-import { problem } from "./request-execution.js";
+
 import { RequestCancellationError, type RoutaConfig } from "./index.js";
 import type { RoutaLogger } from "./logger.js";
-import { requestIdHeader } from "@routa-ts/contract-rules";
+
 import { assertCreatedLogger } from "./logger-registry.js";
 import { loadProject, projectLogger } from "./project.js";
 import { createCleanupScope } from "./services.js";
@@ -36,6 +36,7 @@ type Report<T extends "completed" | "deadlineExceeded" = "completed" | "deadline
 		primaryFailure: Failure | undefined;
 		failures: readonly Failure[];
 		failureCount: number;
+		failureCounts: Readonly<Partial<Record<Phase, number>>>;
 	}>;
 
 function budget(config: RoutaConfig) {
@@ -72,6 +73,7 @@ export function startServer(app: Definition) {
 	let began = 0;
 	let primaryFailure: Failure | undefined;
 	const failures: Failure[] = [];
+	const failureCounts: Partial<Record<Phase, number>> = {};
 	let failureCount = 0;
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	// An owner may await closed without separately observing a startup rejection.
@@ -90,6 +92,7 @@ export function startServer(app: Definition) {
 	}
 	function record(failure: Failure) {
 		failureCount++;
+		failureCounts[failure.phase] = (failureCounts[failure.phase] ?? 0) + 1;
 		if (failures.length < 10) failures.push(Object.freeze(failure));
 		log("error", "api.failed", "Routa lifecycle failure.", { ...failure });
 	}
@@ -100,6 +103,7 @@ export function startServer(app: Definition) {
 			pending: Object.freeze({ ...pending }),
 			primaryFailure,
 			failures: Object.freeze([...failures]),
+			failureCounts: Object.freeze({ ...failureCounts }),
 			failureCount,
 		});
 	}
@@ -114,8 +118,12 @@ export function startServer(app: Definition) {
 		// finish writing. Close admission first, then let close() reap idle sockets.
 		if (pending.transmissions) await transmitted.promise;
 		const disconnected = new Promise<void>((resolve) => {
-			if (server) server.close(() => resolve());
-			else resolve();
+			if (server) {
+				server.close(() => resolve());
+				// No response remains to flush. Half-read headers and abandoned uploads
+				// are not application work, even when Node keeps their sockets open.
+				server.closeAllConnections();
+			} else resolve();
 		});
 		await Promise.all([initialization.promise, disconnected]);
 		if (active.size) await drained.promise;
@@ -146,6 +154,7 @@ export function startServer(app: Definition) {
 	}
 	function fail(code: string, phase: Phase) {
 		if (primaryFailure || state === "stopped") return;
+		pending.initialization = 0;
 		primaryFailure = Object.freeze({ code, phase });
 		record(primaryFailure);
 		void shutdown();
@@ -154,8 +163,69 @@ export function startServer(app: Definition) {
 		if (state !== "starting") throw interrupted;
 	}
 	const interrupted = Symbol();
+	function handleRequests(
+		hono: Awaited<ReturnType<typeof initializeApplication>>,
+		stopping: ReturnType<typeof stoppingResponder>,
+	) {
+		return getRequestListener(
+			async (request, { outgoing }) => {
+				const admitted = state === "running";
+				// Either half can settle first. A disconnected handler and a queued
+				// response both retain the signal until the other half settles.
+				const controller = new AbortController();
+				if (admitted) active.add(controller);
+				let oneSettled = false;
+				function settleHalf() {
+					if (!oneSettled) {
+						oneSettled = true;
+						return;
+					}
+					active.delete(controller);
+					if (state === "stopping" && !active.size) drained.resolve();
+				}
+				pending.transmissions++;
+				const sent = () => {
+					outgoing.off("finish", sent);
+					outgoing.off("close", sent);
+					pending.transmissions--;
+					settleHalf();
+					if (state === "stopping" && !pending.transmissions) transmitted.resolve();
+				};
+				outgoing.once("finish", sent);
+				outgoing.once("close", sent);
+
+				if (!admitted) {
+					settleHalf();
+					return stopping.fetch(request);
+				}
+				let cleaning = false;
+				pending.requestExecution++;
+				requestLifetimes.set(request, {
+					signal: controller.signal,
+					cleaning() {
+						cleaning = true;
+						pending.requestExecution--;
+						pending.requestCleanup++;
+					},
+					failed() {
+						if (state === "stopping") record({ code: "cleanupFailed", phase: "requestCleanup" });
+					},
+				});
+				try {
+					return await hono.fetch(request);
+				} finally {
+					if (cleaning) pending.requestCleanup--;
+					else pending.requestExecution--;
+					requestLifetimes.delete(request);
+					settleHalf();
+				}
+			},
+			{ overrideGlobalObjects: false },
+		);
+	}
 	async function initialize() {
 		let phase: Phase = "configuration";
+		let code = "invalidLogger";
 		try {
 			const configured = projectLogger(app.config);
 			if (configured !== undefined)
@@ -165,6 +235,7 @@ export function startServer(app: Definition) {
 					"Set logger: false to turn logging off.",
 				);
 			logger = configured;
+			code = "invalidShutdownTimeoutMs";
 			const value = budget(app.config);
 			if (value === undefined) {
 				fail("invalidShutdownTimeoutMs", phase);
@@ -173,13 +244,22 @@ export function startServer(app: Definition) {
 			timeout = value;
 			await Promise.resolve();
 			checkpoint();
+			code = "projectMismatch";
 			const project = await loadProject(
 				async (file) => {
 					checkpoint();
 
 					const load = app.modules[file];
-					if (!load) throw new Error("Missing application module. Run routa generate.");
-					return load();
+					if (!load) {
+						code = "missingModule";
+						throw new Error();
+					}
+					try {
+						return await load();
+					} catch {
+						code = "moduleLoadFailed";
+						throw new Error();
+					}
 				},
 				{ runtimeMode: "start" },
 				{ config: app.config, logger },
@@ -187,6 +267,7 @@ export function startServer(app: Definition) {
 
 			checkpoint();
 			phase = "initialization";
+			code = "startupFailed";
 			const hono = await initializeApplication(
 				project.routes,
 				project.settled,
@@ -197,77 +278,31 @@ export function startServer(app: Definition) {
 			);
 			checkpoint();
 			phase = "listener";
-			const handle = getRequestListener(
-				async (request, { outgoing }) => {
-					if (state !== "running") {
-						const response = problem(
-							"https://routa-ts.dev/problems/stopping",
-							"Service Unavailable",
-							503,
-						);
-						response.headers.set("connection", "close");
-						response.headers.set(requestIdHeader, crypto.randomUUID());
-						return response;
-					}
-					// Either half can settle first. A disconnected handler and a queued
-					// response both retain the signal until the other half settles.
-					const controller = new AbortController();
-					active.add(controller);
-					let oneSettled = false;
-					function settleHalf() {
-						if (!oneSettled) {
-							oneSettled = true;
-							return;
-						}
-						active.delete(controller);
-						if (state === "stopping" && !active.size) drained.resolve();
-					}
-					pending.transmissions++;
-					const sent = () => {
-						outgoing.off("finish", sent);
-						outgoing.off("close", sent);
-						pending.transmissions--;
-						settleHalf();
-						if (state === "stopping" && !pending.transmissions) transmitted.resolve();
-					};
-					outgoing.once("finish", sent);
-					outgoing.once("close", sent);
-
-					let cleaning = false;
-					pending.requestExecution++;
-					requestLifetimes.set(request, {
-						signal: controller.signal,
-						cleaning() {
-							cleaning = true;
-							pending.requestExecution--;
-							pending.requestCleanup++;
-						},
-						failed() {
-							record({ code: "cleanupFailed", phase: "requestCleanup" });
-						},
-					});
-					try {
-						return await hono.fetch(request);
-					} finally {
-						if (cleaning) pending.requestCleanup--;
-						else pending.requestExecution--;
-						requestLifetimes.delete(request);
-						settleHalf();
-					}
-				},
-				{ overrideGlobalObjects: false },
-			);
+			code = "listenerFailed";
+			const port = app.config.port ?? 3000;
+			if (!Number.isInteger(port) || port < 0 || port > 65535) {
+				fail("invalidPort", phase);
+				return;
+			}
+			const stopping = stoppingResponder(project.settled);
+			const handle = handleRequests(hono, stopping);
 			const listener = createServer((req, res) => {
 				void handle(req, res);
 			});
 			server = listener;
 			const ready = Promise.withResolvers<void>();
-			listener.on("error", () => {
-				fail("listenerFailed", "listener");
+			listener.on("error", (error: NodeJS.ErrnoException) => {
+				const reason =
+					error.code === "EADDRINUSE"
+						? "addressInUse"
+						: error.code === "ENOTFOUND"
+							? "hostNotFound"
+							: "listenerFailed";
+				fail(reason, "listener");
 				ready.resolve();
 			});
 			listener.once("close", () => ready.resolve());
-			listener.listen(app.config.port ?? 3000, app.config.host ?? "127.0.0.1", () => {
+			listener.listen(port, app.config.host ?? "127.0.0.1", () => {
 				if (state !== "starting") {
 					listener.close();
 					return;
@@ -284,12 +319,7 @@ export function startServer(app: Definition) {
 			});
 			await ready.promise;
 		} catch (error) {
-			if (error !== interrupted)
-				fail(
-					environmentFailures.get(error as object)
-						?? (phase === "listener" ? "listenerFailed" : "startupFailed"),
-					phase,
-				);
+			if (error !== interrupted) fail(environmentFailures.get(error as object) ?? code, phase);
 		} finally {
 			pending.initialization = 0;
 		}

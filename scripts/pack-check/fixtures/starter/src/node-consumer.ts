@@ -2,9 +2,15 @@ import { strict as assert } from "node:assert";
 import { startServer } from "@routa-ts/core/node";
 import { app } from "../.routa/app.gen.js";
 
+const handlers = () =>
+	(["SIGTERM", "SIGINT", "uncaughtException", "unhandledRejection"] as const).map((name) =>
+		process.listeners(name),
+	);
+const original = handlers();
 const server = startServer({ ...app, config: { ...app.config, port: 0 } });
 try {
 	const { port } = await server.started;
+	assert.deepEqual(handlers(), original);
 	const response = await fetch(`http://127.0.0.1:${port}/status`);
 	assert.equal(response.status, 200);
 	assert.deepEqual(await response.json(), { ok: true });
@@ -45,3 +51,5 @@ assert.equal(deadline.pending.initialization, 1);
 assert.equal(interrupted.state, "stopping");
 finish();
 assert.equal((await interrupted.closed).pending.initialization, 0);
+assert.deepEqual(handlers(), original);
+console.log("Node lifecycle completed without process ownership.");

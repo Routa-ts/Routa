@@ -18,6 +18,7 @@ import type { RoutaLogger } from "./logger.js";
 import { requestLoggers } from "./logger-registry.js";
 import {
 	createRequestExecutor,
+	stoppingResponse,
 	internalErrorResponse,
 	isBodylessStatus,
 	logRequestError,
@@ -956,4 +957,16 @@ function compareShapes(left: string, right: string): number {
 
 function compareText(left: string, right: string): number {
 	return Number(left > right) - Number(left < right);
+}
+
+/** Keep the normal identity and response logging boundary, with no application routes. */
+export function stoppingResponder(options: SettledOptions) {
+	const app = new Hono();
+	identifyRequests(app, options.logger, options.correlationHeader, undefined);
+	app.all("*", () => {
+		const response = stoppingResponse();
+		response.headers.set("connection", "close");
+		return response;
+	});
+	return app;
 }

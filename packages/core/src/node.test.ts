@@ -39,15 +39,21 @@ it("starts independent listeners and shares each shutdown", async () => {
 it("interrupts a pending environment without calling later factories", async () => {
 	const entered = Promise.withResolvers<void>();
 	const env = Promise.withResolvers<object>();
-	const server = startServer(
-		project({
-			lifecycle: { shutdownTimeoutMs: 0 },
+	let built = false;
+	const definition = servicesProject(() => {
+		built = true;
+		return { db: {} };
+	}, 0);
+	const server = startServer({
+		...definition,
+		config: {
+			...definition.config,
 			env: () => {
 				entered.resolve();
 				return env.promise;
 			},
-		}),
-	);
+		},
+	});
 	await entered.promise;
 	const stop = server.shutdown();
 	expect(await stop).toMatchObject({ outcome: "deadlineExceeded", pending: { initialization: 1 } });
@@ -58,6 +64,7 @@ it("interrupts a pending environment without calling later factories", async () 
 		pending: { initialization: 0 },
 	});
 	expect(await server.shutdown()).toBe(await stop);
+	expect(built).toBe(false);
 });
 
 function routed(run: (signal: AbortSignal) => Promise<void>, timeout = 0) {
@@ -197,8 +204,8 @@ it("tears down after an occupied port without stopping the existing listener", a
 	try {
 		const { port } = await first.started;
 		const second = startServer(project({ port }));
-		await expect(second.started).rejects.toEqual({ code: "listenerFailed", phase: "listener" });
-		expect((await second.closed).primaryFailure?.code).toBe("listenerFailed");
+		await expect(second.started).rejects.toEqual({ code: "addressInUse", phase: "listener" });
+		expect((await second.closed).primaryFailure?.code).toBe("addressInUse");
 		expect(first.state).toBe("running");
 	} finally {
 		await first.shutdown();
@@ -209,13 +216,30 @@ it("refuses a pipelined request on a draining connection", async () => {
 	const entered = Promise.withResolvers<AbortSignal>();
 	const release = Promise.withResolvers<void>();
 	let calls = 0;
-	const server = startServer(
-		routed(async (signal) => {
-			calls++;
-			entered.resolve(signal);
-			await release.promise;
-		}, 2000),
-	);
+	const statuses: unknown[] = [];
+	const app = routed(async (signal) => {
+		calls++;
+		entered.resolve(signal);
+		await release.promise;
+	}, 2000);
+	const server = startServer({
+		config: {
+			...app.config,
+			correlation: true,
+			logger: createLogger({
+				sink: (e) => {
+					if (e.event === "http.response.prepared") statuses.push(e.data?.status);
+				},
+			}),
+		},
+		modules: {
+			...app.modules,
+			".routa/routes.gen.ts": async () => ({
+				...(await app.modules[".routa/routes.gen.ts"]()),
+				routaCorrelationHeader: "x-correlation-id",
+			}),
+		},
+	});
 	const { port } = await server.started;
 	const socket = connect(port, "127.0.0.1");
 	const request = "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n";
@@ -227,7 +251,7 @@ it("refuses a pipelined request on a draining connection", async () => {
 		socket.write(request);
 		const signal = await entered.promise;
 		const stop = server.shutdown();
-		socket.write(request);
+		socket.write(request.replace("Host:", "x-correlation-id: late\r\nHost:"));
 		await new Promise((resolve) => setTimeout(resolve, 30));
 		release.resolve();
 		await once(socket, "close");
@@ -236,6 +260,8 @@ it("refuses a pipelined request on a draining connection", async () => {
 		expect(calls).toBe(1);
 		expect(text).toContain("204 No Content");
 		expect(text).toContain("503 Service Unavailable");
+		expect(text.toLowerCase()).toContain("x-correlation-id: late");
+		expect(statuses.sort()).toEqual([204, 503]);
 	} finally {
 		release.resolve();
 		socket.destroy();
@@ -463,4 +489,177 @@ it("logs configuration and import failures through the configured safe logger", 
 	const missing = startServer({ ...project({ logger }), modules: {} });
 	await missing.closed;
 	expect(events.filter((name) => name === "api.failed")).toHaveLength(2);
+});
+
+it("keeps a concurrent next() alive when a sibling task rejects", async () => {
+	const entered = Promise.withResolvers<void>(),
+		release = Promise.withResolvers<void>();
+	const events: string[] = [];
+	const reports: unknown[] = [];
+	const audit = Error("audit");
+	const app = servicesProject(({ onCleanup }) => {
+		onCleanup(() => events.push("released"));
+		return { db: {} };
+	});
+	const server = startServer({
+		...app,
+		config: {
+			...app.config,
+			onRequestError: (e: unknown) => {
+				reports.push(e);
+			},
+		},
+		modules: {
+			".routa/routes.gen.ts": async () => ({
+				routaApplicationServices: ["db"],
+				routaRoutes: [{ file: "route.ts", path: "/", methods: ["GET"] }],
+			}),
+			"route.ts": async () => ({
+				default: {
+					middleware: [
+						createMiddleware({
+							run: async ({ next }) => {
+								const [result] = await Promise.all([
+									next(),
+									entered.promise.then(() => {
+										throw audit;
+									}),
+								]);
+								return result;
+							},
+						}),
+					],
+					get: createRoute({
+						responses: { ok: { status: 204 } },
+						run: async ({ ctx }) => {
+							entered.resolve();
+							await release.promise;
+							events.push(ctx.signal.aborted ? "aborted" : "running");
+							return { type: "ok" };
+						},
+					}),
+				},
+			}),
+		},
+	});
+	const { port } = await server.started;
+	const request = fetch(`http://127.0.0.1:${port}`).catch(() => undefined);
+	await entered.promise;
+	try {
+		const report = await server.shutdown();
+		expect(report.pending.requestExecution).toBe(1);
+		expect(events).toEqual([]);
+	} finally {
+		release.resolve();
+		await server.closed;
+		await request;
+	}
+	expect(events).toEqual(["aborted", "released"]);
+	expect(reports).toEqual([audit]);
+});
+
+it.each([true, false])(
+	"only suppresses the identical shutdown reason (cooperative=%s)",
+	async (cooperative) => {
+		const entered = Promise.withResolvers<void>();
+		const errors: unknown[] = [];
+		const app = routed(async (signal) => {
+			entered.resolve();
+			await once(signal, "abort");
+			throw cooperative ? signal.reason : Error("independent");
+		});
+		const server = startServer({
+			...app,
+			config: {
+				...app.config,
+				onRequestError: (error: unknown) => {
+					errors.push(error);
+				},
+			},
+		});
+		const { port } = await server.started;
+		const request = fetch(`http://127.0.0.1:${port}`).catch(() => undefined);
+		await entered.promise;
+		await server.shutdown();
+		await server.closed;
+		await request;
+		expect(errors).toHaveLength(cooperative ? 0 : 1);
+	},
+);
+
+it.each(["", "GET / HTTP/1.1\r\nHost: loca"])(
+	"reaps sockets with no admitted work %j",
+	async (bytes) => {
+		const server = startServer(project({ lifecycle: { shutdownTimeoutMs: 250 } }));
+		const socket = connect((await server.started).port, "127.0.0.1");
+		try {
+			await once(socket, "connect");
+			socket.write(bytes);
+			await new Promise((resolve) => setTimeout(resolve, 20));
+			expect((await server.shutdown()).outcome).toBe("completed");
+		} finally {
+			socket.destroy();
+			await server.shutdown();
+		}
+	},
+);
+
+it("reports a failed loader as settled at immediate expiry", async () => {
+	const server = startServer(
+		project({
+			lifecycle: { shutdownTimeoutMs: 0 },
+			env: () => {
+				throw Error("private");
+			},
+		}),
+	);
+	await expect(server.started).rejects.toMatchObject({ code: "ROUTA_ENV_LOAD_FAILED" });
+	expect((await server.shutdown()).pending.initialization).toBe(0);
+});
+it("keeps pre-shutdown request failures out of application cleanup results", async () => {
+	const app = servicesProject(({ onCleanup }) => {
+		onCleanup(() => {
+			throw Error("db");
+		});
+		return { db: {} };
+	}, 1000);
+	const server = startServer({
+		...app,
+		modules: {
+			".routa/routes.gen.ts": async () => ({
+				routaApplicationServices: ["db"],
+				routaRoutes: [
+					{
+						file: "route.ts",
+						path: "/",
+						methods: ["GET"],
+						services: { routeFile: { names: ["item"] } },
+					},
+				],
+			}),
+			"route.ts": async () => ({
+				default: {
+					services: ({ onCleanup }: { onCleanup: (fn: () => void) => void }) => {
+						for (let i = 0; i < 12; i++)
+							onCleanup(() => {
+								throw Error("request");
+							});
+						return { item: 1 };
+					},
+					get: { responses: { ok: { status: 204 } }, run: () => ({ type: "ok" }) },
+				},
+			}),
+		},
+	});
+	try {
+		const { port } = await server.started;
+		expect((await fetch(`http://127.0.0.1:${port}`)).status).toBe(204);
+	} finally {
+		await server.shutdown();
+	}
+	expect(await server.closed).toMatchObject({
+		failureCount: 1,
+		failureCounts: { applicationCleanup: 1 },
+		failures: [{ phase: "applicationCleanup" }],
+	});
 });

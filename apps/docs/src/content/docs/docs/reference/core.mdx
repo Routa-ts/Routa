@@ -78,10 +78,25 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   may leave external resources open. A pending callback holds later cleanup in
   reverse registration order and can keep `closed` pending indefinitely.
 
+Reports count request cleanup failures during shutdown and application cleanup
+failures. Earlier request cleanup failures stay in request logs. `failureCounts`
+gives totals by phase even when the first ten entries fill up.
+
+| Code                                                | What to check                                                        |
+| --------------------------------------------------- | -------------------------------------------------------------------- |
+| `invalidLogger`                                     | Use `createLogger` or disable logging with `false`.                  |
+| `missingModule`, `projectMismatch`                  | Check the project configuration, regenerate and rebuild.             |
+| `moduleLoadFailed`                                  | Check the generated imports and application module initialization.   |
+| `ROUTA_ENV_LOAD_FAILED`, `ROUTA_ENV_INVALID_RESULT` | Check environment inputs and return a non-null, non-array object.    |
+| `startupFailed`                                     | Check service construction and route registration.                   |
+| `addressInUse`, `invalidPort`, `hostNotFound`       | Choose an available port from 0 through 65535 and a resolvable host. |
+| `listenerFailed`                                    | Inspect the host and network configuration.                          |
+| `cleanupFailed`                                     | Check the registered callbacks in the reported phase.                |
+
 Configure `lifecycle: { shutdownTimeoutMs: 5000 }` in `createRouta` to change the
 default 30,000 ms. Supply an integer from 0 through 2,147,483,647. Other values
 reject startup with `invalidShutdownTimeoutMs` before environment or service
-initialization. Zero expires immediately. The first stop sets one budget across
+initialization. Zero expires immediately, even with no pending requests. Only `startServer` applies this setting in this release. The first stop sets one budget across
 startup, draining and cleanup. Expiry closes connections and requests cancellation.
 It cannot preempt JavaScript. Your supervisor enforces wall-clock limits if the
 event loop stalls.
@@ -100,7 +115,7 @@ new RequestCancellationError()
 The constructor takes no arguments. Routa creates the error for you.
 
 Rename any middleware-provided `signal` key, including its declarations, `next()`
-payloads and readers. Regenerate and commit the project files. Middleware, request
+payloads and readers. Rename `signal` in low-level `createContext()` results too, or requests fail with 500. Regenerate and commit the project files. Middleware, request
 factories and handlers receive the same readonly `ctx.signal`. Pass it to cancellable
 work such as `fetch(url, { signal: ctx.signal })`. During ordinary draining it stays
 active. A client disconnect alone does not abort it.

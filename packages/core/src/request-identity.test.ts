@@ -1735,3 +1735,24 @@ describe("request identity (types)", () => {
 function typesOnly(_check: () => void): void {}
 
 function expectType<T>(_value: T): void {}
+
+it("blocks signal replacement through createContext and next even without type checks", async () => {
+	const forged = { signal: new AbortController().signal };
+	const app = createHonoApp([
+		{ ...echoRoute, path: "/context", createContext: () => forged },
+		{
+			...echoRoute,
+			path: "/next",
+			contract: {
+				...echoRoute.contract,
+				middleware: [
+					createMiddleware({
+						// @ts-expect-error Exercise runtime protection for JavaScript callers.
+						run: ({ next }) => next(forged),
+					}),
+				],
+			},
+		},
+	]);
+	for (const path of ["/context", "/next"]) expect((await app.request(path)).status).toBe(500);
+});
