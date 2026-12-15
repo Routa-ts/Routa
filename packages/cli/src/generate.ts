@@ -95,7 +95,10 @@ export function writeGeneratedState(
 	);
 
 	try {
-		writeGeneratedFile(join(cwd, ".routa/testing.gen.ts"), testingModuleSource(routes, services));
+		writeGeneratedFile(
+			join(cwd, ".routa/testing.gen.ts"),
+			testingModuleSource(routes, services, environment !== undefined),
+		);
 	} catch (error) {
 		// Keep the two files describing the same routes: put the previous route table back.
 		if (previous === undefined) {

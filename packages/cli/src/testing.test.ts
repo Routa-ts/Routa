@@ -362,8 +362,11 @@ describe("generated test applications", () => {
 		await expect(createTestApp({ services: { clock: {} } })).rejects.toThrow(
 			"The replacement services for the application must be a factory.",
 		);
+		await expect(createTestApp({ env: {} })).rejects.toThrow(
+			"Cannot replace env without a configured environment loader.",
+		);
 		await expect(createTestApp({ service: factory })).rejects.toThrow(
-			'createTestApp() accepts only services and routes, received "service".',
+			'createTestApp() accepts only env, services and routes, received "service".',
 		);
 		expect(events).toEqual([]);
 	}, 30_000);
@@ -588,3 +591,96 @@ function expectPassed(result: {
 
 	expect(result.code).toBe(0);
 }
+
+it("shares the selected environment across factories, middleware and handlers", async () => {
+	const cwd = project({
+		"src/services.ts": clockServices,
+		"src/env.ts": `let calls = 0;
+ export async function loadEnv() {
+ return { count: ++calls, ...({} as { label?: string }) };
+ }`,
+		"src/routa.ts": `import {createRouta} from "@routa-ts/core";
+ import {defineAppServices} from "./services.js";
+ import {loadEnv} from "./env.js";
+ export default createRouta({logger:false, env: loadEnv, services: defineAppServices(({env}) => {
+ const count: number = env.count;
+ // @ts-expect-error no unknown keys
+ void env.other;
+ return {clock:{now:()=>String(count)}};
+ })});`,
+		"src/routes/time/route.ts": `import {createRouteRoot, createRoute, defineServices, createMiddleware} from "@routa-ts/core";
+ import {z} from "zod";
+ export interface Scoped { value: number; settings: object }
+ export interface Method { same: boolean }
+ const check = createMiddleware({run:({ctx,next})=> {
+ if (typeof ctx.env.count !== "number") throw new Error("missing");
+ return next();
+ }});
+ export default createRouteRoot("/time")({
+ services: defineServices<Scoped>()(({ctx})=>({value:ctx.env.count,settings:ctx.env})),
+ get:createRoute({services:defineServices<Method>()(({ctx})=>({same:ctx.env === ctx.services.settings})), middleware:[check],responses:{ok:{status:200,schema:z.string()}},
+ run:({ctx})=>({type:"ok",data:[ctx.services.clock.now(),ctx.services.value,ctx.env.count,ctx.services.same && ctx.services.settings === ctx.env].join("/")})})
+ });`,
+		"test/types.ts": `import {createTestApp} from "../.routa/testing.gen.js";
+ void createTestApp({env:{count:2},services:({env})=>({clock:{now:()=>String(env.count)}})});
+ // @ts-expect-error missing count
+ void createTestApp({env:{}});
+ // @ts-expect-error wrong type
+ void createTestApp({env:{count:"bad"}});`,
+	});
+	expectPassed(await run(["check"], { cwd }));
+	const { createTestApp } = await importTesting(cwd);
+	await expect(createTestApp({ env: null })).rejects.toThrow(
+		"Routa environment initialization failed.",
+	);
+	for (const [options, expected] of [
+		[{ env: { count: 9 } }, "9/9/9/true"],
+		[undefined, "1/1/1/true"],
+		[{ env: { count: 3 }, services: () => ({ clock: { now: () => "fake" } }) }, "fake/3/3/true"],
+		[undefined, "2/2/2/true"],
+	] as const) {
+		const app = await createTestApp(options);
+		try {
+			expect(await (await app.request("/time")).json()).toBe(expected);
+		} finally {
+			await app.dispose();
+		}
+	}
+});
+
+it("explains how to break circular application service inference", async () => {
+	const cwd = project({
+		"src/services.ts": clockServices,
+		"src/routa.ts": productionConfig.replace("logger: false", "env: () => ({}), logger: false"),
+		"src/routes/time/route.ts": timeRoute,
+	});
+	const check = await run(["check"], { cwd });
+	expect(check.stderr).toContain("ROUTA_ENV_LOADER_REQUIRED");
+});
+
+it.each([
+	['import { load as loadEnv } from "envpkg";', 'typeof import("envpkg")["load"]'],
+	[
+		'import { "load-env" as loadEnv } from "./env.js";',
+		'typeof import("../src/env.js")["load-env"]',
+	],
+	[
+		'const loadEnv = () => ({count:1}); export { loadEnv as "load-env" };',
+		'typeof import("../src/routa.js")["load-env"]',
+	],
+])("references the named loader independently of services for %s", async (loader, reference) => {
+	const cwd = project({
+		"src/services.ts": clockServices,
+		"src/routa.ts":
+			loader
+			+ "\n"
+			+ productionConfig
+				.replace("logger: false", "env: loadEnv, logger: false")
+				.replace("({ onCleanup }) => {", "({ onCleanup, env }) => { const n: number = env.count;"),
+		"src/routes/time/route.ts": timeRoute,
+		"src/provider.d.ts": 'declare module "envpkg" { export function load(): { count: number }; }',
+		"src/env.ts": 'const load = () => ({count:1}); export {load as "load-env"};',
+	});
+	expectPassed(await run(["check"], { cwd }));
+	expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(reference);
+});

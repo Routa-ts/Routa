@@ -13,6 +13,7 @@ import { contractTypeReference, type ServiceContractMetadata } from "./services.
 export function testingModuleSource(
 	routes: readonly RouteMetadata[],
 	services: ServiceContractMetadata | undefined,
+	environment = false,
 ): string {
 	const ordered = [...routes].sort(
 		(left, right) => compareText(left.path, right.path) || compareText(left.file, right.file),
@@ -27,6 +28,7 @@ export function testingModuleSource(
 		...(scoped.length > 0 ? ["RoutaFactoryCtxByPath"] : []),
 	];
 	const coreTypes = [
+		...(environment ? ["Register"] : []),
 		...(services ? ["ApplicationServicesFactory"] : []),
 		...(scoped.length > 0 ? ["RequestServicesFactory"] : []),
 	];
@@ -54,7 +56,7 @@ export type ServicesFactory<TScope extends keyof RoutaServicesFactories> =
 type RoutaServicesFactories = ${factories.length > 0 ? `{\n${factories.join("\n")}\n}` : "{}"};
 
 /** Factories that replace whole service scopes before a test application is built. */
-export type TestAppOptions = {
+export type TestAppOptions = {${environment ? '\n\treadonly env?: Register["environment"];' : ""}
 	readonly services?: ${services ? `ServicesFactory<"application">` : "never"};
 	readonly routes?: ${scoped.length > 0 ? `{\n${scoped.map(routeOptions).join("\n")}\n\t}` : "never"};
 };

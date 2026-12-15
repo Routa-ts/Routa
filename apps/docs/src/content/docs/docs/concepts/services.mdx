@@ -90,8 +90,9 @@ never the factory's concrete classes, so members the interface does not declare 
 error.
 
 When `routa dev` or `routa start` boots, Routa awaits the factory once, before the server
-listens. The factory receives the configured `logger` and `onCleanup`. It gets no request
-data, and it reads configuration through ordinary closures and imports. Routa then checks
+listens. The factory receives the configured `logger` and `onCleanup`. With an
+[environment loader](/docs/reference/configuration/#env), it also receives the resolved
+`env`. Request factories read the same object on `ctx.env`. Ordinary imports still work. Routa then checks
 that the returned object has exactly the declared names. A missing or extra name fails
 startup. Routa does not check the services' methods at runtime.
 

@@ -97,6 +97,13 @@ services in an in-memory test application, and where Routa's own checks already 
    [service factories](/docs/concepts/services/). A path passed to `request` resolves
    against `http://localhost`; a `URL` or `Request` works too.
 
+   For a project whose [loader](/docs/reference/configuration/#env) returns
+   `{ PAGE_SIZE: number }`, use `await createTestApp({ env: { PAGE_SIZE: 5 } })`.
+   Supply the complete output, including all required fields. The test instance skips
+   the loader and shares your object with factories, middleware and handlers. Combine
+   `env` with `services` and `routes` in the same options object. Static imports still
+   run. The override cannot replace imported values or prevent import-time validation.
+
 5. Replace services with test doubles. Write the doubles in an ordinary file, and annotate
    each factory with the generated `ServicesFactory` type for its scope. TypeScript then
    checks the factory against the scope's contract and the context it receives, so you do

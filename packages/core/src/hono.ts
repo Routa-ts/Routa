@@ -177,7 +177,10 @@ async function startApplication(
 	const services =
 		declaration
 		&& (await constructServices(
-			(onCleanup) => declaration.factory({ logger, onCleanup }),
+			(onCleanup) =>
+				declaration.factory({ logger, onCleanup, ...(env && { env }) } as Parameters<
+					typeof declaration.factory
+				>[0]),
 			declaration.names,
 			"application services factory",
 			scope,
@@ -233,7 +236,16 @@ export async function createProjectApplication(
 	options: CreateProjectApplicationOptions,
 ): Promise<ProjectApplication> {
 	const { config, logger, routes, settled, services } = await loadProject(load, options);
-	const application = await startApplication(routes, settled, services, config.env);
+	const replacement = options.replacements?.env;
+	if (replacement !== undefined && config.env === undefined) {
+		throw new TypeError("Cannot replace env without a configured environment loader.");
+	}
+	const application = await startApplication(
+		routes,
+		settled,
+		services,
+		replacement === undefined ? config.env : () => replacement,
+	);
 	return { application, config, logger, routes };
 }
 

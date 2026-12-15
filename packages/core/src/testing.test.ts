@@ -201,7 +201,7 @@ describe("createTestApplication", () => {
 
 		for (const options of [null, [], "services"]) {
 			await expect(createTestApplication(modules, options as never)).rejects.toThrow(
-				"createTestApp() expects an application services factory or { services, routes }.",
+				"createTestApp() expects an application services factory or { env, services, routes }.",
 			);
 		}
 

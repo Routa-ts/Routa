@@ -716,6 +716,16 @@ on a route root, and on an inline `createRoute`, including the shorthand `{ serv
 `services: defineAppServices(factory)`, or write `defineServices<AppServices>()(factory)`.
 Each binding must be a `const` declaration or a relative import.
 
+### `ROUTA_ENV_LOADER_REQUIRED`
+
+With application services, Routa needs a named export to infer the loader’s return
+type independently of the factory. An inline callback, an unexported local loader,
+a default import, or namespace access such as `config.loadEnv` triggers this error.
+
+Export the loader by name in `src/routa.ts` or use a named import such as
+`import { loadEnv } from "./env.js"`. Pass the function directly as
+[`env: loadEnv`](/docs/reference/configuration/#env).
+
 ### `ROUTA_SERVICES_SPREAD_UNRESOLVED`
 
 Warning. The default-exported `createRouta` config in `src/routa.ts`, or in the module
