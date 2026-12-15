@@ -29,7 +29,7 @@
 		"prepare:checks": "vp run prepare:local-cli && vp run --filter './apps/*' sync"
 	},
 	"devDependencies": {
-		"@changesets/cli": "3.0.3",
+		"@changesets/cli": "3.2.0",
 		"@types/node": "26.6.11",
 		"typescript": "7.0.2",
 		"vite-plus": "catalog:",
