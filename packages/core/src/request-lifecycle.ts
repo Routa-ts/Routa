@@ -3,6 +3,7 @@ export const requestLifetimes = new WeakMap<
 	Request,
 	{
 		signal: AbortSignal;
+		isCancellation: (error: unknown) => boolean;
 		cleaning: () => void;
 		failed: () => void;
 	}

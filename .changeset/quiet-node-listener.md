@@ -8,3 +8,8 @@ Start a generated application with `startServer(app)` from `@routa-ts/core/node`
 Regenerate and commit `.routa/app.gen.ts`. Rename any middleware or low-level `createContext()` key named
 `signal` before upgrading. Routa now supplies a readonly `ctx.signal` for cooperative
 shutdown. Use `closed` to wait for actual completion after a shutdown deadline.
+
+On every host, Routa waits for downstream work started by `next()` before
+releasing services or responding to a middleware failure. Racing `next()`
+against a rejecting timer no longer returns an early error response.
+Apply timeouts to the operation that needs to stop.

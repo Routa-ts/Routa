@@ -1,4 +1,5 @@
 /// <reference lib="es2024.promise" />
+import { setTimeout as delay } from "node:timers/promises";
 import { createLogger } from "./logger.js";
 import { createMiddleware, createRoute } from "./index.js";
 import { z } from "zod";
@@ -558,15 +559,22 @@ it("keeps a concurrent next() alive when a sibling task rejects", async () => {
 	expect(reports).toEqual([audit]);
 });
 
-it.each([true, false])(
-	"only suppresses the identical shutdown reason (cooperative=%s)",
-	async (cooperative) => {
+it.each(["direct", "timer", "unrelated", "getter"])(
+	"distinguishes shutdown cancellation from application errors (%s)",
+	async (kind) => {
 		const entered = Promise.withResolvers<void>();
 		const errors: unknown[] = [];
 		const app = routed(async (signal) => {
 			entered.resolve();
+			if (kind === "timer") return delay(5000, undefined, { signal });
 			await once(signal, "abort");
-			throw cooperative ? signal.reason : Error("independent");
+			if (kind === "getter")
+				throw Object.defineProperty(Error("independent"), "cause", {
+					get() {
+						throw Error("private");
+					},
+				});
+			throw kind === "direct" ? signal.reason : Error("independent", { cause: signal.reason });
 		});
 		const server = startServer({
 			...app,
@@ -583,7 +591,7 @@ it.each([true, false])(
 		await server.shutdown();
 		await server.closed;
 		await request;
-		expect(errors).toHaveLength(cooperative ? 0 : 1);
+		expect(errors).toHaveLength(kind === "timer" || kind === "direct" ? 0 : 1);
 	},
 );
 
@@ -662,4 +670,25 @@ it("keeps pre-shutdown request failures out of application cleanup results", asy
 		failureCounts: { applicationCleanup: 1 },
 		failures: [{ phase: "applicationCleanup" }],
 	});
+});
+
+it("identifies the generated import without disclosing the thrown error", async () => {
+	const file = "src/routes/orders/route.ts";
+	const server = startServer({
+		...project(),
+		modules: {
+			".routa/routes.gen.ts": async () => ({
+				routaRoutes: [{ file, path: "/orders", methods: ["GET"] }],
+			}),
+			[file]: async () => {
+				throw Error("private");
+			},
+		},
+	});
+	await expect(server.started).rejects.toEqual({
+		code: "moduleLoadFailed",
+		phase: "configuration",
+		file,
+	});
+	expect(JSON.stringify(await server.closed)).not.toContain("private");
 });

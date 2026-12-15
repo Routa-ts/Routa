@@ -67,11 +67,15 @@ export type {
 
 type RuntimeMode = "dev" | "start";
 
-export type HonoRoute<TCtx = unknown> = {
+type InitialContext<T> = T & { readonly signal?: never };
+export type HonoRoute<TCtx = object> = {
 	method: HttpMethod;
 	path: string;
 	contract: AnyRouteContract;
-	createContext?: () => TCtx | Promise<TCtx>;
+	// Without the then guard, a Promise itself satisfies the synchronous object branch.
+	createContext?: () =>
+		| (InitialContext<TCtx> & { readonly then?: never })
+		| Promise<InitialContext<TCtx>>;
 	/**
 	 * The route file's and the method's services. Each factory runs once per request, after the
 	 * middleware that precede it; its services join `ctx.services` for the rest of the chain.

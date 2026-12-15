@@ -240,8 +240,8 @@ export function createRequestExecutor(
 		try {
 			response = await execute(request, params, state, constructed, failures);
 		} catch (error) {
-			const signal = requestLifetimes.get(request)?.signal;
-			if (signal?.aborted && thrownValue(error) === signal.reason) return stoppingResponse();
+			if (requestLifetimes.get(request)?.isCancellation(thrownValue(error)))
+				return stoppingResponse();
 			response = failedResponse(error);
 
 			// Only a failure Routa answers with a server error is unexpected. Rejected input answers

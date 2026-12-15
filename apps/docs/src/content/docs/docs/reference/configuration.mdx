@@ -128,7 +128,7 @@ The interface the server binds to. Defaults to `127.0.0.1`, which accepts local
 connections only. Container and platform deployments generally need `0.0.0.0`; set that
 through the `HOST` environment variable so local development keeps the safer default.
 
-**Overridden by:** `HOST`.
+**CLI override** — `HOST`. Programmatic `startServer(app)` reads the configured host directly.
 
 ## `port`
 
@@ -136,10 +136,9 @@ through the `HOST` environment variable so local development keeps the safer def
 port?: number
 ```
 
-The TCP port to listen on. Defaults to `3000`. When the port is unavailable the server
-logs `api.start_failed` at `error` level and sets a non-zero exit code.
+The TCP port to listen on. Defaults to `3000`. When the port is unavailable the CLI logs `api.start_failed` and sets a non-zero exit code. Programmatic `startServer(app)` rejects `started` with `addressInUse`, logs `api.failed` when enabled and leaves exit policy to you.
 
-**Overridden by:** `PORT`.
+**CLI override** — `PORT`. Programmatic servers use the configured port.
 
 ## `logger`
 
@@ -430,6 +429,8 @@ The callback runs whether or not logging is on: `logger: false` and a logger lev
 callback, which would put its text in your logs; send it to your tracker instead. Your
 application owns the tracker client, its delivery, and flushing it before the process exits.
 
+When Node cancels work at shutdown, the exact signal reason and native `AbortError` instances carrying it as their cause bypass the observer. Unrelated errors still reach it.
+
 Other failures keep their owners and never reach the callback. A configuration or application
 services factory that fails at startup rejects `createApplication` and stops `routa start`, and
 a server that cannot listen logs `api.start_failed`. A cleanup callback that fails logs
@@ -666,7 +667,7 @@ request's credentials resolve.
 
 ## Environment Variables
 
-Environment variables are read at server start and take precedence over `src/routa.ts`.
+`routa dev` and `routa start` read these overrides at startup. [Programmatic servers](/docs/reference/core/#startserver) use `src/routa.ts` and its defaults directly.
 
 | Variable | Overrides | Default     |
 | -------- | --------- | ----------- |

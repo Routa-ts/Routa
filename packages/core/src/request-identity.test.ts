@@ -1702,6 +1702,29 @@ describe("request identity (types)", () => {
 				},
 			});
 
+			const forbidden = { tenant: "x", signal: new AbortController().signal };
+			void createApplication([
+				// @ts-expect-error A promise cannot bypass the reserved context guard.
+				{ ...echoRoute, createContext: async () => forbidden },
+			]);
+			interface Tenant {
+				tenant: string;
+			}
+			const valid: Tenant = { tenant: "x" };
+			createHonoApp([
+				{ ...echoRoute, createContext: () => valid },
+				{ ...echoRoute, createContext: async () => valid },
+			]);
+			const nullSignal = { signal: null };
+			const undefinedSignal = { signal: undefined };
+			createMiddleware({
+				// @ts-expect-error A required key is present even for null.
+				run: ({ next }) => next(nullSignal),
+			});
+			createMiddleware({
+				// @ts-expect-error An explicit undefined still replaces the signal.
+				run: ({ next }) => next(undefinedSignal),
+			});
 			const supplied = { signal: z.string() };
 			createMiddleware({
 				// @ts-expect-error Named declarations cannot claim the request signal.
@@ -1739,6 +1762,7 @@ function expectType<T>(_value: T): void {}
 it("blocks signal replacement through createContext and next even without type checks", async () => {
 	const forged = { signal: new AbortController().signal };
 	const app = createHonoApp([
+		// @ts-expect-error Known context keys are checked as well as guarded at runtime.
 		{ ...echoRoute, path: "/context", createContext: () => forged },
 		{
 			...echoRoute,

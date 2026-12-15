@@ -98,7 +98,7 @@ function nextPayloadKeys(contract: ts.ObjectLiteralExpression): string[] {
 		}
 
 		if (ts.isCallExpression(node) && callsContinuation(node.expression, continuation)) {
-			keys.push(...payloadKeys(run, payloadObject(run, node.arguments[0]), 0));
+			keys.push(...payloadKeys(payloadObject(node.arguments[0]), 0));
 		}
 
 		ts.forEachChild(node, visit);
@@ -121,18 +121,14 @@ function blockDeclares(block: ts.Block, name: string): boolean {
 }
 
 /** The keys an object payload names, including those of spreads `payloadObject` can read. */
-function payloadKeys(
-	run: RunFunction,
-	payload: ts.ObjectLiteralExpression | undefined,
-	depth: number,
-): string[] {
+function payloadKeys(payload: ts.ObjectLiteralExpression | undefined, depth: number): string[] {
 	if (!payload || depth > 8) {
 		return [];
 	}
 
 	return payload.properties.flatMap((property) => {
 		if (ts.isSpreadAssignment(property)) {
-			return payloadKeys(run, payloadObject(run, property.expression), depth + 1);
+			return payloadKeys(payloadObject(property.expression), depth + 1);
 		}
 
 		const name =
@@ -241,9 +237,8 @@ function rebinds(
 	);
 }
 
-/** The object a continuation call passes, written in the call or named by a `const` in `run`. */
+/** The object a continuation call passes, written in the call or named by a visible `const`. */
 function payloadObject(
-	run: RunFunction,
 	argument: ts.Expression | undefined,
 ): ts.ObjectLiteralExpression | undefined {
 	const written = objectLiteral(argument);
@@ -258,14 +253,13 @@ function payloadObject(
 		return;
 	}
 
-	// The `const` the call can see: the one declared in the nearest enclosing block within `run`,
+	// The `const` the call can see: the one declared in the nearest enclosing block or module,
 	// so a same-named `const` in another block never stands in for the payload.
 	for (let scope: ts.Node | undefined = payload.parent; scope; scope = scope.parent) {
-		// A function between the call and `run` that binds the name as a parameter shadows any
+		// An enclosing function that binds the name as a parameter shadows any
 		// outer `const`; what that parameter holds is not statically known.
 		if (
-			scope !== run
-			&& (ts.isArrowFunction(scope)
+			(ts.isArrowFunction(scope)
 				|| ts.isFunctionExpression(scope)
 				|| ts.isFunctionDeclaration(scope)
 				|| ts.isMethodDeclaration(scope))
@@ -294,7 +288,7 @@ function payloadObject(
 			return;
 		}
 
-		if (ts.isBlock(scope)) {
+		if (ts.isBlock(scope) || ts.isSourceFile(scope)) {
 			for (const statement of scope.statements) {
 				if (ts.isVariableStatement(statement)) {
 					const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
@@ -309,10 +303,6 @@ function payloadObject(
 					}
 				}
 			}
-		}
-
-		if (scope === run) {
-			return;
 		}
 	}
 

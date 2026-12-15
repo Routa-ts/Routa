@@ -1,12 +1,11 @@
+import { isNativeError } from "node:util/types";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { getRequestListener } from "@hono/node-server";
 import { initializeApplication, environmentFailures, stoppingResponder } from "./hono-runtime.js";
 import { requestLifetimes } from "./request-lifecycle.js";
-
 import { RequestCancellationError, type RoutaConfig } from "./index.js";
 import type { RoutaLogger } from "./logger.js";
-
 import { assertCreatedLogger } from "./logger-registry.js";
 import { loadProject, projectLogger } from "./project.js";
 import { createCleanupScope } from "./services.js";
@@ -20,7 +19,7 @@ type Phase =
 	| "listener"
 	| "requestCleanup"
 	| "applicationCleanup";
-type Failure = Readonly<{ code: string; phase: Phase }>;
+type Failure = Readonly<{ code: string; phase: Phase; file?: string }>;
 type Pending = {
 	initialization: number;
 	requestExecution: number;
@@ -152,10 +151,18 @@ export function startServer(app: Definition) {
 		}
 		return bounded.promise;
 	}
-	function fail(code: string, phase: Phase) {
+	function fail(code: string, phase: Phase, file?: string) {
 		if (primaryFailure || state === "stopped") return;
 		pending.initialization = 0;
-		primaryFailure = Object.freeze({ code, phase });
+		// Only report bounded, project-relative generated keys. Never expose import errors or URLs.
+		const source =
+			typeof file === "string"
+			&& file.length <= 240
+			&& /^(?:src\/(?:[a-zA-Z0-9_.$-]+\/)*[a-zA-Z0-9_$-]+\.ts|\.routa\/routes\.gen\.ts)$/.test(file)
+			&& !file.includes("..")
+				? file
+				: undefined;
+		primaryFailure = Object.freeze({ code, phase, ...(source && { file: source }) });
 		record(primaryFailure);
 		void shutdown();
 	}
@@ -202,6 +209,18 @@ export function startServer(app: Definition) {
 				pending.requestExecution++;
 				requestLifetimes.set(request, {
 					signal: controller.signal,
+					isCancellation(error) {
+						const { signal } = controller;
+						if (!signal.aborted) return false;
+						if (error === signal.reason) return true;
+						// Node timers wrap the reason. Inspect only native error data properties,
+						// without invoking application getters or proxy traps.
+						return (
+							isNativeError(error)
+							&& Object.getOwnPropertyDescriptor(error, "name")?.value === "AbortError"
+							&& Object.getOwnPropertyDescriptor(error, "cause")?.value === signal.reason
+						);
+					},
 					cleaning() {
 						cleaning = true;
 						pending.requestExecution--;
@@ -226,6 +245,7 @@ export function startServer(app: Definition) {
 	async function initialize() {
 		let phase: Phase = "configuration";
 		let code = "invalidLogger";
+		let failedModule: string | undefined;
 		try {
 			const configured = projectLogger(app.config);
 			if (configured !== undefined)
@@ -251,12 +271,14 @@ export function startServer(app: Definition) {
 
 					const load = app.modules[file];
 					if (!load) {
+						failedModule = file;
 						code = "missingModule";
 						throw new Error();
 					}
 					try {
 						return await load();
 					} catch {
+						failedModule = file;
 						code = "moduleLoadFailed";
 						throw new Error();
 					}
@@ -319,7 +341,8 @@ export function startServer(app: Definition) {
 			});
 			await ready.promise;
 		} catch (error) {
-			if (error !== interrupted) fail(environmentFailures.get(error as object) ?? code, phase);
+			if (error !== interrupted)
+				fail(environmentFailures.get(error as object) ?? code, phase, failedModule);
 		} finally {
 			pending.initialization = 0;
 		}

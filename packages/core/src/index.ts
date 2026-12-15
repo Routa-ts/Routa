@@ -522,11 +522,15 @@ type ReservedContextChecks<TCtx> = string extends keyof TCtx
 		: { readonly [K in SuppliedReservedKeys<TCtx>]: ReservedContextKeys[K] };
 
 /**
- * The reserved keys a type can supply. A key typed `never` or `undefined`, such as
- * `requestId?: never`, promises the key is absent, so it is no claim.
+ * A required property is present even when its value is null or undefined.
+ * An optional absent key such as `requestId?: never` makes no claim.
  */
 type SuppliedReservedKeys<TCtx> = {
-	[K in keyof TCtx & keyof ReservedContextKeys]: [NonNullable<TCtx[K]>] extends [never] ? never : K;
+	[K in keyof TCtx & keyof ReservedContextKeys]: {} extends Pick<TCtx, K>
+		? [Exclude<TCtx[K], undefined>] extends [never]
+			? never
+			: K
+		: K;
 }[keyof TCtx & keyof ReservedContextKeys];
 
 /**

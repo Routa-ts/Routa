@@ -85,8 +85,9 @@ export const withLocale = createMiddleware({
 ```
 
 Every middleware also reads the readonly [request identity](/docs/reference/core/#requestidentitycontext),
-`ctx.requestId` and `ctx.correlationId`, without requiring it. Routa generates `requestId` for
-each request, so no middleware provides it: `env`, `services`, `requestId`, `correlationId`, and
+`ctx.requestId` and `ctx.correlationId`, without requiring it. The readonly [`ctx.signal`](/docs/reference/core/#requestcancellationerror) is also available. Rename any previous `signal` key in `provides`, `next()`, and consumers.
+
+`signal`, `env`, `services`, `requestId`, `correlationId`, and
 `logger` are reserved. TypeScript and `routa check` (`ROUTA_CONTEXT_RESERVED`) reject a
 middleware that provides one or passes one to `next()`, registration rejects one in `provides`,
 and a request whose middleware passes one to `next()` past the types fails as a `500`.
@@ -309,8 +310,12 @@ What changes with the move:
 - Rejects that share a status with each other or with route outcomes must be
   distinguishable; see [Outcomes That Share a Status](/docs/concepts/openapi/#outcomes-that-share-a-status).
 - Reject statuses must be 4xx or 5xx (`ROUTA_MIDDLEWARE_REJECT_STATUS`).
-- Always `await` or return `next()`. Calling it without awaiting drops the downstream
-  result and can leave the request hanging.
+- Always return the result of `next()`. Once you call it, Routa waits for downstream
+  work before responding or releasing services, even if your middleware throws.
+  This applies to Node, Hono and in-memory requests. Racing `next()` against a
+  rejecting timer cannot bound the response time. If the handler never settles,
+  the middleware error cannot reach the client. Apply timeouts to the underlying
+  operation and forward `ctx.signal` to cancellable work.
 - `next()` may be called at most once per middleware invocation.
 - Middleware must be referenced as a direct identifier of a `createMiddleware` export, or of
   a typed helper's, such as `defineRateLimitMiddleware({ ... })`. Spreading an array or

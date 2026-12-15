@@ -1005,6 +1005,18 @@ ${body}
 });
 `;
 
+	it.each(["undefined", "null"])("rejects module-level signal payloads containing %s", (value) => {
+		const source =
+			"const payload = { signal: "
+			+ value
+			+ " };\n"
+			+ middleware("run: ({next}) => next(payload),");
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toContainEqual({
+			code: "ROUTA_CONTEXT_RESERVED",
+			message:
+				"Middleware withIdentity passes ctx.signal to next(), which Routa reserves for cooperative cancellation.",
+		});
+	});
 	it("LOG-AC-10 rejects middleware that provides or passes on the identity or the logger", () => {
 		for (const [body, message] of [
 			[
