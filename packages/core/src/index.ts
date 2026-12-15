@@ -1,11 +1,11 @@
 import type {
 	requestErrorCodes,
 	requestErrorStages,
-	reservedContext,
 	reservedResponseHeaders,
 } from "@routa-ts/contract-rules";
 import type { z } from "zod";
 import type { AuthenticationChecks, AuthenticationConfig } from "./authentication.js";
+import type { ReservedContextChecks } from "./context-checks.js";
 import type { RoutaLogger } from "./logger.js";
 import { defineCookie } from "./response-cookies.js";
 
@@ -484,77 +484,20 @@ declare class SelectedOutcome {
 export type MiddlewareContinuation = SelectedOutcome;
 
 /**
- * The compiler message for each context key Routa reserves. The keys come from the shared reserved
- * context map, so a key added there fails this type until it has a message.
- */
-type ReservedContextMessages = ForEachReservedKey<{
-	env: "ctx.env is reserved for the application environment. Rename this context key.";
-	services: "ctx.services is reserved for injected services. Rename this context key.";
-	signal: "ctx.signal is reserved for cooperative cancellation. Rename this context key.";
-	requestId: "ctx.requestId is reserved for the request identity Routa generates. Rename this context key.";
-	correlationId: "ctx.correlationId is reserved for the correlation ID Routa accepts. Rename this context key.";
-	logger: "ctx.logger is reserved for the request logger. Rename this context key.";
-}>;
-
-type ForEachReservedKey<T extends Record<keyof typeof reservedContext, string>> = T;
-
-/**
- * The context keys Routa reserves, each typed so the property name carries the message; see
- * {@link ForbiddenData}.
- */
-type ReservedContextKeys = {
-	readonly [K in keyof typeof reservedContext]: {
-		readonly [M in ReservedContextMessages[K]]: never;
-	};
-};
-
-/**
- * Fails a `provides` declaration or `next()` payload that names a key Routa reserves; adds nothing
- * otherwise. A widened record names no key, so Routa rejects it at runtime instead, unless it also
- * declares a reserved key, as `ctx` itself does where no context keys are registered.
- */
-type ReservedKeysOf<T> = T extends unknown
-	? string extends keyof T
-		? DeclaredReservedKeys<T>
-		: SuppliedReservedKeys<T>
-	: never;
-
-type ReservedContextChecks<TCtx> = [ReservedKeysOf<TCtx>] extends [never]
-	? unknown
-	: { readonly [K in ReservedKeysOf<TCtx>]: ReservedContextKeys[K] };
-
-/**
- * A required property is present even when its value is null or undefined.
- * An optional absent key such as `requestId?: never` makes no claim.
- */
-type SuppliedReservedKeys<TCtx> = {
-	[K in keyof TCtx & keyof ReservedContextKeys]: {} extends Pick<TCtx, K>
-		? [Exclude<TCtx[K], undefined>] extends [never]
-			? never
-			: K
-		: K;
-}[keyof TCtx & keyof ReservedContextKeys];
-
-/**
- * The reserved keys a type declares as required properties, which an index signature cannot. An
- * optional reserved key next to an index signature cannot be told apart from the signature, so
- * Routa rejects it at runtime instead.
- */
-type DeclaredReservedKeys<TCtx> = {
-	[K in keyof ReservedContextKeys]: TCtx extends { readonly [P in K]: unknown } ? K : never;
-}[keyof ReservedContextKeys];
-
-/**
  * Continues the chain. Middleware without `provides` may pass any object, which Routa ignores,
  * except one claiming a key Routa reserves.
  */
-export type MiddlewareNext<TProvides extends MiddlewareProvidesSpec> = <
-	TArgs extends (keyof TProvides extends never
-		? [ctx?: object]
-		: [ctx: MiddlewareProvidedCtx<TProvides>]),
->(
-	...args: TArgs & [ctx?: ReservedContextChecks<TArgs[0]>]
-) => Promise<MiddlewareContinuation>;
+export type MiddlewareNext<TProvides extends MiddlewareProvidesSpec> = keyof TProvides extends never
+	? <TCtx extends object>(
+			...args: [ctx?: TCtx] & [ctx?: ReservedContextChecks<TCtx>]
+		) => Promise<MiddlewareContinuation>
+	: // Infer only the keys. The provided schemas still contextually type nested literals.
+		<TCtx extends object>(
+			ctx: MiddlewareProvidedCtx<TProvides>
+				& ReservedContextChecks<TCtx> & {
+					[K in keyof TCtx]: K extends keyof TProvides ? unknown : never;
+				},
+		) => Promise<MiddlewareContinuation>;
 
 /**
  * The request's identity, which middleware, services factories, and handlers all receive.

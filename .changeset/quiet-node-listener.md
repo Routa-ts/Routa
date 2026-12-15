@@ -13,3 +13,8 @@ On every host, Routa waits for downstream work started by `next()` before
 releasing services or responding to a middleware failure. Racing `next()`
 against a rejecting timer no longer returns an early error response.
 Apply timeouts to the operation that needs to stop.
+
+Keep the inferred return type of low-level context factories. Generic wrappers
+may need a concrete context type. Prefer `satisfies HonoRoute[]` to preserve
+individual factory results. Pass only declared keys to `next()` when middleware
+declares `provides`, including when passing a named object.

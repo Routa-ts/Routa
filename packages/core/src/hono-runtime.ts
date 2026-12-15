@@ -14,6 +14,7 @@ import type {
 	RequestErrorReporter,
 	ResponseValidation,
 } from "./index.js";
+import type { SignalCheck } from "./context-checks.js";
 import type { RoutaLogger } from "./logger.js";
 import { requestLoggers } from "./logger-registry.js";
 import {
@@ -67,24 +68,30 @@ export type {
 
 type RuntimeMode = "dev" | "start";
 
-// Inspect the resolved value, including each union member. Optional never alone
-// accepts an explicit undefined under a generated project's compiler settings.
-type ClaimsSignal<T> = T extends { readonly signal: unknown } ? true : false;
-type CheckedRoutes<R extends readonly HonoRoute[]> = {
-	[K in keyof R]: R[K] extends { createContext: () => infer C }
-		? true extends ClaimsSignal<Awaited<C>>
-			? { createContext: never }
-			: unknown
-		: unknown;
+// Distribute over mixed arrays before inspecting each resolved context.
+type RouteContext<R> = R extends { createContext?: () => infer C } ? Awaited<C> : never;
+type CheckedRoutes<R extends readonly HonoRoute<unknown>[]> = {
+	[K in keyof R]: SignalCheck<RouteContext<R[K]>>;
 };
 
-export type HonoRoute<TCtx = object> = {
+// An annotated route must check a promise's resolved value, not the promise as an object.
+type InitialContext = object & { readonly signal?: never };
+type SynchronousContext = InitialContext & {
+	readonly then?:
+		| string
+		| number
+		| boolean
+		| bigint
+		| symbol
+		| null
+		| undefined
+		| (object & { readonly call?: never });
+};
+export type HonoRoute<TCtx = SynchronousContext> = {
 	method: HttpMethod;
 	path: string;
 	contract: AnyRouteContract;
-	createContext?: () =>
-		| (TCtx & { readonly signal?: never })
-		| Promise<TCtx & { readonly signal?: never }>;
+	createContext?: () => TCtx | Promise<InitialContext & TCtx>;
 	/**
 	 * The route file's and the method's services. Each factory runs once per request, after the
 	 * middleware that precede it; its services join `ctx.services` for the rest of the chain.
@@ -155,7 +162,7 @@ export type RoutaApplication = {
  * @returns The application instance, once its services are constructed
  * @throws {TypeError} When `options.logger` is not a logger `createLogger` created
  */
-export async function createApplication<const R extends readonly HonoRoute[]>(
+export async function createApplication<const R extends readonly HonoRoute<unknown>[]>(
 	routes: R & CheckedRoutes<R>,
 	options: CreateApplicationOptions = {},
 ): Promise<RoutaApplication> {
@@ -202,7 +209,7 @@ async function initializeEnvironment(
 
 /** The owner retains the scope even if construction fails or is interrupted. */
 export async function initializeApplication(
-	routes: readonly HonoRoute[],
+	routes: readonly HonoRoute<unknown>[],
 	settled: SettledOptions,
 	declaration: ApplicationServicesDeclaration | undefined,
 	loadEnv: CreateApplicationOptions["env"],
@@ -227,7 +234,7 @@ export async function initializeApplication(
 }
 
 async function startApplication(
-	routes: readonly HonoRoute[],
+	routes: readonly HonoRoute<unknown>[],
 	settled: SettledOptions,
 	declaration: ApplicationServicesDeclaration | undefined,
 	loadEnv: CreateApplicationOptions["env"],
@@ -306,7 +313,7 @@ export async function createProjectApplication(
  * @returns The configured Hono app
  * @throws {TypeError} When `options.logger` is not a logger `createLogger` created
  */
-export function createHonoApp<const R extends readonly HonoRoute[]>(
+export function createHonoApp<const R extends readonly HonoRoute<unknown>[]>(
 	routes: R & CheckedRoutes<R>,
 	options: CreateHonoAppOptions = {},
 ): Hono {
@@ -318,7 +325,7 @@ export function createHonoApp<const R extends readonly HonoRoute[]>(
 }
 
 function honoApp(
-	routes: readonly HonoRoute[],
+	routes: readonly HonoRoute<unknown>[],
 	settled: SettledOptions,
 	services: ServiceMapping | undefined,
 	env?: object,
@@ -836,7 +843,7 @@ function requestScopes(services: RouteServices | undefined, label: string): Requ
  * name that more than one combined scope declares. Unrelated routes and methods may reuse names.
  */
 function assertRouteServices(
-	route: HonoRoute,
+	route: HonoRoute<unknown>,
 	label: string,
 	application: ServiceMapping | undefined,
 ): void {

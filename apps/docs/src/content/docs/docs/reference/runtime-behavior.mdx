@@ -171,6 +171,7 @@ or the forwarding app echoes and logs that credential.
 | `500`  | A handler or middleware threw an error it did not handle                              |
 | `500`  | An authenticator threw, or returned a result or principal that breaks its contract    |
 | `500`  | A Routa app mounted in another Routa app with `route()` received the request          |
+| `503`  | A stopping Node server rejected the request before admission                          |
 
 Every other status comes from your contract: a handler outcome or a middleware reject.
 

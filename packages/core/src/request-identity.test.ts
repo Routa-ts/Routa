@@ -1735,6 +1735,44 @@ describe("request identity (types)", () => {
 				// @ts-expect-error One union member can replace the signal.
 				run: ({ next }) => next(union()),
 			});
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error Only declared keys may be supplied.
+				run: ({ next }) => next({ tenant: "a", plan: "pro" }),
+			});
+			createMiddleware({
+				provides: { user: z.strictObject({ id: z.string() }) },
+				// @ts-expect-error The schema contextually checks nested literals.
+				run: ({ next }) => next({ user: { id: "ok", role: "admin" } }),
+			});
+			createMiddleware({ run: ({ next }) => next<{ tenant: string }>({ tenant: "ok" }) });
+			const mixed = [
+				{ ...echoRoute, createContext: async () => forbidden },
+				{ ...echoRoute, path: "/b" },
+			];
+			// @ts-expect-error Check each member even when only one has a context.
+			createHonoApp(mixed);
+			const named: HonoRoute[] = [
+				// @ts-expect-error A promise is not a synchronous context.
+				{ ...echoRoute, createContext: async () => forbidden },
+			];
+			void named;
+			const typed: HonoRoute<{ signal: AbortSignal }> = {
+				...echoRoute,
+				createContext: () => forbidden,
+			};
+			// @ts-expect-error The explicit context type still names signal.
+			createHonoApp([typed]);
+			const validRoutes: HonoRoute[] = [
+				{ ...echoRoute, createContext: () => ({ then: { active: true } }) },
+				{ ...echoRoute, createContext: async () => valid },
+			];
+			createHonoApp(validRoutes);
+			createHonoApp([
+				// @ts-expect-error Optional keys can also supply a signal.
+				{ ...echoRoute, createContext: async (): Promise<{ signal?: AbortSignal }> => forbidden },
+			]);
+			createHonoApp([{ ...echoRoute, createContext: () => JSON.parse("{}") }]);
 			const nullSignal = { signal: null };
 			const undefinedSignal = { signal: undefined };
 			createMiddleware({
@@ -1781,6 +1819,10 @@ function expectType<T>(_value: T): void {}
 
 it("blocks signal replacement through createContext and next even without type checks", async () => {
 	const forged = { signal: new AbortController().signal };
+	const widened: HonoRoute[] = [
+		{ ...echoRoute, path: "/widened", createContext: () => ({ signal: undefined }) },
+	];
+	expect((await createHonoApp(widened).request("/widened")).status).toBe(500);
 	const app = createHonoApp([
 		// @ts-expect-error Known context keys are checked as well as guarded at runtime.
 		{ ...echoRoute, path: "/context", createContext: () => forged },

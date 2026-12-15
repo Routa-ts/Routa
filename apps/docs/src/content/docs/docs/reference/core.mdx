@@ -1134,8 +1134,21 @@ theme.clear(); // a clear effect
 ## `createHonoApp`
 
 ```ts
-function createHonoApp(routes: readonly HonoRoute[], options?: CreateHonoAppOptions): Hono
+function createHonoApp<const R extends readonly HonoRoute<unknown>[]>(
+	routes: R & CheckedRoutes<R>,
+	options?: CreateHonoAppOptions,
+): Hono
 ```
+
+Both constructors infer the route list. The internal `CheckedRoutes` check rejects
+a known `signal` key in the result of a synchronous or asynchronous `createContext`.
+Keep the inferred return type, including when writing a wrapper. A generic factory
+returning an unconstrained `T` may need a concrete context type.
+
+Prefer `satisfies HonoRoute[]` over a `HonoRoute[]` annotation to preserve the
+individual return types. With `exactOptionalPropertyTypes` off, that annotation
+can hide an explicit `signal: undefined`. Routa rejects the key at runtime even
+when a type annotation or JavaScript bypasses the static check.
 
 Builds the Hono application from route definitions. It provides no application services:
 routes that read them need [`createApplication`](#createapplication) with a services
@@ -1206,8 +1219,8 @@ const app = createHonoApp([{ method: "post", path: "/users", contract: route.pos
 ## `createApplication`
 
 ```ts
-function createApplication(
-	routes: readonly HonoRoute[],
+function createApplication<const R extends readonly HonoRoute<unknown>[]>(
+	routes: R & CheckedRoutes<R>,
 	options?: CreateApplicationOptions,
 ): Promise<RoutaApplication>
 ```
