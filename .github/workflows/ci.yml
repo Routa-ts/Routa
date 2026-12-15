@@ -53,12 +53,6 @@ jobs:
     with:
       command: vp run --filter @routa-ts/docs build
 
-  design:
-    name: Design lab
-    uses: ./.github/workflows/node-vp-job.yml
-    with:
-      command: vp run --filter @routa-ts/design build
-
   cli-validation:
     name: CLI validation
     uses: ./.github/workflows/node-vp-job.yml

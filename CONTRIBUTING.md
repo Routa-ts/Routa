@@ -32,7 +32,7 @@ metadata, example contracts, scaffold diagnostics, and packed-package validation
 ## Framework tooling
 
 - `vp run check` and `vp run lint` first build workspace declarations and run Astro
-  sync for both sites, so clean checkouts have the generated types needed for lint.
+  sync for the docs site, so clean checkouts have the generated types needed for lint.
   `vp run check` then runs Oxfmt and type-aware Oxlint with compiler diagnostics. The compiler-diagnostics integration is experimental, so `vp run typecheck`
   also runs TypeScript against explicit source and test programs, plus Astro checks.
 - `vp run test` runs all framework tests with the Vitest version bundled with Vite Plus.
@@ -55,8 +55,8 @@ metadata, example contracts, scaffold diagnostics, and packed-package validation
   `vp run --no-cache compile` to force a rebuild. Run
   `vp exec node scripts/check-tooling-cache.mjs` separately from other builds to test
   output restoration and dependency invalidation. The probe restores its temporary edit.
-- `vp run build` also builds both examples, the docs site, and the design lab. It prepares
-  and links the local CLI before planning example commands. The root `build`,
+- `vp run build` also builds both examples and the docs site. It prepares and links
+  the local CLI before planning example commands. The root `build`,
   `generated:check`, and `verify` scripts use a `vp exec -c` shell boundary so Vite
   Plus does not resolve the not-yet-built `routa` executable during outer task
   planning. This also lets the release command start on a fresh checkout.

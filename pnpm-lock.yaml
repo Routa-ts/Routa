@@ -67,34 +67,6 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
 
-  apps/design:
-    dependencies:
-      '@astrojs/starlight':
-        specifier: 0.43.2
-        version: 0.43.2(astro@7.4.14(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(typescript@6.0.3)
-      '@astrojs/starlight-tailwind':
-        specifier: 5.0.0
-        version: 5.0.0(@astrojs/starlight@0.43.2(astro@7.4.14(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))(typescript@6.0.3))(tailwindcss@4.3.5)
-      '@tailwindcss/vite':
-        specifier: 4.3.5
-        version: 4.3.5(vite@8.4.2(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
-      astro:
-        specifier: 7.4.14
-        version: 7.4.14(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
-      sharp:
-        specifier: 0.35.5
-        version: 0.35.5(@types/node@26.6.11)
-      tailwindcss:
-        specifier: 4.3.5
-        version: 4.3.5
-    devDependencies:
-      '@astrojs/check':
-        specifier: 0.9.12
-        version: 0.9.12(@emnapi/runtime@1.11.3)(prettier@3.9.10)(typescript@6.0.3)
-      typescript:
-        specifier: 6.0.3
-        version: 6.0.3
-
   apps/docs:
     dependencies:
       '@astrojs/starlight':

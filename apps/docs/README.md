@@ -22,4 +22,4 @@ apps/docs/
 | `vp run --filter @routa-ts/docs preview` | Preview the build                 |
 | `vp run --filter @routa-ts/docs check`   | Run Astro checks                  |
 
-Landing composition: **Schematic** (chosen from `apps/design` landings review).
+The landing page uses **Schematic**, the layout selected during design review.
