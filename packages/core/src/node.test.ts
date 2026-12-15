@@ -779,3 +779,22 @@ it.each(["complete", "stalled"])("delivers an early rejection during a %s upload
 		await server.shutdown();
 	}
 });
+
+it.each([{}, { default: {} }])("identifies an invalid route export %j", async (module) => {
+	const file = "src/routes/orders/route.ts";
+	const server = startServer({
+		...project(),
+		modules: {
+			".routa/routes.gen.ts": async () => ({
+				routaRoutes: [{ file, path: "/orders", methods: ["GET"] }],
+			}),
+			[file]: async () => module,
+		},
+	});
+	await expect(server.started).rejects.toEqual({
+		code: "projectMismatch",
+		phase: "configuration",
+		file,
+	});
+	expect((await server.closed).primaryFailure?.file).toBe(file);
+});

@@ -68,6 +68,8 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   or listener failure starts teardown automatically. Inspect the safe `code` and
   `phase` on the rejection. A fatal listener error after startup also starts teardown.
 - `shutdown()` closes admission. Late requests receive a 503 when writable.
+  The listener can keep its port while responses drain. Await `closed` before
+  starting a replacement on the same port.
   Every call returns the same promise. Its immutable report has an `outcome` of
   `completed` or `deadlineExceeded`, `elapsedMs`, and `pending` counts for
   `initialization`, `requestExecution`, `transmissions`, `requestCleanup` and
@@ -83,7 +85,7 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   may leave external resources open. A pending callback holds later cleanup in
   reverse registration order and can keep `closed` pending indefinitely.
 
-For `missingModule` and `moduleLoadFailed`, inspect `file` when available. Routa includes bounded project-relative source paths and omits the thrown import error.
+For `missingModule`, `moduleLoadFailed` and missing route exports (`projectMismatch`), inspect `file` when available. Routa includes bounded project-relative source paths and omits the thrown import error.
 
 Reports count request cleanup failures during shutdown and application cleanup
 failures. Earlier request cleanup failures stay in request logs. `failureCounts`
@@ -120,6 +122,12 @@ new RequestCancellationError()
 ```
 
 The constructor takes no arguments. Routa creates the error for you.
+
+Omit `signal` entirely from application context payloads. With
+`exactOptionalPropertyTypes` enabled, Routa rejects `signal?: undefined` and
+accepts `signal?: never`. The generated project leaves this flag off, so
+TypeScript treats these declarations alike. Supplying the key at runtime,
+even with value `undefined`, still fails the request.
 
 Rename any middleware-provided `signal` key, including its declarations, `next()`
 payloads and readers. Rename `signal` in low-level `createContext()` results too, or requests fail with 500. Regenerate and commit the project files. Middleware, request
@@ -1964,9 +1972,10 @@ export function startHeartbeat(onCleanup: OnCleanup): void {
 ```
 
 **Errors:** `onCleanup` throws a `TypeError` when `callback` is not a function, and throws
-when called after cleanup has started. A failing callback is logged as
-`services.cleanup_failed`. For application services, `dispose()` then rejects with an
-`AggregateError`. A request cleanup failure never changes the response.
+when called after cleanup has started. A request cleanup failure logs `services.cleanup_failed` without
+changing the response. For application cleanup failures, `dispose()` rejects with
+an `AggregateError`. [`startServer`](#startserver) logs `api.failed` and records
+`cleanupFailed` in the shutdown report.
 
 ## `ApplicationServicesContext`
 
@@ -2027,8 +2036,10 @@ export const appServices: ApplicationServicesFactory<AppServices> = () => ({
 });
 ```
 
-**Errors:** when the factory throws or returns different names, Routa runs the callbacks it
-registered, then fails startup with that error.
+**Errors:** when the factory throws or returns different names, `createApplication`
+runs registered cleanup before rejecting with the original error.
+[`startServer`](#startserver) rejects `started` promptly with a safe failure code.
+Await `closed` to observe cleanup completion.
 
 ## `RequestServicesContext`
 

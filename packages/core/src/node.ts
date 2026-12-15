@@ -315,7 +315,13 @@ export function startServer(app: Definition) {
 					}
 				},
 				{ runtimeMode: "start" },
-				{ config: app.config, logger },
+				{
+					config: app.config,
+					logger,
+					onInvalidRoute(file) {
+						failedModule = file;
+					},
+				},
 			);
 
 			checkpoint();

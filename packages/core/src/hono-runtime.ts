@@ -802,7 +802,7 @@ function outcomeProblem(
 }
 
 /**
- * Rejects middleware that provides `ctx.services`, `ctx.requestId`, `ctx.correlationId`, or
+ * Rejects middleware that provides `ctx.services`, `ctx.signal`, `ctx.requestId`, `ctx.correlationId`, or
  * `ctx.logger`, which Routa reserves, or `ctx.auth` when authentication is configured. TypeScript
  * and `routa check` report the same rules; this covers contracts typed through `any`.
  */

@@ -1005,6 +1005,23 @@ ${body}
 });
 `;
 
+	it("resolves a switch-scoped payload before the module binding", () => {
+		const source =
+			'const payload = { logger: "outer" };\n'
+			+ middleware(`
+			run: ({ next }) => {
+				switch (1) {
+					case 1:
+						const payload = { tenant: "a" };
+						return next(payload);
+					default:
+						return next();
+				}
+			},
+		`);
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
+	});
+
 	it.each(["undefined", "null"])("rejects module-level signal payloads containing %s", (value) => {
 		const source =
 			"const payload = { signal: "

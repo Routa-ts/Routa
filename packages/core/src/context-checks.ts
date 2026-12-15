@@ -44,11 +44,12 @@ export type ReservedContextChecks<TCtx> = [ReservedKeysOf<TCtx>] extends [never]
 
 /**
  * A required property is present even when its value is null or undefined.
- * An optional absent key such as `requestId?: never` makes no claim.
+ * Required preserves explicit undefined on optional keys with exact optional properties.
+ * Without that flag, TypeScript treats optional undefined like optional never.
  */
 type SuppliedReservedKeys<TCtx> = {
 	[K in keyof TCtx & keyof ReservedContextKeys]: {} extends Pick<TCtx, K>
-		? [Exclude<TCtx[K], undefined>] extends [never]
+		? [Required<TCtx>[K]] extends [never]
 			? never
 			: K
 		: K;

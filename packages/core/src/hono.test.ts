@@ -1794,34 +1794,37 @@ describe("createHonoApp", () => {
 	});
 });
 
-it("rejects late next calls without running the handler or leaking detached rejections", async () => {
-	let late!: () => Promise<unknown>;
-	let calls = 0;
-	const stop = createMiddleware({
-		rejects: { slow: { status: 504 } },
-		run: ({ next }) => {
-			late = next;
-			queueMicrotask(() => void next());
-			return { type: "slow" };
-		},
-	});
-	const app = createHonoApp([
-		{
-			method: "get",
-			path: "/",
-			contract: createRoute({
-				middleware: [stop],
-				responses: { ok: { status: 204 } },
-				run: () => {
-					calls++;
-					return { type: "ok" };
-				},
-			}),
-		},
-	]);
-	expect((await app.request("/")).status).toBe(504);
-	void late();
-	await expect(late()).rejects.toThrow("after middleware settled");
-	await new Promise<void>((resolve) => setImmediate(resolve));
-	expect(calls).toBe(0);
-});
+it.each([{}, { then: 1 }])(
+	"rejects late next calls after synchronous rejection %j",
+	async (extra) => {
+		let late!: () => Promise<unknown>;
+		let calls = 0;
+		const stop = createMiddleware({
+			rejects: { slow: { status: 504 } },
+			run: ({ next }) => {
+				late = next;
+				queueMicrotask(() => void next());
+				return { type: "slow", ...extra };
+			},
+		});
+		const app = createHonoApp([
+			{
+				method: "get",
+				path: "/",
+				contract: createRoute({
+					middleware: [stop],
+					responses: { ok: { status: 204 } },
+					run: () => {
+						calls++;
+						return { type: "ok" };
+					},
+				}),
+			},
+		]);
+		expect((await app.request("/")).status).toBe(504);
+		void late();
+		await expect(late()).rejects.toThrow("after middleware settled");
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(calls).toBe(0);
+	},
+);

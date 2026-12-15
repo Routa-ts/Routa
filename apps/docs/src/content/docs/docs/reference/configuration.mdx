@@ -231,12 +231,14 @@ or middleware context validation fails, `issueCount` is the number of issues Rou
 an issue's path, which can hold request data such as a record key, or the rejected response
 or context values.
 
-With [application services](/docs/concepts/services/), Routa also logs
+For request cleanup, CLI application cleanup and in-memory startup rollback, Routa logs
 `services.cleanup_failed` at `error` level when a cleanup callback throws or rejects. Its
 `failureCount` is how many callbacks failed. Like the request events, it holds no error's
 message, name, or stack. For a request's services it goes through the request logger, so it
-starts with `requestId`, then `correlationId` when present. `dispose()` still rejects with an
-`AggregateError` of the original errors.
+starts with `requestId`, then `correlationId` when present. In-memory `dispose()`
+rejects with an `AggregateError` of the original errors. For application cleanup,
+[`startServer`](/docs/reference/core/#startserver) logs `api.failed` and includes
+each failure in the final count. No logged event includes the thrown error text.
 
 ## `correlation`
 
@@ -431,10 +433,10 @@ application owns the tracker client, its delivery, and flushing it before the pr
 
 When Node cancels work at shutdown, the exact signal reason and native `AbortError` instances carrying it as their cause bypass the observer. Unrelated errors still reach it.
 
-Other failures keep their owners and never reach the callback. A configuration or application
-services factory that fails at startup rejects `createApplication` and stops `routa start`, and
-a server that cannot listen logs `api.start_failed`. A cleanup callback that fails logs
-`services.cleanup_failed`, and `dispose()` rejects with its error. An error thrown by a handler
+Startup and cleanup failures never reach this callback. A listener failure logs
+`api.start_failed` under `routa start`. With `startServer`, it logs `api.failed`
+and starts shutdown. See [service cleanup](/docs/concepts/services/) for each
+host's failure reporting. An error thrown by a handler
 you add to the Hono app goes to Hono's `app.onError()`.
 
 ## `lifecycle`

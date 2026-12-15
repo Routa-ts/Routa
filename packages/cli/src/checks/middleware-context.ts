@@ -6,7 +6,7 @@ import * as ts from "../typescript.js";
 
 /**
  * Reports middleware context Routa cannot accept: `ctx.services`, `ctx.requestId`,
- * `ctx.correlationId`, and `ctx.logger`, which it reserves, whether provided or passed to
+ * `ctx.correlationId`, `ctx.signal`, and `ctx.logger`, which it reserves, whether provided or passed to
  * `next()`, `provides` it cannot read from source, and a requirement interface it cannot read.
  *
  * @param routes - Route metadata whose middleware chains are checked, each contract once
@@ -288,8 +288,12 @@ function payloadObject(
 			return;
 		}
 
-		if (ts.isBlock(scope) || ts.isSourceFile(scope)) {
-			for (const statement of scope.statements) {
+		// All cases share a lexical scope, including declarations in other clauses.
+		if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isCaseBlock(scope)) {
+			const statements = ts.isCaseBlock(scope)
+				? scope.clauses.flatMap((clause) => [...clause.statements])
+				: scope.statements;
+			for (const statement of statements) {
 				if (ts.isVariableStatement(statement)) {
 					const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
 

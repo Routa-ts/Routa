@@ -464,6 +464,7 @@ async function runWithMiddleware(
 				result !== null
 				&& (typeof result === "object" || typeof result === "function")
 				&& "then" in result
+				&& typeof result.then === "function"
 			)
 				result = await result;
 		} finally {
