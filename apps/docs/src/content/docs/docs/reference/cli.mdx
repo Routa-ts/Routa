@@ -156,6 +156,13 @@ a fatal listener error, final cleanup failure or deadline expiry returns 1.
 The CLI preserves the runtime status. If an unhandled signal kills the runtime,
 the CLI returns 128 plus its signal number.
 
+If source validation fails, production reports `projectValidationFailed` with
+the first diagnostic code, the number of errors and a project-relative file
+when available. Run `routa check` locally to see the full source diagnostics.
+If the CLI cannot spawn the validator or runtime, `runtimeLaunchFailed` points
+to the Node executable, working directory or process limits. Keep stderr
+open and draining so the supervisor can capture terminal diagnostics.
+
 **Migration.** Remove application signal handlers that call `process.exit()`
 under `routa start`. They can interrupt draining. Register resource release with
 `onCleanup` instead. Rebuild to include `dist/.routa/app.gen.js`. Replace expectations

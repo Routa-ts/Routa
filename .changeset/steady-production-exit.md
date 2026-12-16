@@ -19,3 +19,5 @@ automatic shutdown without initiating it. Only `closed` proves completion.
 
 Production now imports configuration before route modules. Development still loads
 routes first. Import environment setup directly where module-level values need it.
+
+Production summarizes source validation errors. Run `routa check` for full diagnostics.

@@ -267,6 +267,15 @@ function runProjectServer(
 	return { code: server.status ?? 1 };
 }
 
+function safeSource(file?: string) {
+	return file
+		&& file.length <= 240
+		&& /^(?:src\/[a-zA-Z0-9_.$()/-]+|\.routa\/[a-z]+\.gen)\.ts$/.test(file)
+		&& !file.includes("..")
+		? file
+		: undefined;
+}
+
 /** Run only in the isolated validator. The native parser can write directly to stderr,
  * so send Routa's result over a private channel and let the CLI own terminal output. */
 function validateStart(cwd: string): void {
@@ -276,13 +285,7 @@ function validateStart(cwd: string): void {
 	} catch (error) {
 		const cause = error instanceof Error ? (error as NodeJS.ErrnoException) : undefined;
 		const file = cause?.path && relative(cwd, cause.path);
-		const source =
-			file
-			&& file.length <= 240
-			&& /^src\/[a-zA-Z0-9_.$()/-]+\.ts$/.test(file)
-			&& !file.includes("..")
-				? file
-				: undefined;
+		const source = safeSource(file);
 		const hint =
 			cause?.code === "EPIPE"
 				? "Check that the native TypeScript package is installed and executable."
@@ -467,7 +470,16 @@ function prepareProjectServer(
 	if (validation.diagnostics.length > 0) {
 		return {
 			code: 1,
-			stderr: formatDiagnostics(validation.diagnostics),
+			stderr:
+				mode === "start"
+					? JSON.stringify({
+							code: "projectValidationFailed",
+							reason: validation.diagnostics[0]?.code,
+							file: safeSource(validation.diagnostics[0]?.file),
+							count: validation.diagnostics.length,
+							hint: "Run routa check for detailed source diagnostics, then rebuild.",
+						}) + "\n"
+					: formatDiagnostics(validation.diagnostics),
 			runtimeFile: "",
 			runtimeRoot: "",
 			useTsx: false,
@@ -545,11 +557,11 @@ function validateRuntimeOutput(
 		const outputFile = join(runtimeRoot, file.replace(/\.ts$/, ".js"));
 
 		if (!existsSync(outputFile)) {
-			return `Missing compiled runtime output for ${file}. Run routa build first.`;
+			return `Missing compiled runtime output for ${safeSource(file) ?? "a project module"}. Run routa build first.`;
 		}
 
 		if (statSync(outputFile).mtimeMs < statSync(sourceFile).mtimeMs) {
-			return `Compiled runtime output for ${file} is stale. Run routa build first.`;
+			return `Compiled runtime output for ${safeSource(file) ?? "a project module"} is stale. Run routa build first.`;
 		}
 	}
 

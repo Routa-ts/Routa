@@ -24,7 +24,17 @@ export async function loadEnv() {
 if (mode === "fatal") {
 	channel("net.server.socket").subscribe((message) => {
 		const { socket } = message as { socket: { server: Server } };
-		socket.server.emit("error", Object.assign(new Error("SECRET_SENTINEL"), { code: "EACCES" }));
+		let read = false;
+		socket.server.emit(
+			"error",
+			Object.defineProperty(new Error("SECRET_SENTINEL"), "code", {
+				get() {
+					if (read) return "SECRET_SENTINEL";
+					read = true;
+					return "EACCES";
+				},
+			}),
+		);
 	});
 }
 export default createRouta({
@@ -42,6 +52,7 @@ export default createRouta({
 				})
 			: false,
 	get lifecycle() {
+		if (mode === "budget") return { shutdownTimeoutMs: Number.NaN };
 		return { shutdownTimeoutMs: Object.hasOwn(this, "services") ? 500 : 0 };
 	},
 	env: loadEnv,

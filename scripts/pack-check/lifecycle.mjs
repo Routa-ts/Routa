@@ -12,7 +12,9 @@ export async function checkLifecycle(cwd, freePort) {
 		"parser",
 		"killed",
 		"early-validation-stall",
+		"schema",
 		"permission",
+		"budget",
 		"config",
 		"route",
 		"address",
@@ -47,7 +49,9 @@ export async function checkLifecycle(cwd, freePort) {
 			"startup",
 			"parser",
 			"killed",
+			"schema",
 			"permission",
+			"budget",
 			"config",
 			"route",
 			"occupied",
@@ -56,6 +60,22 @@ export async function checkLifecycle(cwd, freePort) {
 			writeFileSync(join(cwd, ".listener.env"), "HOST=127.0.0.1\nPORT=" + port + "\n", {
 				flag: "wx",
 			});
+		const invalidRoute = join(cwd, "src/routes/invalid.ts");
+		if (mode === "schema")
+			writeFileSync(
+				invalidRoute,
+				`
+import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+export default createRouteRoot("/invalid")({
+	get: createRoute({
+		responses: { success: { status: 200, schema: z.string().transform(() => "SECRET_SENTINEL") } },
+		run: () => ({type:"success",data:"ok"}),
+	}),
+});
+`,
+				{ flag: "wx" },
+			);
 		const child = spawn(
 			process.execPath,
 			[join(cwd, "node_modules/@routa-ts/cli/dist/index.js"), "start"],
@@ -88,9 +108,18 @@ export async function checkLifecycle(cwd, freePort) {
 				&& Number(validator) > 1
 			)
 				killGroup(Number(validator));
-			if (child.exitCode === null && child.signalCode === null) killGroup(child.pid);
+			// Descendants can retain the pipes even after their leader exits.
+			if (child.pid) killGroup(child.pid);
+			child.stdout.destroy();
+			child.stderr.destroy();
 		}
-		const timer = setTimeout(killFixtures, 10000);
+		let timer;
+		const timeout = new Promise((resolve) => {
+			timer = setTimeout(() => {
+				killFixtures();
+				resolve(null);
+			}, 10000);
+		});
 		try {
 			const signal = AbortSignal.timeout(8000);
 			let began = 0;
@@ -136,7 +165,9 @@ export async function checkLifecycle(cwd, freePort) {
 					child.kill("SIGINT");
 				}
 			}
-			const [code, killed] = await closed;
+			const result = await Promise.race([closed, timeout]);
+			assert.ok(result, "Timed out waiting for CLI exit in " + mode);
+			const [code, killed] = result;
 			const elapsed = performance.now() - began;
 			console.log(mode, code, killed, out.trim(), err.trim());
 			assert.equal(killed, null);
@@ -171,6 +202,14 @@ export async function checkLifecycle(cwd, freePort) {
 					else assert.match(lines[0].hint, /TypeScript/);
 					continue;
 				}
+				if (mode === "schema") {
+					assert.equal(lines[0].code, "projectValidationFailed");
+					assert.equal(lines[0].reason, "ROUTA_RESPONSE_SCHEMA_MUTATION");
+					assert.equal(lines[0].file, "src/routes/invalid.ts");
+					assert.match(lines[0].hint, /routa check/);
+					assert.ok(err.length < 512);
+					continue;
+				}
 				if (mode === "permission") {
 					assert.equal(lines[0].code, "projectValidationFailed");
 					assert.equal(lines[0].reason, "EACCES");
@@ -179,6 +218,12 @@ export async function checkLifecycle(cwd, freePort) {
 				}
 				assert.ok(lines[0].pending);
 				const diagnostic = lines[0];
+				if (mode === "budget") {
+					assert.equal(diagnostic.code, "invalidShutdownTimeoutMs");
+					assert.match(diagnostic.hint, /shutdownTimeoutMs/);
+					assert.equal(out, "");
+					continue;
+				}
 				if (mode === "config" || mode === "route") {
 					assert.equal(diagnostic.code, "moduleLoadFailed");
 					assert.equal(diagnostic.phase, "configuration");
@@ -211,6 +256,7 @@ export async function checkLifecycle(cwd, freePort) {
 			if (!failed || mode === "startup") assert.match(out, /released/);
 			await assert.rejects(fetch(url, { signal: AbortSignal.timeout(500) }), /fetch failed/);
 		} finally {
+			if (mode === "schema") unlinkSync(invalidRoute);
 			if (mode === "address") unlinkSync(join(cwd, ".listener.env"));
 			blocker?.close();
 			clearTimeout(timer);

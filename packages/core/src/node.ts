@@ -372,17 +372,23 @@ export function startServer(app: Definition) {
 			server = listener;
 			const ready = Promise.withResolvers<void>();
 			listener.on("error", (error: NodeJS.ErrnoException) => {
+				let code: string | undefined;
+				try {
+					code = error.code;
+				} catch {
+					// A throwing accessor must not prevent shutdown.
+				}
 				const reason =
-					error.code === "EADDRINUSE"
+					code === "EADDRINUSE"
 						? "addressInUse"
-						: error.code === "ENOTFOUND"
+						: code === "ENOTFOUND"
 							? "hostNotFound"
 							: "listenerFailed";
 				fail(
 					reason,
 					"listener",
 					undefined,
-					error.code === "EACCES" || error.code === "EADDRNOTAVAIL" ? error.code : undefined,
+					code === "EACCES" || code === "EADDRNOTAVAIL" ? code : undefined,
 				);
 				ready.resolve();
 			});

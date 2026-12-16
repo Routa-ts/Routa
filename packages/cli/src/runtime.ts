@@ -197,6 +197,12 @@ function terminalFailure(
 	>,
 ): never {
 	const hints: Record<string, string> = {
+		invalidShutdownTimeoutMs:
+			"Set lifecycle.shutdownTimeoutMs to an integer from 0 through 2147483647.",
+		invalidLogger: "Use createLogger() or set logger to false in src/routa.ts.",
+		projectMismatch:
+			"Check configuration, service declarations and module exports, then run routa build.",
+		missingModule: "Restore the missing module and run routa build.",
 		moduleLoadFailed: "Check src/routa.ts and its imports. Rebuild the generated application.",
 		addressInUse: "Port already in use. Set PORT to another port.",
 		invalidPort: "Set PORT to an integer from 0 through 65535.",
@@ -206,7 +212,7 @@ function terminalFailure(
 	};
 	const hint = code.startsWith("ROUTA_ENV_")
 		? "Check the env loader in src/routa.ts."
-		: file
+		: file && code === "moduleLoadFailed"
 			? undefined
 			: hints[code];
 	try {
