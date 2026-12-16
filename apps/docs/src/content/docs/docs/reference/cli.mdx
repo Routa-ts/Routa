@@ -141,7 +141,8 @@ routa start
 ```
 
 Before starting, Routa checks that every runtime source file has a compiled counterpart in
-`dist/` that is not older than its source, and reports the first file that fails.
+`dist/` that is not older than its source, and reports the first failure.
+The diagnostic names the file when its path is safe to display.
 `--print` behaves as it does for `dev`.
 
 On POSIX systems the CLI forwards SIGTERM and SIGINT to its runtime child and waits for its exit.
