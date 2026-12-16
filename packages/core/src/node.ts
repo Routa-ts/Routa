@@ -160,7 +160,7 @@ export function startServer(app: Definition) {
 		return bounded.promise;
 	}
 	function fail(code: string, phase: Phase, file?: string) {
-		if (primaryFailure || state === "stopped") return;
+		if (state === "stopped") return;
 		pending.initialization = 0;
 		// Only report bounded, project-relative generated keys. Never expose import errors or URLs.
 		const source =
@@ -172,8 +172,9 @@ export function startServer(app: Definition) {
 			&& !file.includes("..")
 				? file
 				: undefined;
-		primaryFailure = Object.freeze({ code, phase, ...(source && { file: source }) });
-		record(primaryFailure);
+		const failure = Object.freeze({ code, phase, ...(source && { file: source }) });
+		primaryFailure ??= failure;
+		record(failure);
 		void shutdown();
 	}
 	function checkpoint() {
@@ -318,7 +319,7 @@ export function startServer(app: Definition) {
 				{
 					config: app.config,
 					logger,
-					onInvalidRoute(file) {
+					onInvalidExport(file) {
 						failedModule = file;
 					},
 				},

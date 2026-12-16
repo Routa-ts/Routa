@@ -127,8 +127,8 @@ type Stage = {
 	readonly services: ServiceMapping | undefined;
 	/** The request's `ctx.auth`, the same in every stage; absent without authentication. */
 	readonly auth?: AuthContext | undefined;
-	/** The request's identity, the same in every stage. */
 	readonly signal: AbortSignal;
+	/** The request's identity, the same in every stage. */
 	readonly identity: RequestIdentity;
 	/** The request logger, bound to the identity, the same in every stage. */
 	readonly logger: RoutaLogger;
@@ -791,7 +791,11 @@ function assertNotReserved(
 	source: string,
 	key: keyof typeof reservedContext,
 ): void {
-	if (typeof value === "object" && value !== null && Object.hasOwn(value, key)) {
+	if (
+		value !== null
+		&& (typeof value === "object" || typeof value === "function")
+		&& Object.hasOwn(value, key)
+	) {
 		const { reason, advice } = reservedContext[key];
 		throw new InvalidHandlerOutputError(
 			`${source} ctx.${key}, which Routa reserves for ${reason}. ${advice}`,

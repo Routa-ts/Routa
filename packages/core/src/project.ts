@@ -119,7 +119,7 @@ export function projectLogger(config: RoutaConfig) {
 export async function loadProject(
 	load: ProjectModuleLoader,
 	options: CreateProjectApplicationOptions,
-	definition?: Pick<LoadedProject, "config" | "logger"> & { onInvalidRoute(file: string): void },
+	definition?: Pick<LoadedProject, "config" | "logger"> & { onInvalidExport(file: string): void },
 ): Promise<LoadedProject> {
 	const metadata = (await load(".routa/routes.gen.ts")) as MetadataModule;
 	const replacements = options.replacements ?? {};
@@ -128,7 +128,7 @@ export async function loadProject(
 	// assertAuthenticationMetadata confirms. Without it, no guard can run, so none is checked.
 	const routes = await loadRoutes(load, metadata.routaRoutes, replacements, {
 		checkFolderGuards: metadata.routaAuthenticationSchemes !== undefined,
-		onInvalidRoute: definition?.onInvalidRoute,
+		onInvalidExport: definition?.onInvalidExport,
 	});
 	const config =
 		definition?.config ?? ((await load("src/routa.ts")) as { default?: RoutaConfig }).default ?? {};
@@ -377,7 +377,7 @@ async function loadRoutes(
 	replacements: ServiceReplacements,
 	options: {
 		readonly checkFolderGuards: boolean;
-		readonly onInvalidRoute: ((file: string) => void) | undefined;
+		readonly onInvalidExport: ((file: string) => void) | undefined;
 	},
 ): Promise<HonoRoute[]> {
 	const routes: HonoRoute[] = [];
@@ -386,7 +386,7 @@ async function loadRoutes(
 		const routeConfig = ((await load(route.file)) as RouteModule).default;
 
 		if (!routeConfig) {
-			options.onInvalidRoute?.(route.file);
+			options.onInvalidExport?.(route.file);
 			throw new Error(`Route file ${route.file} does not export a default route config.`);
 		}
 
@@ -403,14 +403,19 @@ async function loadRoutes(
 			const contract = routeConfig[key];
 
 			if (!contract) {
-				options.onInvalidRoute?.(route.file);
+				options.onInvalidExport?.(route.file);
 				throw new Error(`Route file ${route.file} is missing ${method} contract.`);
 			}
 
 			// Metadata is loaded from a generated file, so guard shapes written
 			// by older generators that omitted middleware fields.
 			const chainMetadata = route.methodMiddleware?.[key] ?? route.middleware ?? [];
-			const fileMiddleware = await loadFileMiddleware(load, route.file, chainMetadata);
+			const fileMiddleware = await loadFileMiddleware(
+				load,
+				route.file,
+				chainMetadata,
+				options.onInvalidExport,
+			);
 			if (options.checkFolderGuards) {
 				await assertFolderGuardsListed(load, route, chainMetadata);
 			}
@@ -500,6 +505,7 @@ async function loadFileMiddleware(
 	load: ProjectModuleLoader,
 	routeFile: string,
 	metadata: readonly MiddlewareReference[],
+	onInvalidExport?: (file: string) => void,
 ): Promise<Middleware[]> {
 	const middleware: Middleware[] = [];
 
@@ -521,6 +527,7 @@ async function loadFileMiddleware(
 			|| Array.isArray(contract)
 			|| typeof (contract as { run?: unknown }).run !== "function"
 		) {
+			onInvalidExport?.(item.file);
 			throw new Error(`Middleware ${item.name} was not exported by ${item.file}.`);
 		}
 

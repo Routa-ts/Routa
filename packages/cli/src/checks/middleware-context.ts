@@ -87,15 +87,14 @@ function nextPayloadKeys(contract: ts.ObjectLiteralExpression): string[] {
 			return;
 		}
 
-		// A block that declares its own binding of the name calls that binding, not the continuation.
+		const name = "binding" in continuation ? continuation.binding : continuation.member;
+		if (loopOrCatchBinds(node, name)) return;
 		if (
-			ts.isBlock(node)
+			(ts.isBlock(node) || ts.isCaseBlock(node))
 			&& node.parent !== run
-			&& "binding" in continuation
-			&& blockDeclares(node, continuation.binding)
-		) {
+			&& blockDeclares(node, name)
+		)
 			return;
-		}
 
 		if (ts.isCallExpression(node) && callsContinuation(node.expression, continuation)) {
 			keys.push(...payloadKeys(payloadObject(node.arguments[0]), 0));
@@ -108,9 +107,27 @@ function nextPayloadKeys(contract: ts.ObjectLiteralExpression): string[] {
 	return keys;
 }
 
+function loopOrCatchBinds(scope: ts.Node, name: string): boolean {
+	if (ts.isCatchClause(scope))
+		return !!scope.variableDeclaration && bindsName(scope.variableDeclaration.name, name);
+	return (
+		(ts.isForOfStatement(scope) || ts.isForInStatement(scope) || ts.isForStatement(scope))
+		&& !!scope.initializer
+		&& ts.isVariableDeclarationList(scope.initializer)
+		&& scope.initializer.declarations.some((declaration) => bindsName(declaration.name, name))
+	);
+}
+
+// All clauses in a switch share a lexical scope.
+function statementsIn(scope: ts.Block | ts.CaseBlock | ts.SourceFile) {
+	return ts.isCaseBlock(scope)
+		? scope.clauses.flatMap((clause) => [...clause.statements])
+		: scope.statements;
+}
+
 /** Whether a block's own statements declare `name`, as a variable, function, or class. */
-function blockDeclares(block: ts.Block, name: string): boolean {
-	return block.statements.some((statement) =>
+function blockDeclares(block: ts.Block | ts.CaseBlock, name: string): boolean {
+	return statementsIn(block).some((statement) =>
 		ts.isVariableStatement(statement)
 			? statement.declarationList.declarations.some((declaration) =>
 					bindsName(declaration.name, name),
@@ -268,32 +285,10 @@ function payloadObject(
 			return;
 		}
 
-		// A loop or catch binding between the call and `run` also shadows an outer `const`.
-		if (
-			(ts.isForOfStatement(scope) || ts.isForInStatement(scope) || ts.isForStatement(scope))
-			&& scope.initializer
-			&& ts.isVariableDeclarationList(scope.initializer)
-			&& scope.initializer.declarations.some((declaration) =>
-				bindsName(declaration.name, payload.text),
-			)
-		) {
-			return;
-		}
+		if (loopOrCatchBinds(scope, payload.text)) return;
 
-		if (
-			ts.isCatchClause(scope)
-			&& scope.variableDeclaration
-			&& bindsName(scope.variableDeclaration.name, payload.text)
-		) {
-			return;
-		}
-
-		// All cases share a lexical scope, including declarations in other clauses.
 		if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isCaseBlock(scope)) {
-			const statements = ts.isCaseBlock(scope)
-				? scope.clauses.flatMap((clause) => [...clause.statements])
-				: scope.statements;
-			for (const statement of statements) {
+			for (const statement of statementsIn(scope)) {
 				if (ts.isVariableStatement(statement)) {
 					const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
 

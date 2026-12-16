@@ -276,13 +276,18 @@ it("treats a running listener error as fatal without exposing its text", async (
 	const channel = diagnostics.channel("net.server.socket");
 	const inject = (message: unknown) => {
 		const { socket } = message as { socket: { server: Server; localPort: number } };
-		if (socket.localPort === port) socket.server.emit("error", new Error("private"));
+		if (socket.localPort === port) {
+			socket.server.emit("error", new Error("private"));
+			socket.server.emit("error", Object.assign(new Error("later"), { code: "EADDRINUSE" }));
+		}
 	};
 	channel.subscribe(inject);
 	const socket = connect(port, "127.0.0.1");
 	try {
 		socket.end();
-		expect((await server.closed).primaryFailure).toEqual({
+		const report = await server.closed;
+		expect(report.failureCount).toBe(2);
+		expect(report.primaryFailure).toEqual({
 			code: "listenerFailed",
 			phase: "listener",
 		});
@@ -797,4 +802,28 @@ it.each([{}, { default: {} }])("identifies an invalid route export %j", async (m
 		file,
 	});
 	expect((await server.closed).primaryFailure?.file).toBe(file);
+});
+
+it("identifies a missing middleware export", async () => {
+	const file = "src/routes/middleware.ts";
+	const server = startServer({
+		...project(),
+		modules: {
+			".routa/routes.gen.ts": async () => ({
+				routaRoutes: [
+					{ file: "route.ts", path: "/", methods: ["GET"], middleware: [{ file, name: "audit" }] },
+				],
+			}),
+			"route.ts": async () => ({
+				default: { get: { responses: { ok: { status: 204 } }, run: () => ({ type: "ok" }) } },
+			}),
+			[file]: async () => ({}),
+		},
+	});
+	await expect(server.started).rejects.toEqual({
+		code: "projectMismatch",
+		phase: "configuration",
+		file,
+	});
+	await server.closed;
 });

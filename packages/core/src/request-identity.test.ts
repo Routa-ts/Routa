@@ -1915,3 +1915,12 @@ it("blocks signal replacement through createContext and next even without type c
 	]);
 	for (const path of ["/context", "/next"]) expect((await app.request(path)).status).toBe(500);
 });
+
+it.each(["signal", "logger"])("rejects a callable next payload claiming %s", async (key) => {
+	const payload: object = Object.assign(() => 0, { [key]: "forged" });
+	const middleware = createMiddleware({ run: ({ next }) => next(payload) });
+	const app = createHonoApp([
+		{ ...echoRoute, path: "/", contract: { ...echoRoute.contract, middleware: [middleware] } },
+	]);
+	expect((await app.request("/")).status).toBe(500);
+});

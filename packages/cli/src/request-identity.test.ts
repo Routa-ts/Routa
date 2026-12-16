@@ -1005,6 +1005,25 @@ ${body}
 });
 `;
 
+	it.each([
+		"for (const next of stages) next({ signal: ctx.signal });",
+		"switch (1) { case 1: const next = stages[0]; next({ signal: ctx.signal }); }",
+		"try {} catch (next) { if (typeof next === 'function') next({ signal: ctx.signal }); }",
+	])("distinguishes a local next from the continuation in %s", (statement) => {
+		const source =
+			"const stages = [({signal}: {signal: AbortSignal}) => signal.throwIfAborted()];\n"
+			+ middleware(`run: ({next,ctx}) => { ${statement} return next(); },`);
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
+		expect(
+			diagnostics({
+				"src/routes/middleware.ts": source.replace(
+					"return next();",
+					"return next({ signal: ctx.signal });",
+				),
+			}),
+		).toContainEqual(expect.objectContaining({ code: "ROUTA_CONTEXT_RESERVED" }));
+	});
+
 	it("resolves a switch-scoped payload before the module binding", () => {
 		const source =
 			'const payload = { logger: "outer" };\n'

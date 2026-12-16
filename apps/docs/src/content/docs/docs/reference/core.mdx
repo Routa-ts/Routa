@@ -85,7 +85,7 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   may leave external resources open. A pending callback holds later cleanup in
   reverse registration order and can keep `closed` pending indefinitely.
 
-For `missingModule`, `moduleLoadFailed` and missing route exports (`projectMismatch`), inspect `file` when available. Routa includes bounded project-relative source paths and omits the thrown import error.
+For `missingModule`, `moduleLoadFailed` and missing route or middleware exports (`projectMismatch`), inspect `file` when available. Routa includes bounded project-relative source paths and omits the thrown import error.
 
 Reports count request cleanup failures during shutdown and application cleanup
 failures. Earlier request cleanup failures stay in request logs. `failureCounts`
