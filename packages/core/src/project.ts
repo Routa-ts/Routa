@@ -7,7 +7,7 @@ import { type SettledOptions, settleOptions } from "./settled-options.js";
 
 /**
  * Imports one of a project's modules by its path from the project root, such as `src/routa.ts`
- * or `.routa/routes.gen.ts`. `routa start` imports the files; a test application imports them
+ * or `.routa/routes.gen.ts`. Production uses the generated `.routa/app.gen.ts`. Tests load modules
  * through the generated `.routa/testing.gen.ts`.
  */
 export type ProjectModuleLoader = (file: string) => Promise<unknown>;

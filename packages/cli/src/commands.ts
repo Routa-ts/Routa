@@ -1,3 +1,4 @@
+import { Socket } from "node:net";
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { writeSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { constants as osConstants } from "node:os";
@@ -312,8 +313,9 @@ function discardValidation(child: ChildProcess) {
 	}
 	try {
 		process.kill(-child.pid, "SIGKILL");
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+	} catch {
+		// A dead validator group can report ESRCH or EPERM on macOS.
+		// Best-effort cleanup must not replace the original validation failure.
 	}
 }
 
@@ -395,26 +397,35 @@ function launchFailed(error: NodeJS.ErrnoException) {
 
 type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number): void };
 
-/** Forward immediately, even during preloads. Preserve exit codes and map unexpected signals to 128 plus their number. */
+/** Only allow application imports after the runtime has installed its signal handlers. */
 export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
+	const channel = runtime.stdio[3];
+	let ready = !channel;
+	let interrupted = false;
 	const forward = (signal: NodeJS.Signals) => {
-		runtime.kill(signal);
+		// A preload can observe and swallow signals, or never settle. Before
+		// permission to start, there are no application resources to drain.
+		if (!ready) interrupted = true;
+		runtime.kill(ready ? signal : "SIGKILL");
 	};
 	host.on("SIGTERM", forward);
 	host.on("SIGINT", forward);
-	// The notification pipe distinguishes a pre-handler signal from an unexpected
-	// termination after startup without exposing an IPC channel to the application.
-	const notification = runtime.stdio[3];
-	let ready = !notification;
-	notification?.once("data", () => {
-		ready = true;
-	});
+	if (channel instanceof Socket) {
+		// A group signal can close the pipe before the acknowledgement.
+		channel.once("error", () => channel.destroy());
+		channel.once("data", () => {
+			if (interrupted) return;
+			ready = true;
+			channel.end("start");
+		});
+	}
 	runtime.once("error", launchFailed);
 	runtime.once("exit", (code, signal) => {
 		host.off("SIGTERM", forward);
 		host.off("SIGINT", forward);
 		// Signals can end Node during a preload. The generated app has not started
 		// and Routa has no registered resources to release.
+		if (interrupted && signal === "SIGKILL") return host.exit(0);
 		if (!ready && (signal === "SIGTERM" || signal === "SIGINT")) return host.exit(0);
 		host.exit(signal ? 128 + osConstants.signals[signal] : (code ?? 1));
 	});

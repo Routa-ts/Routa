@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { Socket } from "node:net";
 import { writeSync } from "node:fs";
 import { startServer } from "@routa-ts/core/node";
 import { join } from "node:path";
@@ -135,7 +136,13 @@ async function startProduction(root: string): Promise<never> {
 	}
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
-	if (process.argv[5] === "--notify-ready") writeSync(3, "ready");
+	if (process.argv[5] === "--notify-ready") {
+		const channel = new Socket({ fd: 3 });
+		channel.write("ready");
+		let permission = "";
+		for await (const chunk of channel) permission += chunk;
+		if (permission !== "start") process.exit(1);
+	}
 	// A pending factory promise alone does not keep Node alive to receive a signal.
 	setInterval(() => {}, 2_147_483_647);
 	try {
@@ -144,9 +151,14 @@ async function startProduction(root: string): Promise<never> {
 		);
 		server = startServer({
 			...app,
-			config: Object.create(app.config, {
-				host: { get: () => process.env.HOST ?? app.config.host ?? "127.0.0.1" },
-				port: { get: () => Number(process.env.PORT ?? app.config.port ?? 3000) },
+			// Read listener overrides after initialization. Keep the original
+			// receiver for getters, including those on frozen configurations.
+			config: new Proxy({} as typeof app.config, {
+				get(_, key) {
+					if (key === "host") return process.env.HOST ?? app.config.host ?? "127.0.0.1";
+					if (key === "port") return Number(process.env.PORT ?? app.config.port ?? 3000);
+					return Reflect.get(app.config, key);
+				},
 			}),
 		});
 	} catch {
@@ -174,7 +186,7 @@ async function startProduction(root: string): Promise<never> {
 }
 
 function terminalFailure(
-	{ code, phase, file }: { code: string; phase?: string; file?: string },
+	{ code, phase, file, reason }: { code: string; phase?: string; file?: string; reason?: string },
 	{
 		pending,
 		outcome,
@@ -184,18 +196,23 @@ function terminalFailure(
 		"pending" | "outcome" | "failureCount"
 	>,
 ): never {
-	const hint =
-		code === "moduleLoadFailed" && !file
-			? "Check src/routa.ts and its imports. Rebuild the generated application."
-			: code === "addressInUse"
-				? "Port already in use. Set PORT to another port."
-				: code.startsWith("ROUTA_ENV_")
-					? "Check the env loader in src/routa.ts."
-					: undefined;
+	const hints: Record<string, string> = {
+		moduleLoadFailed: "Check src/routa.ts and its imports. Rebuild the generated application.",
+		addressInUse: "Port already in use. Set PORT to another port.",
+		invalidPort: "Set PORT to an integer from 0 through 65535.",
+		hostNotFound: "Set HOST to a resolvable hostname or local address.",
+		listenerFailed: "Check local network interfaces and permission to bind the port.",
+		startupFailed: "Check environment loading and application service initialization.",
+	};
+	const hint = code.startsWith("ROUTA_ENV_")
+		? "Check the env loader in src/routa.ts."
+		: file
+			? undefined
+			: hints[code];
 	try {
 		writeSync(
 			2,
-			JSON.stringify({ code, phase, file, outcome, failureCount, pending, hint }) + "\n",
+			JSON.stringify({ code, phase, file, reason, outcome, failureCount, pending, hint }) + "\n",
 		);
 	} finally {
 		process.exit(1);

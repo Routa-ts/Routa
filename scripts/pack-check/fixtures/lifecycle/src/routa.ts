@@ -24,7 +24,7 @@ export async function loadEnv() {
 if (mode === "fatal") {
 	channel("net.server.socket").subscribe((message) => {
 		const { socket } = message as { socket: { server: Server } };
-		socket.server.emit("error", new Error("SECRET_SENTINEL"));
+		socket.server.emit("error", Object.assign(new Error("SECRET_SENTINEL"), { code: "EACCES" }));
 	});
 }
 export default createRouta({
@@ -41,7 +41,9 @@ export default createRouta({
 					},
 				})
 			: false,
-	lifecycle: { shutdownTimeoutMs: 500 },
+	get lifecycle() {
+		return { shutdownTimeoutMs: Object.hasOwn(this, "services") ? 500 : 0 };
+	},
 	env: loadEnv,
 	services: defineAppServices(async ({ onCleanup }) => {
 		onCleanup(async () => {

@@ -19,7 +19,7 @@ type Phase =
 	| "listener"
 	| "requestCleanup"
 	| "applicationCleanup";
-type Failure = Readonly<{ code: string; phase: Phase; file?: string }>;
+type Failure = Readonly<{ code: string; phase: Phase; file?: string; reason?: string }>;
 type Pending = {
 	initialization: number;
 	requestExecution: number;
@@ -167,7 +167,7 @@ export function startServer(app: Definition) {
 		}
 		return bounded.promise;
 	}
-	function fail(code: string, phase: Phase, file?: string) {
+	function fail(code: string, phase: Phase, file?: string, reason?: "EACCES" | "EADDRNOTAVAIL") {
 		if (state === "stopped") return;
 		pending.initialization = 0;
 		// Only report bounded, project-relative generated keys. Never expose import errors or URLs.
@@ -180,7 +180,12 @@ export function startServer(app: Definition) {
 			&& !file.includes("..")
 				? file
 				: undefined;
-		const failure = Object.freeze({ code, phase, ...(source && { file: source }) });
+		const failure = Object.freeze({
+			code,
+			phase,
+			...(source && { file: source }),
+			...(reason && { reason }),
+		});
 		primaryFailure ??= failure;
 		record(failure);
 		void shutdown();
@@ -373,7 +378,12 @@ export function startServer(app: Definition) {
 						: error.code === "ENOTFOUND"
 							? "hostNotFound"
 							: "listenerFailed";
-				fail(reason, "listener");
+				fail(
+					reason,
+					"listener",
+					undefined,
+					error.code === "EACCES" || error.code === "EADDRNOTAVAIL" ? error.code : undefined,
+				);
 				ready.resolve();
 			});
 			listener.once("close", () => ready.resolve());

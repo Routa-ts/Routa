@@ -5,8 +5,6 @@ import { basename } from "node:path";
 
 const mode = process.env.PROBE;
 if (mode === "persistent") setInterval(() => {}, 60000);
-else if (mode === "killed" && process.argv.includes("--print"))
-	process.kill(process.pid, "SIGKILL");
 else if (mode === "parser") {
 	const spawn = childProcess.spawn;
 	childProcess.spawn = function (file, args, ...rest) {
@@ -21,23 +19,37 @@ else if (mode === "parser") {
 		return read(path, ...args);
 	};
 	syncBuiltinESMExports();
-} else if (process.env.PROBE.startsWith("early-validation")) {
+} else if (mode === "killed" || mode.startsWith("early-validation")) {
 	// Signal while the validator has sent a request to TypeScript and is reading its reply.
 	const spawn = childProcess.spawn;
 	childProcess.spawn = function (file, args, ...rest) {
 		const child = spawn(file, args, ...rest);
-		if (args?.includes("--print"))
+		if (args?.includes("--print")) {
+			console.log("validator", child.pid);
+			if (mode === "killed") {
+				// macOS can report EPERM for a group with only zombies left.
+				const kill = process.kill;
+				process.kill = (pid, signal) => {
+					if (pid !== -child.pid) return kill(pid, signal);
+					try {
+						kill(pid, signal);
+					} catch {}
+					throw Object.assign(new Error("SECRET_SENTINEL"), { code: "EPERM" });
+				};
+			}
 			child.on("message", (message) => {
-				if (message === "validating") console.log("validating");
+				if (message?.parser) console.log("validating", message.parser);
 			});
+		}
 		if (args?.includes("--api")) {
 			const read = fs.readSync;
 			fs.readSync = function (fd, ...params) {
 				if (fd === child.stdout._handle.fd) {
 					fs.readSync = read;
 					syncBuiltinESMExports();
+					if (mode === "killed") process.kill(process.pid, "SIGKILL");
 					if (mode === "early-validation-stall") child.kill("SIGSTOP");
-					process.send("validating");
+					process.send({ parser: child.pid });
 					Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
 				}
 				return read(fd, ...params);
@@ -48,6 +60,10 @@ else if (mode === "parser") {
 	};
 	syncBuiltinESMExports();
 } else if (mode.startsWith("early") && basename(process.argv[1]) === "runtime.js") {
+	if (mode.includes("observer")) {
+		process.on("SIGTERM", () => {});
+		process.on("SIGINT", () => {});
+	}
 	console.log("bootstrapping");
 	setInterval(() => {}, 60000);
 	await new Promise(() => {});

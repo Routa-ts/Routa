@@ -22,6 +22,8 @@ export async function checkLifecycle(cwd, freePort) {
 		"drain",
 		"early",
 		"early-group",
+		"early-observer",
+		"early-observer-group",
 		"clean",
 		"group",
 		"late",
@@ -77,11 +79,18 @@ export async function checkLifecycle(cwd, freePort) {
 		child.stdout.on("data", (chunk) => (out += chunk));
 		child.stderr.on("data", (chunk) => (err += chunk));
 		const closed = once(child, "close");
-		const timer = setTimeout(() => {
-			try {
-				process.kill(-child.pid, "SIGKILL");
-			} catch {}
-		}, 10000);
+		function killFixtures() {
+			// The validator and its native parser run outside the CLI process group.
+			const validator = out.match(/^validator (\d+)\n/m)?.[1];
+			if (
+				(mode.startsWith("early-validation") || mode === "killed")
+				&& validator
+				&& Number(validator) > 1
+			)
+				killGroup(Number(validator));
+			if (child.exitCode === null && child.signalCode === null) killGroup(child.pid);
+		}
+		const timer = setTimeout(killFixtures, 10000);
 		try {
 			const signal = AbortSignal.timeout(8000);
 			let began = 0;
@@ -98,7 +107,7 @@ export async function checkLifecycle(cwd, freePort) {
 					signal.throwIfAborted();
 					assert.equal(child.exitCode, null, err);
 					if (early) {
-						if (out.includes("validating") || out.includes("bootstrapping")) break;
+						if (/validating \d+\n/.test(out) || out.includes("bootstrapping")) break;
 					} else if (mode === "env" || mode === "late") {
 						if (out.includes(mode === "env" ? "loading" : "building")) break;
 					} else {
@@ -137,7 +146,10 @@ export async function checkLifecycle(cwd, freePort) {
 			if (mode === "drain") assert.match(out, /admitted\nfinished\nreleasing\nreleased/);
 			if (early) {
 				if (mode.startsWith("early-validation")) {
-					assert.equal(out.trim(), "validating");
+					assert.match(out.trim(), /^validator \d+\nvalidating \d+$/);
+					for (const pid of out.match(/\d+/g)) {
+						while (alive(Number(pid))) await delay(10, undefined, { signal });
+					}
 					assert.equal(err, "");
 				} else {
 					assert.equal(err, "");
@@ -188,8 +200,10 @@ export async function checkLifecycle(cwd, freePort) {
 				);
 			} else assert.equal(err, "");
 			if (expired) {
-				if (mode === "fatal") assert.match(err, /listenerFailed/);
-				else
+				if (mode === "fatal") {
+					assert.match(err, /listenerFailed/);
+					assert.match(err, /"reason":"EACCES"/);
+				} else
 					assert.ok(elapsed >= 450 && elapsed < 790, "repeated signal changed budget: " + elapsed);
 				assert.match(err, mode === "env" ? /"initialization":1/ : /"applicationCleanup":1/);
 			}
@@ -200,11 +214,23 @@ export async function checkLifecycle(cwd, freePort) {
 			if (mode === "address") unlinkSync(join(cwd, ".listener.env"));
 			blocker?.close();
 			clearTimeout(timer);
-			if (child.exitCode === null && child.signalCode === null) {
-				try {
-					process.kill(-child.pid, "SIGKILL");
-				} catch {}
-			}
+			killFixtures();
 		}
+	}
+}
+function killGroup(pid) {
+	try {
+		process.kill(-pid, "SIGKILL");
+	} catch (error) {
+		if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
+	}
+}
+function alive(pid) {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		if (error.code !== "ESRCH") throw error;
+		return false;
 	}
 }
