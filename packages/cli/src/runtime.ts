@@ -144,15 +144,10 @@ async function startProduction(root: string): Promise<never> {
 		);
 		server = startServer({
 			...app,
-			config: {
-				...app.config,
-				get host() {
-					return process.env.HOST ?? app.config.host ?? "127.0.0.1";
-				},
-				get port() {
-					return Number(process.env.PORT ?? app.config.port ?? 3000);
-				},
-			},
+			config: Object.create(app.config, {
+				host: { get: () => process.env.HOST ?? app.config.host ?? "127.0.0.1" },
+				port: { get: () => Number(process.env.PORT ?? app.config.port ?? 3000) },
+			}),
 		});
 	} catch {
 		return terminalFailure(

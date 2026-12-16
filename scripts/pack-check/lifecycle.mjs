@@ -8,6 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"persistent",
+		"parser",
+		"killed",
+		"early-validation-stall",
 		"permission",
 		"config",
 		"route",
@@ -37,7 +41,15 @@ export async function checkLifecycle(cwd, freePort) {
 			blocker.listen(port, "127.0.0.1");
 			await once(blocker, "listening");
 		}
-		const startupFailure = ["startup", "permission", "config", "route", "occupied"].includes(mode);
+		const startupFailure = [
+			"startup",
+			"parser",
+			"killed",
+			"permission",
+			"config",
+			"route",
+			"occupied",
+		].includes(mode);
 		if (mode === "address")
 			writeFileSync(join(cwd, ".listener.env"), "HOST=127.0.0.1\nPORT=" + port + "\n", {
 				flag: "wx",
@@ -50,7 +62,7 @@ export async function checkLifecycle(cwd, freePort) {
 				detached: true,
 				env: {
 					...process.env,
-					...(early || mode === "permission"
+					...(early || ["permission", "persistent", "parser", "killed"].includes(mode)
 						? { NODE_OPTIONS: "--import=" + new URL("./before-runtime.mjs", import.meta.url).href }
 						: {}),
 					PROBE: mode,
@@ -86,7 +98,7 @@ export async function checkLifecycle(cwd, freePort) {
 					signal.throwIfAborted();
 					assert.equal(child.exitCode, null, err);
 					if (early) {
-						if (err.includes("validating") || out.includes("bootstrapping")) break;
+						if (out.includes("validating") || out.includes("bootstrapping")) break;
 					} else if (mode === "env" || mode === "late") {
 						if (out.includes(mode === "env" ? "loading" : "building")) break;
 					} else {
@@ -125,8 +137,8 @@ export async function checkLifecycle(cwd, freePort) {
 			if (mode === "drain") assert.match(out, /admitted\nfinished\nreleasing\nreleased/);
 			if (early) {
 				if (mode.startsWith("early-validation")) {
-					assert.equal(err.trim(), "validating");
-					assert.equal(out, "");
+					assert.equal(out.trim(), "validating");
+					assert.equal(err, "");
 				} else {
 					assert.equal(err, "");
 					assert.equal(out.trim(), "bootstrapping");
@@ -141,6 +153,12 @@ export async function checkLifecycle(cwd, freePort) {
 					.map((line) => JSON.parse(line));
 				if (mode === "sink") assert.equal(lines.shift()?.event, "routa.logger.sink_failed");
 				assert.equal(lines.length, 1);
+				if (mode === "parser" || mode === "killed") {
+					assert.equal(lines[0].code, "projectValidationFailed");
+					if (mode === "killed") assert.equal(lines[0].signal, "SIGKILL");
+					else assert.match(lines[0].hint, /TypeScript/);
+					continue;
+				}
 				if (mode === "permission") {
 					assert.equal(lines[0].code, "projectValidationFailed");
 					assert.equal(lines[0].reason, "EACCES");
