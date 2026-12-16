@@ -1800,6 +1800,10 @@ describe("request identity (types)", () => {
 				provides: { tenant: z.string(), n: z.number() },
 				run: ({ next }) => next({ ...session, n: 1 }),
 			});
+			// @ts-expect-error Misspelled factories would silently skip context creation.
+			createHonoApp([{ ...echoRoute, createContex: () => valid }]);
+			// @ts-expect-error Application routes also reject unknown inline options.
+			void createApplication([{ ...echoRoute, service: {} }]);
 			const widenedSibling = [
 				{ ...echoRoute, method: "post", createContext: () => JSON.parse("{}") },
 				{ ...echoRoute, method: "get", createContext: async () => payload() },

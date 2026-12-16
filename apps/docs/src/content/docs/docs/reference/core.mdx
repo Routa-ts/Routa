@@ -1148,7 +1148,7 @@ theme.clear(); // a clear effect
 
 ```ts
 function createHonoApp<const R extends readonly HonoRoute<unknown>[]>(
-	routes: R & CheckedRoutes<R>,
+	routes: readonly HonoRoute<unknown>[] & R & CheckedRoutes<R>,
 	options?: CreateHonoAppOptions,
 ): Hono
 ```
@@ -1234,7 +1234,7 @@ const app = createHonoApp([{ method: "post", path: "/users", contract: route.pos
 
 ```ts
 function createApplication<const R extends readonly HonoRoute<unknown>[]>(
-	routes: R & CheckedRoutes<R>,
+	routes: readonly HonoRoute<unknown>[] & R & CheckedRoutes<R>,
 	options?: CreateApplicationOptions,
 ): Promise<RoutaApplication>
 ```

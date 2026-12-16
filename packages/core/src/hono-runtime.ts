@@ -162,7 +162,7 @@ export type RoutaApplication = {
  * @throws {TypeError} When `options.logger` is not a logger `createLogger` created
  */
 export async function createApplication<const R extends readonly HonoRoute<unknown>[]>(
-	routes: R & CheckedRoutes<R>,
+	routes: readonly HonoRoute<unknown>[] & R & CheckedRoutes<R>,
 	options: CreateApplicationOptions = {},
 ): Promise<RoutaApplication> {
 	const { services: declaration, env, ...appOptions } = options;
@@ -313,7 +313,7 @@ export async function createProjectApplication(
  * @throws {TypeError} When `options.logger` is not a logger `createLogger` created
  */
 export function createHonoApp<const R extends readonly HonoRoute<unknown>[]>(
-	routes: R & CheckedRoutes<R>,
+	routes: readonly HonoRoute<unknown>[] & R & CheckedRoutes<R>,
 	options: CreateHonoAppOptions = {},
 ): Hono {
 	const settled = settleOptions(options, {
