@@ -176,6 +176,10 @@ export default createRouteRoot("/invalid")({
 					}
 					await delay(15);
 				}
+				if (mode === "clean") {
+					const literal = await fetch(new URL("/literal", url), { signal });
+					assert.equal(literal.status, 204);
+				}
 				let response;
 				if (mode === "drain") {
 					response = fetch(new URL("/drain", url), { signal }).catch(() => null);
