@@ -24,6 +24,9 @@ export function trackValidator(child) {
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"early-validation-double",
+		"early-validation-valid",
+		"early-validation-schema",
 		"early-validation-retry",
 		"retry",
 		"persistent",
@@ -82,8 +85,9 @@ export async function checkLifecycle(cwd, freePort) {
 			writeFileSync(join(cwd, ".listener.env"), "HOST=127.0.0.1\nPORT=" + port + "\n", {
 				flag: "wx",
 			});
+		const invalidSchema = mode === "schema" || mode === "early-validation-schema";
 		const invalidRoute = join(cwd, "src/routes/invalid.ts");
-		if (mode === "schema")
+		if (invalidSchema)
 			writeFileSync(
 				invalidRoute,
 				`
@@ -206,7 +210,8 @@ export default createRouteRoot("/invalid")({
 			assert.equal(killed, null);
 			if (mode !== "denied") assert.match(validator.pid, /^\d+$/);
 			const expired = mode === "env" || mode === "hang" || mode === "fatal";
-			const failed = expired || mode === "sink" || mode === "failure" || startupFailure;
+			const failed =
+				invalidSchema || expired || mode === "sink" || mode === "failure" || startupFailure;
 			assert.equal(code, failed ? 1 : 0);
 			if (mode === "drain") assert.match(out, /admitted\nfinished\nreleasing\nreleased/);
 			if (early) {
@@ -215,9 +220,24 @@ export default createRouteRoot("/invalid")({
 					for (const pid of [validator.pid, out.trim().split(/\s+/)[1]]) {
 						while (alive(Number(pid))) await delay(10, undefined, { signal });
 					}
-					if (mode === "early-validation-retry") {
-						assert.equal(JSON.parse(err).code, "signalDeliveryFailed");
-						assert.equal(JSON.parse(err).reason, "EPERM");
+					if (
+						[
+							"early-validation-retry",
+							"early-validation-valid",
+							"early-validation-schema",
+						].includes(mode)
+					) {
+						const lines = err
+							.trim()
+							.split("\n")
+							.map((line) => JSON.parse(line));
+						assert.equal(lines.length, invalidSchema ? 2 : 1);
+						assert.equal(lines[0].code, "signalDeliveryFailed");
+						assert.equal(lines[0].reason, "EPERM");
+						if (invalidSchema) {
+							assert.equal(lines[1].code, "projectValidationFailed");
+							assert.equal(lines[1].reason, "ROUTA_RESPONSE_SCHEMA_MUTATION");
+						}
 						assert.doesNotMatch(err, /SECRET_SENTINEL/);
 					} else assert.equal(err, "");
 				} else {
@@ -301,7 +321,7 @@ export default createRouteRoot("/invalid")({
 			if (!failed || mode === "startup") assert.match(out, /released/);
 			await assert.rejects(fetch(url, { signal: AbortSignal.timeout(500) }), /fetch failed/);
 		} finally {
-			if (mode === "schema") unlinkSync(invalidRoute);
+			if (invalidSchema) unlinkSync(invalidRoute);
 			if (mode === "address") unlinkSync(join(cwd, ".listener.env"));
 			blocker?.close();
 			clearTimeout(timer);

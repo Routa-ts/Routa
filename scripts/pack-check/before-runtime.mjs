@@ -25,12 +25,29 @@ else if (mode === "parser") {
 	childProcess.spawn = function (file, args, ...rest) {
 		const child = spawn(file, args, ...rest);
 		if (args?.includes("--print")) {
-			if (mode === "killed" || mode === "early-validation-retry") {
+			const denyDelivery = [
+				"early-validation-retry",
+				"early-validation-valid",
+				"early-validation-schema",
+			].includes(mode);
+			if (mode === "early-validation-double") {
+				// Deliver the second stop after the group was killed but before child close.
+				const kill = process.kill;
+				let delivered = false;
+				process.kill = (pid, signal) => {
+					if (pid !== -child.pid) return kill(pid, signal);
+					if (delivered) throw Object.assign(new Error("SECRET_SENTINEL"), { code: "EPERM" });
+					delivered = kill(pid, signal);
+					queueMicrotask(() => process.emit("SIGINT", "SIGINT"));
+					return delivered;
+				};
+			}
+			if (mode === "killed" || denyDelivery) {
 				// macOS can report EPERM for a group with only zombies left.
 				const kill = process.kill;
 				process.kill = (pid, signal) => {
 					if (pid !== -child.pid) return kill(pid, signal);
-					if (mode === "early-validation-retry") {
+					if (denyDelivery) {
 						process.kill = kill;
 						console.log("blocked");
 						throw Object.assign(new Error("SECRET_SENTINEL"), { code: "EPERM" });

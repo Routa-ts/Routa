@@ -162,8 +162,10 @@ when available. Run `routa check` locally to see the full source diagnostics.
 If the CLI cannot spawn the validator or runtime, `runtimeLaunchFailed` points
 to child-process permissions, the Node executable, working directory or process limits.
 If forwarding fails, the CLI reports `signalDeliveryFailed` once and keeps waiting
-for the validator or runtime to exit. Check permissions and retry the signal. Keep stderr
-open and draining so the supervisor can capture terminal diagnostics.
+for the validator or runtime to exit. Check permissions and retry the signal.
+If validation finishes while a stop is pending, the CLI skips application startup.
+Successful validation then returns 0 and a validation failure still returns 1.
+Keep stderr open and draining so the supervisor can capture terminal diagnostics.
 
 **Migration.** Remove application signal handlers that call `process.exit()`
 under `routa start`. They can interrupt draining. Register resource release with

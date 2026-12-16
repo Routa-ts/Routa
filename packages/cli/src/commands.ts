@@ -332,14 +332,16 @@ function deliveryWarning() {
  * so interruption can stop the parser group even during synchronous RPC.
  * The next validation can regenerate interrupted metadata writes. */
 function discardValidation(child: ChildProcess, warn?: (error?: NodeJS.ErrnoException) => void) {
-	if (!child.pid) return;
+	if (!child.pid) return false;
 	try {
-		if (process.platform === "win32") child.kill("SIGKILL");
-		else process.kill(-child.pid, "SIGKILL");
+		return process.platform === "win32"
+			? child.kill("SIGKILL")
+			: process.kill(-child.pid, "SIGKILL");
 	} catch (error) {
 		// After exit, best-effort cleanup must not replace the validation diagnostic.
 		const cause = error instanceof Error ? error : undefined;
 		if (systemCode(cause) !== "ESRCH") warn?.(cause);
+		return false;
 	}
 }
 
@@ -350,11 +352,12 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		return;
 	}
 	let interrupted = false;
+	let delivered = false;
 	const deliveryFailed = deliveryWarning();
 	const stop = () => {
 		// Keep the stop decision even when delivery fails. A later signal retries.
 		interrupted = true;
-		discardValidation(validation, deliveryFailed);
+		delivered ||= discardValidation(validation, deliveryFailed);
 	};
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
@@ -376,7 +379,11 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		deliveryFailed(error);
 	});
 	validation.once("close", (code, signal) => {
-		if (interrupted) process.exit(0);
+		// A stop request prevents startup, but cannot turn validation errors into success.
+		if (delivered && signal === "SIGKILL") {
+			if (result?.code === 1 && result.stderr) writeSync(2, result.stderr);
+			process.exit(result?.code ?? 0);
+		}
 		if (signal) discardValidation(validation);
 		if (signal || !result || code !== result.code) {
 			writeSync(
@@ -389,6 +396,7 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 			);
 			process.exit(1);
 		}
+		if (interrupted && result.code === 0) process.exit(0);
 		if (result.code !== 0 || argv.includes("--print")) {
 			const stream = result.code === 0 ? process.stdout : process.stderr;
 			stream.write(result.stderr ?? result.stdout ?? "", () => process.exit(code));
@@ -438,7 +446,9 @@ function launchFailed(error: NodeJS.ErrnoException): never {
 
 type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number): void };
 
-/** Only allow application imports after the runtime has installed its signal handlers. */
+/** Allow application imports only after the runtime installs its signal handlers.
+ * Clean bootstrap interruption exits 0. Otherwise preserve the runtime status
+ * or map an unexpected signal to 128 plus its number. */
 export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
 	const channel = runtime.stdio?.[3];
 	let ready = !channel;
