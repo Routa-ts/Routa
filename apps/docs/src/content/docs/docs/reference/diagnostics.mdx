@@ -408,7 +408,7 @@ rejected promise. Check the variables your loader requires and the validation it
 runs. Routa discards the original error because it can contain secrets. To isolate
 a validation failure, call the loader directly in a local test with fake values.
 
-```txt
+```txt title="routa dev"
 ROUTA_ENV_LOAD_FAILED: src/routa.ts: The env loader threw or rejected.
 Suggestion: Check the required environment variables and validation in your loader. Routa omits the original error to protect sensitive values.
 ```
@@ -418,12 +418,20 @@ Suggestion: Check the required environment variables and validation in your load
 The loader completed but returned `null`, an array, or a value other than an object.
 Check every return path, including any branch that falls through without a return.
 
-```txt
+```txt title="routa dev"
 ROUTA_ENV_INVALID_RESULT: src/routa.ts: The env loader returned an invalid value.
 Suggestion: Return a non-null object that is not an array.
 ```
 
-Both environment startup errors stop the server before it listens. `routa start`
+Production writes one terminal diagnostic to stderr. A thrown loader produces
+the following output. An invalid return value uses `ROUTA_ENV_INVALID_RESULT`
+in the same format.
+
+```json title="routa start"
+{"code":"ROUTA_ENV_LOAD_FAILED","outcome":"completed","failureCount":1,"pending":{"initialization":0,"requestExecution":0,"transmissions":0,"requestCleanup":0,"applicationCleanup":0},"hint":"Check the env loader in src/routa.ts."}
+```
+
+Here `completed` describes teardown after the failure. Both environment startup errors stop the server before it listens. `routa start`
 exits with code 1. [`routa dev`](/docs/reference/cli/#routa-dev) retries when you
 change a TypeScript file under `src/` or the generated route metadata. If you
 change environment variables in your shell, restart `routa dev` to pick them up.

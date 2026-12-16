@@ -119,12 +119,12 @@ process.exit(0);
 
 ## Troubleshooting
 
-| Problem                                                                                 | Fix                                                                                                                                                                                                                 |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                                                                                                                          |
-| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                           |
-| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                 |
-| `addressInUse` | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes. |
+| Problem                                                                                 | Fix                                                                                                                 |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                          |
+| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                           |
+| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again. |
+| `addressInUse`                                                                          | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.           |
 
 <Aside type="caution" title="v0 status">
 	Development supervision and the built `start` runtime are implemented in v0. `routa

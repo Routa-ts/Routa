@@ -40,10 +40,10 @@ correct for local development and wrong inside a container.
 
 ## Verify
 
-The start log confirms the bound address:
+The start log confirms the listening port. To verify the binding, request a known route from outside the container, for example `curl http://127.0.0.1:8080/status` when port 8080 is published and the app has a status route.
 
 ```txt
-{"timestamp":"2026-01-01T00:00:00.000Z","level":"info","event":"api.started","message":"Routa API started.","data":{"host":"0.0.0.0","port":8080,"routes":4}}
+{"timestamp":"2026-01-01T00:00:00.000Z","level":"info","event":"api.started","message":"Routa API started.","data":{"port":8080,"routes":4}}
 ```
 
 ## What the Runtime Image Needs

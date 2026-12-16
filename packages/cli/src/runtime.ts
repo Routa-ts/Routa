@@ -135,6 +135,12 @@ async function startProduction(root: string): Promise<never> {
 	}
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
+	if (process.send) {
+		const command = new Promise<unknown>((resolve) => process.once("message", resolve));
+		process.send("ready");
+		if ((await command) !== "start") process.exit(0);
+		process.disconnect?.();
+	}
 	// A pending factory promise alone does not keep Node alive to receive a signal.
 	setInterval(() => {}, 2_147_483_647);
 	try {
@@ -151,28 +157,35 @@ async function startProduction(root: string): Promise<never> {
 		});
 	} catch {
 		return terminalFailure("moduleLoadFailed", {
-			initialization: 0,
-			requestExecution: 0,
-			transmissions: 0,
-			requestCleanup: 0,
-			applicationCleanup: 0,
+			outcome: "completed",
+			failureCount: 1,
+			pending: {
+				initialization: 0,
+				requestExecution: 0,
+				transmissions: 0,
+				requestCleanup: 0,
+				applicationCleanup: 0,
+			},
 		});
 	}
 	const report = await server.shutdownReport;
 	if (report.outcome === "completed" && report.failureCount === 0) process.exit(0);
 	return terminalFailure(
 		report.primaryFailure?.code ?? report.failures[0]?.code ?? report.outcome,
-		report.pending,
-		report.outcome,
-		report.failureCount,
+		report,
 	);
 }
 
 function terminalFailure(
 	code: string,
-	pending: object,
-	outcome = "completed",
-	failureCount = 1,
+	{
+		pending,
+		outcome,
+		failureCount,
+	}: Pick<
+		Awaited<ReturnType<typeof startServer>["shutdownReport"]>,
+		"pending" | "outcome" | "failureCount"
+	>,
 ): never {
 	const hint =
 		code === "addressInUse"

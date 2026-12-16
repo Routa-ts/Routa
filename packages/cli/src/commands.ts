@@ -284,38 +284,44 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		return;
 	}
 
-	const runtime = spawn(
-		process.execPath,
-		runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
-		{ cwd, env: runtimeEnv("start"), stdio: "inherit" },
+	relayRuntimeExit(() =>
+		spawn(
+			process.execPath,
+			runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
+			{ cwd, env: runtimeEnv("start"), stdio: ["inherit", "inherit", "inherit", "ipc"] },
+		),
 	);
-	runtime.once("error", (error) => {
-		process.stderr.write(`${error.message}\n`);
-		process.exit(1);
-	});
-	relayRuntimeExit(runtime);
 }
 
-/** The part of `process` that {@link relayRuntimeExit} signals through. */
 type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number): void };
 
-/**
- * Forwards SIGTERM and SIGINT from the CLI to the runtime child and exits the CLI as the child
- * exits: with its exit code, or 128 plus the signal number when a signal ended it. A signal sent
- * only to the CLI's pid, as `docker stop`, systemd, and `kill` do, then stops the server too.
- *
- * @param runtime - The runtime child process
- * @param host - The CLI process
- */
-export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
+/** Install handlers before spawning. The child waits for permission to import the app. */
+export function relayRuntimeExit(launch: () => ChildProcess, host: RuntimeHost = process): void {
+	let ready = false;
+	let interrupted = false;
 	const forward = (signal: NodeJS.Signals) => {
-		runtime.kill(signal);
+		interrupted = true;
+		if (ready) runtime.kill(signal);
 	};
 	host.on("SIGTERM", forward);
 	host.on("SIGINT", forward);
+	const runtime = launch();
+	runtime.once("error", () => {
+		process.stderr.write("runtimeLaunchFailed: Unable to start the Routa runtime.\n");
+		host.exit(1);
+	});
+	runtime.once("message", () => {
+		ready = true;
+		runtime.send(interrupted ? "stop" : "start", () => {
+			// The child can exit on a group signal while the message is in flight.
+		});
+	});
 	runtime.once("exit", (code, signal) => {
 		host.off("SIGTERM", forward);
 		host.off("SIGINT", forward);
+		// A process-group signal can end Node before its handlers exist. No application
+		// code has loaded at this point, so there are no resources to release.
+		if (!ready && (signal === "SIGTERM" || signal === "SIGINT")) return host.exit(0);
 		host.exit(signal ? 128 + osConstants.signals[signal] : (code ?? 1));
 	});
 }

@@ -6,6 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"early",
+		"early-group",
 		"clean",
 		"group",
 		"late",
@@ -17,6 +19,7 @@ export async function checkLifecycle(cwd, freePort) {
 		"sink",
 		"interrupt",
 	]) {
+		const early = mode.startsWith("early");
 		const port = await freePort();
 		const url = "http://127.0.0.1:" + port + "/status";
 		const child = spawn(
@@ -25,7 +28,15 @@ export async function checkLifecycle(cwd, freePort) {
 			{
 				cwd,
 				detached: true,
-				env: { ...process.env, PROBE: mode, HOST: "127.0.0.1", PORT: String(port) },
+				env: {
+					...process.env,
+					...(early
+						? { NODE_OPTIONS: "--import=" + new URL("./before-runtime.mjs", import.meta.url).href }
+						: {}),
+					PROBE: mode,
+					HOST: "127.0.0.1",
+					PORT: String(port),
+				},
 				stdio: ["ignore", "pipe", "pipe"],
 			},
 		);
@@ -54,7 +65,9 @@ export async function checkLifecycle(cwd, freePort) {
 				while (true) {
 					signal.throwIfAborted();
 					assert.equal(child.exitCode, null, err);
-					if (mode === "env" || mode === "late") {
+					if (early) {
+						if (out.includes("bootstrapping")) break;
+					} else if (mode === "env" || mode === "late") {
 						if (out.includes(mode === "env" ? "loading" : "building")) break;
 					} else {
 						const response = await fetch(url, { signal }).catch(() => null);
@@ -67,7 +80,7 @@ export async function checkLifecycle(cwd, freePort) {
 					await delay(15);
 				}
 				began = performance.now();
-				if (mode === "group") process.kill(-child.pid, "SIGINT");
+				if (mode === "group" || mode === "early-group") process.kill(-child.pid, "SIGINT");
 				else child.kill(mode === "interrupt" ? "SIGINT" : "SIGTERM");
 				if (mode === "hang" || mode === "env") {
 					await delay(300);
@@ -81,6 +94,11 @@ export async function checkLifecycle(cwd, freePort) {
 			const expired = mode === "env" || mode === "hang" || mode === "fatal";
 			const failed = expired || mode === "sink" || mode === "failure" || mode === "startup";
 			assert.equal(code, failed ? 1 : 0);
+			if (early) {
+				assert.equal(err, "");
+				assert.equal(out.trim(), "bootstrapping");
+				continue;
+			}
 			assert.doesNotMatch(out + err, /SECRET_SENTINEL|node_modules/);
 			if (failed) {
 				const lines = err
