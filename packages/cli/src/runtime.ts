@@ -204,7 +204,8 @@ function terminalFailure(
 		projectMismatch:
 			"Check configuration, services and module exports, including requireAuth guards. Run routa dev locally for details.",
 		missingModule: "Restore the missing module and run routa build.",
-		moduleLoadFailed: "Check src/routa.ts and its imports. Rebuild the generated application.",
+		moduleLoadFailed:
+			"Check src/routa.ts, route and middleware modules, and their imports. Run routa build.",
 		addressInUse: "Port already in use. Set PORT to another port.",
 		invalidPort: "Set PORT to an integer from 0 through 65535.",
 		hostNotFound: "Set HOST to a resolvable hostname or local address.",
@@ -215,7 +216,7 @@ function terminalFailure(
 	const hint = code.startsWith("ROUTA_ENV_")
 		? "Check the env loader in src/routa.ts."
 		: file && code === "moduleLoadFailed"
-			? undefined
+			? "Check the reported module and its imports."
 			: hints[code];
 	try {
 		writeSync(

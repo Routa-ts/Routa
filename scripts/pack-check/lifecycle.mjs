@@ -309,6 +309,7 @@ export default createRouteRoot("/invalid")({
 				}
 				if (mode === "config" || mode === "route") {
 					assert.equal(diagnostic.code, "moduleLoadFailed");
+					assert.match(diagnostic.hint, /imports/);
 					assert.equal(diagnostic.phase, "configuration");
 					if (mode === "route") assert.equal(diagnostic.file, "src/routes/drain/route.ts");
 					else assert.match(diagnostic.hint, /src\/routa.ts/);
