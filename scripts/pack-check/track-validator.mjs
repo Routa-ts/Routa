@@ -12,10 +12,15 @@ childProcess.spawn = function (file, args, options) {
 		return child;
 	}
 	const child = spawn(file, args, options);
-	if (process.env.PROBE === "retry" && args.includes("--notify-ready")) {
+	if (
+		["retry", "early-independent"].includes(process.env.PROBE)
+		&& args.includes("--notify-ready")
+	) {
 		const kill = child.kill.bind(child);
 		child.kill = () => {
 			child.kill = kill;
+			// Simulate an unrelated termination after the CLI failed to deliver its signal.
+			if (process.env.PROBE === "early-independent") setImmediate(() => kill("SIGKILL"));
 			let reads = 0;
 			child.emit(
 				"error",

@@ -452,13 +452,18 @@ type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number
 export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
 	const channel = runtime.stdio?.[3];
 	let ready = !channel;
-	let interrupted = false;
+	let bootstrapStop: "requested" | "delivered" | undefined;
 	const forward = (signal: NodeJS.Signals) => {
 		// A preload can observe and swallow signals, or never settle. Before
 		// permission to start, there are no application resources to drain.
-		if (!ready) interrupted = true;
 		try {
-			runtime.kill(ready ? signal : "SIGKILL");
+			if (ready) {
+				runtime.kill(signal);
+				return;
+			}
+			if (bootstrapStop === "delivered") return;
+			bootstrapStop = "requested";
+			if (runtime.kill("SIGKILL")) bootstrapStop = "delivered";
 		} catch (error) {
 			deliveryFailed(error instanceof Error ? error : undefined);
 		}
@@ -469,7 +474,7 @@ export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = proc
 		// A group signal can close the pipe before the acknowledgement.
 		channel.once("error", () => channel.destroy());
 		channel.once("data", () => {
-			if (interrupted) {
+			if (bootstrapStop) {
 				channel.end("stop");
 				return;
 			}
@@ -487,7 +492,7 @@ export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = proc
 		host.off("SIGINT", forward);
 		// Signals can end Node during a preload. The generated app has not started
 		// and Routa has no registered resources to release.
-		if (interrupted && signal === "SIGKILL") return host.exit(0);
+		if (bootstrapStop === "delivered" && signal === "SIGKILL") return host.exit(0);
 		if (!ready && (signal === "SIGTERM" || signal === "SIGINT")) return host.exit(0);
 		host.exit(signal ? 128 + osConstants.signals[signal] : (code ?? 1));
 	});
