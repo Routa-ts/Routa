@@ -12,6 +12,8 @@ export async function checkLifecycle(cwd, freePort) {
 		"parser",
 		"killed",
 		"early-validation-stall",
+		"descriptors",
+		"denied",
 		"schema",
 		"permission",
 		"budget",
@@ -49,6 +51,8 @@ export async function checkLifecycle(cwd, freePort) {
 			"startup",
 			"parser",
 			"killed",
+			"descriptors",
+			"denied",
 			"schema",
 			"permission",
 			"budget",
@@ -78,7 +82,13 @@ export default createRouteRoot("/invalid")({
 			);
 		const child = spawn(
 			process.execPath,
-			[join(cwd, "node_modules/@routa-ts/cli/dist/index.js"), "start"],
+			[
+				...(mode === "denied"
+					? ["--permission", "--allow-fs-read=*"]
+					: ["--import=" + new URL("./track-validator.mjs", import.meta.url).href]),
+				join(cwd, "node_modules/@routa-ts/cli/dist/index.js"),
+				"start",
+			],
 			{
 				cwd,
 				detached: true,
@@ -91,7 +101,7 @@ export default createRouteRoot("/invalid")({
 					HOST: mode === "address" ? undefined : "127.0.0.1",
 					PORT: mode === "address" ? undefined : String(port),
 				},
-				stdio: ["ignore", "pipe", "pipe"],
+				stdio: ["ignore", "pipe", "pipe", "pipe"],
 			},
 		);
 		let out = "",
@@ -99,15 +109,12 @@ export default createRouteRoot("/invalid")({
 		child.stdout.on("data", (chunk) => (out += chunk));
 		child.stderr.on("data", (chunk) => (err += chunk));
 		const closed = once(child, "close");
+		// The validator has its own process group, even in ordinary startup cases.
+		let validator = "";
+		child.stdio[3].on("data", (chunk) => (validator += chunk));
 		function killFixtures() {
-			// The validator and its native parser run outside the CLI process group.
-			const validator = out.match(/^validator (\d+)\n/m)?.[1];
-			if (
-				(mode.startsWith("early-validation") || mode === "killed")
-				&& validator
-				&& Number(validator) > 1
-			)
-				killGroup(Number(validator));
+			if (/^\d+\n$/.test(validator) && Number(validator) > 1) killGroup(Number(validator));
+			child.stdio[3].destroy();
 			// Descendants can retain the pipes even after their leader exits.
 			if (child.pid) killGroup(child.pid);
 			child.stdout.destroy();
@@ -171,14 +178,15 @@ export default createRouteRoot("/invalid")({
 			const elapsed = performance.now() - began;
 			console.log(mode, code, killed, out.trim(), err.trim());
 			assert.equal(killed, null);
+			if (mode !== "denied") assert.match(validator, /^\d+\n$/);
 			const expired = mode === "env" || mode === "hang" || mode === "fatal";
 			const failed = expired || mode === "sink" || mode === "failure" || startupFailure;
 			assert.equal(code, failed ? 1 : 0);
 			if (mode === "drain") assert.match(out, /admitted\nfinished\nreleasing\nreleased/);
 			if (early) {
 				if (mode.startsWith("early-validation")) {
-					assert.match(out.trim(), /^validator \d+\nvalidating \d+$/);
-					for (const pid of out.match(/\d+/g)) {
+					assert.match(out.trim(), /^validating \d+$/);
+					for (const pid of [validator.trim(), out.trim().split(" ")[1]]) {
 						while (alive(Number(pid))) await delay(10, undefined, { signal });
 					}
 					assert.equal(err, "");
@@ -196,6 +204,12 @@ export default createRouteRoot("/invalid")({
 					.map((line) => JSON.parse(line));
 				if (mode === "sink") assert.equal(lines.shift()?.event, "routa.logger.sink_failed");
 				assert.equal(lines.length, 1);
+				if (mode === "denied" || mode === "descriptors") {
+					assert.equal(lines[0].code, "runtimeLaunchFailed");
+					assert.equal(lines[0].reason, mode === "denied" ? "ERR_ACCESS_DENIED" : "EMFILE");
+					assert.match(lines[0].hint, /permissions/);
+					continue;
+				}
 				if (mode === "parser" || mode === "killed") {
 					assert.equal(lines[0].code, "projectValidationFailed");
 					if (mode === "killed") assert.equal(lines[0].signal, "SIGKILL");

@@ -1634,8 +1634,9 @@ event or the error:
 TypeError: createLogger does not accept "transport". It accepts enabled, level, sink, redact, and now; send events to another backend from a sink.
 ```
 
-Loading `src/routa.ts`, in `routa dev`, `routa start`, or a test application, throws a
-`TypeError` when its `logger` is an object `createLogger` did not create:
+When `src/routa.ts` supplies a logger that `createLogger` did not create,
+`routa start` reports `invalidLogger`. Loading the same configuration in
+`routa dev` or a test application throws a `TypeError`:
 
 ```txt
 TypeError: src/routa.ts configures a logger that createLogger did not create. Routa accepts only loggers from createLogger, so redaction runs before any output. Forward events to your backend from a sink instead: logger: createLogger({ sink: (event) => backend.write(event) }). Set logger: false to turn logging off.

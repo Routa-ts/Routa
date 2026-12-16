@@ -1,5 +1,5 @@
 import { Socket } from "node:net";
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process";
 import { writeSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { dirname, join, relative } from "node:path";
@@ -336,7 +336,7 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 	};
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
-	const validation = spawn(process.execPath, [fileURLToPath(import.meta.url), "start", "--print"], {
+	const validation = spawnProduction([fileURLToPath(import.meta.url), "start", "--print"], {
 		cwd,
 		detached: true,
 		env: { ...process.env, ROUTA_START_VALIDATOR: "1" },
@@ -371,8 +371,7 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		}
 		const runtimeFile = join(dirname(fileURLToPath(import.meta.url)), "runtime.js");
 		relayRuntimeExit(
-			spawn(
-				process.execPath,
+			spawnProduction(
 				[...runtimeArgs(runtimeFile, cwd, join(cwd, "dist"), false, "start"), "--notify-ready"],
 				{ cwd, env: runtimeEnv("start"), stdio: ["inherit", "inherit", "inherit", "pipe"] },
 			),
@@ -386,13 +385,22 @@ function systemCode(error?: NodeJS.ErrnoException) {
 	return error?.code && /^E[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : undefined;
 }
 
-function launchFailed(error: NodeJS.ErrnoException) {
+function spawnProduction(args: string[], options: SpawnOptions): ChildProcess {
+	try {
+		return spawn(process.execPath, args, options);
+	} catch (error) {
+		// Node permission failures can throw before a child emits an error.
+		return launchFailed(error instanceof Error ? error : new Error());
+	}
+}
+
+function launchFailed(error: NodeJS.ErrnoException): never {
 	writeSync(
 		2,
 		JSON.stringify({
 			code: "runtimeLaunchFailed",
 			reason: systemCode(error),
-			hint: "Check the Node executable, working directory and process limits.",
+			hint: "Check child process permissions, the Node executable, working directory and process limits.",
 		}) + "\n",
 	);
 	process.exit(1);
@@ -402,7 +410,7 @@ type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number
 
 /** Only allow application imports after the runtime has installed its signal handlers. */
 export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
-	const channel = runtime.stdio[3];
+	const channel = runtime.stdio?.[3];
 	let ready = !channel;
 	let interrupted = false;
 	const forward = (signal: NodeJS.Signals) => {

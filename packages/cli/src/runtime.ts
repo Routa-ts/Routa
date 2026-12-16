@@ -201,7 +201,7 @@ function terminalFailure(
 			"Set lifecycle.shutdownTimeoutMs to an integer from 0 through 2147483647.",
 		invalidLogger: "Use createLogger() or set logger to false in src/routa.ts.",
 		projectMismatch:
-			"Check configuration, service declarations and module exports, then run routa build.",
+			"Check configuration, services and module exports, including requireAuth guards. Run routa dev locally for details.",
 		missingModule: "Restore the missing module and run routa build.",
 		moduleLoadFailed: "Check src/routa.ts and its imports. Rebuild the generated application.",
 		addressInUse: "Port already in use. Set PORT to another port.",

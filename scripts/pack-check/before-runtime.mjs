@@ -25,7 +25,6 @@ else if (mode === "parser") {
 	childProcess.spawn = function (file, args, ...rest) {
 		const child = spawn(file, args, ...rest);
 		if (args?.includes("--print")) {
-			console.log("validator", child.pid);
 			if (mode === "killed") {
 				// macOS can report EPERM for a group with only zombies left.
 				const kill = process.kill;

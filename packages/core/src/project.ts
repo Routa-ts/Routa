@@ -417,7 +417,7 @@ async function loadRoutes(
 				options.onInvalidExport,
 			);
 			if (options.checkFolderGuards) {
-				await assertFolderGuardsListed(load, route, chainMetadata);
+				await assertFolderGuardsListed(load, route, chainMetadata, options.onInvalidExport);
 			}
 			const routeMiddleware = routeConfig.middleware ?? [];
 			const middleware = [...fileMiddleware, ...routeMiddleware, ...(contract.middleware ?? [])];
@@ -470,6 +470,7 @@ async function assertFolderGuardsListed(
 	load: ProjectModuleLoader,
 	route: RouteMetadata,
 	chain: readonly MiddlewareReference[],
+	onInvalidExport?: (file: string) => void,
 ): Promise<void> {
 	if (!route.middlewareFiles) {
 		throw new Error(
@@ -487,6 +488,7 @@ async function assertFolderGuardsListed(
 				&& isAuthenticationGuard(value)
 				&& !chain.some((item) => item.file === file && item.name === name)
 			) {
+				onInvalidExport?.(file);
 				const declared = name === "default" ? "signedIn" : name;
 				throw new Error(
 					`${file} exports ${name}, a requireAuth() guard .routa/routes.gen.ts does not list, so it would not run and the routes below would be public. Write it as export const ${declared} = requireAuth({ ... }), or re-export a const declared that way, then run routa generate.`,
