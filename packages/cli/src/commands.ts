@@ -307,19 +307,39 @@ function validateStart(cwd: string): void {
 	process.send?.({ validation: result }, () => process.exit(result.code));
 }
 
+function deliveryWarning() {
+	// Failed delivery leaves a running child. Keep the relay alive for a retry.
+	let warned = false;
+	return function deliveryFailed(error?: NodeJS.ErrnoException) {
+		if (warned) return;
+		warned = true;
+		try {
+			writeSync(
+				2,
+				JSON.stringify({
+					code: "signalDeliveryFailed",
+					reason: systemCode(error),
+					hint: "Check signal permissions and retry. Waiting for the child process to exit.",
+				}) + "\n",
+			);
+		} catch {
+			/* A closed stderr must not orphan the runtime. */
+		}
+	};
+}
+
 /** Validation runs in its own process group. No application modules have loaded,
- * so an interrupt can discard the entire parser group even mid-synchronous RPC. */
-function discardValidation(child: ChildProcess) {
+ * so interruption can stop the parser group even during synchronous RPC.
+ * The next validation can regenerate interrupted metadata writes. */
+function discardValidation(child: ChildProcess, warn?: (error?: NodeJS.ErrnoException) => void) {
 	if (!child.pid) return;
-	if (process.platform === "win32") {
-		child.kill("SIGKILL");
-		return;
-	}
 	try {
-		process.kill(-child.pid, "SIGKILL");
-	} catch {
-		// A dead validator group can report ESRCH or EPERM on macOS.
-		// Best-effort cleanup must not replace the original validation failure.
+		if (process.platform === "win32") child.kill("SIGKILL");
+		else process.kill(-child.pid, "SIGKILL");
+	} catch (error) {
+		// After exit, best-effort cleanup must not replace the validation diagnostic.
+		const cause = error instanceof Error ? error : undefined;
+		if (systemCode(cause) !== "ESRCH") warn?.(cause);
 	}
 }
 
@@ -330,10 +350,11 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		return;
 	}
 	let interrupted = false;
+	const deliveryFailed = deliveryWarning();
 	const stop = () => {
-		if (interrupted) return;
+		// Keep the stop decision even when delivery fails. A later signal retries.
 		interrupted = true;
-		discardValidation(validation);
+		discardValidation(validation, deliveryFailed);
 	};
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
@@ -350,7 +371,10 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 			if (message?.validation) result = message.validation;
 		},
 	);
-	validation.once("error", launchFailed);
+	validation.on("error", (error: NodeJS.ErrnoException) => {
+		if (validation.pid === undefined) launchFailed(error);
+		deliveryFailed(error);
+	});
 	validation.once("close", (code, signal) => {
 		if (interrupted) process.exit(0);
 		if (signal) discardValidation(validation);
@@ -443,24 +467,7 @@ export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = proc
 			channel.end("start");
 		});
 	}
-	// Failed delivery leaves a running child. Keep the relay alive for a retry.
-	let warned = false;
-	function deliveryFailed(error?: NodeJS.ErrnoException) {
-		if (warned) return;
-		warned = true;
-		try {
-			writeSync(
-				2,
-				JSON.stringify({
-					code: "signalDeliveryFailed",
-					reason: systemCode(error),
-					hint: "Check signal permissions and retry. Waiting for the runtime to exit.",
-				}) + "\n",
-			);
-		} catch {
-			/* A closed stderr must not orphan the runtime. */
-		}
-	}
+	const deliveryFailed = deliveryWarning();
 	runtime.on("error", (error: NodeJS.ErrnoException) => {
 		if (runtime.pid === undefined) launchFailed(error);
 		deliveryFailed(error);

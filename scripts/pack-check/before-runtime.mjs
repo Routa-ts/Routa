@@ -25,11 +25,16 @@ else if (mode === "parser") {
 	childProcess.spawn = function (file, args, ...rest) {
 		const child = spawn(file, args, ...rest);
 		if (args?.includes("--print")) {
-			if (mode === "killed") {
+			if (mode === "killed" || mode === "early-validation-retry") {
 				// macOS can report EPERM for a group with only zombies left.
 				const kill = process.kill;
 				process.kill = (pid, signal) => {
 					if (pid !== -child.pid) return kill(pid, signal);
+					if (mode === "early-validation-retry") {
+						process.kill = kill;
+						console.log("blocked");
+						throw Object.assign(new Error("SECRET_SENTINEL"), { code: "EPERM" });
+					}
 					try {
 						kill(pid, signal);
 					} catch {}
@@ -47,7 +52,8 @@ else if (mode === "parser") {
 					fs.readSync = read;
 					syncBuiltinESMExports();
 					if (mode === "killed") process.kill(process.pid, "SIGKILL");
-					if (mode === "early-validation-stall") child.kill("SIGSTOP");
+					if (mode === "early-validation-stall" || mode === "early-validation-retry")
+						child.kill("SIGSTOP");
 					process.send({ parser: child.pid });
 					Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
 				}

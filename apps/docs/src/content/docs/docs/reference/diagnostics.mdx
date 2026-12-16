@@ -1217,6 +1217,10 @@ Scaffolding computed a file path outside the project root and refused to touch i
 
 ## Non-Coded Failures
 
+For a production startup error such as `projectMismatch` or `startupFailed`, see
+the [lifecycle failure codes](/docs/reference/core/#startserver). Run `routa dev`
+locally for detailed registration errors.
+
 Some conditions fail without a `ROUTA_*` code because they are detected at registration or
 in the OpenAPI commands rather than during route validation:
 

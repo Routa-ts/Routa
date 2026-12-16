@@ -24,6 +24,7 @@ export function trackValidator(child) {
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"early-validation-retry",
 		"retry",
 		"persistent",
 		"parser",
@@ -177,6 +178,11 @@ export default createRouteRoot("/invalid")({
 				began = performance.now();
 				if (mode === "group" || mode.endsWith("-group")) process.kill(-child.pid, "SIGINT");
 				else child.kill(mode === "interrupt" ? "SIGINT" : "SIGTERM");
+				if (mode === "early-validation-retry") {
+					while (!out.includes("blocked") || !validator.pid) await delay(10, undefined, { signal });
+					assert.ok(alive(Number(validator.pid)));
+					child.kill("SIGINT");
+				}
 				if (mode === "retry") {
 					while (!err && child.exitCode === null) await delay(10, undefined, { signal });
 					assert.equal(JSON.parse(err).code, "signalDeliveryFailed");
@@ -205,11 +211,15 @@ export default createRouteRoot("/invalid")({
 			if (mode === "drain") assert.match(out, /admitted\nfinished\nreleasing\nreleased/);
 			if (early) {
 				if (mode.startsWith("early-validation")) {
-					assert.match(out.trim(), /^validating \d+$/);
-					for (const pid of [validator.pid, out.trim().split(" ")[1]]) {
+					assert.match(out.trim(), /^validating \d+(?:\nblocked)?$/);
+					for (const pid of [validator.pid, out.trim().split(/\s+/)[1]]) {
 						while (alive(Number(pid))) await delay(10, undefined, { signal });
 					}
-					assert.equal(err, "");
+					if (mode === "early-validation-retry") {
+						assert.equal(JSON.parse(err).code, "signalDeliveryFailed");
+						assert.equal(JSON.parse(err).reason, "EPERM");
+						assert.doesNotMatch(err, /SECRET_SENTINEL/);
+					} else assert.equal(err, "");
 				} else {
 					assert.equal(err, "");
 					assert.equal(out.trim(), "bootstrapping");
