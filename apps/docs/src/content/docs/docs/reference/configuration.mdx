@@ -136,7 +136,7 @@ through the `HOST` environment variable so local development keeps the safer def
 port?: number
 ```
 
-The TCP port to listen on. Defaults to `3000`. When the port is unavailable the CLI logs `api.start_failed` and sets a non-zero exit code. Programmatic `startServer(app)` rejects `started` with `addressInUse` when the port is already in use, `hostNotFound` when the host does not resolve, or `listenerFailed` for other bind errors. It logs `api.failed` when enabled and leaves exit policy to you.
+The TCP port to listen on. Defaults to `3000`. On an occupied port, `routa start` reports `addressInUse` and exits 1. Programmatic `startServer(app)` rejects `started` with `addressInUse` when the port is already in use, `hostNotFound` when the host does not resolve, or `listenerFailed` for other bind errors. It logs `api.failed` when enabled and leaves exit policy to you.
 
 **CLI override** — `PORT`. Programmatic servers use the configured port.
 
@@ -198,7 +198,7 @@ the request logger, so their data starts with `requestId`, then `correlationId` 
 
 | Event                    | Level   | Data                                                                                                |
 | ------------------------ | ------- | --------------------------------------------------------------------------------------------------- |
-| `api.started`            | `info`  | `port`, `routes`, plus `host` in the CLI                                                            |
+| `api.started`            | `info`  | `port`, `routes`, plus `host` in development                                                            |
 | `api.failed`             | `error` | `startServer` failure code and phase                                                                |
 | `api.deadline_exceeded`  | `error` | The shutdown budget expired                                                                         |
 | `api.stopped`            | `info`  | Tracked work and cleanup settled                                                                    |
@@ -231,12 +231,13 @@ or middleware context validation fails, `issueCount` is the number of issues Rou
 an issue's path, which can hold request data such as a record key, or the rejected response
 or context values.
 
-For request cleanup, CLI application cleanup and in-memory startup rollback, Routa logs
+For request cleanup, development server application cleanup and in-memory startup rollback, Routa logs
 `services.cleanup_failed` at `error` level when a cleanup callback throws or rejects. Its
 `failureCount` is how many callbacks failed. Like the request events, it holds no error's
 message, name, or stack. For a request's services it goes through the request logger, so it
 starts with `requestId`, then `correlationId` when present. In-memory `dispose()`
 rejects with an `AggregateError` of the original errors. For application cleanup,
+`routa start` uses the same reporting as the Node API.
 [`startServer`](/docs/reference/core/#startserver) logs `api.failed` and includes
 each failure in the final count. No logged event includes the thrown error text.
 
@@ -437,8 +438,7 @@ application owns the tracker client, its delivery, and flushing it before the pr
 
 When Node cancels work at shutdown, the exact signal reason bypasses the observer. So does a native error whose own `name` is `"AbortError"` and whose own `cause` is that reason, as Node's abortable timers produce. Unrelated errors still reach it.
 
-Startup and cleanup failures never reach this callback. A listener failure logs
-`api.start_failed` under `routa start`. With `startServer`, it logs `api.failed`
+Startup and cleanup failures never reach this callback. A listener failure under `routa start` or `startServer` logs `api.failed`
 and starts shutdown. See [service cleanup](/docs/concepts/services/) for each
 host's failure reporting. An error thrown by a handler
 you add to the Hono app goes to Hono's `app.onError()`.
@@ -453,7 +453,7 @@ lifecycle?: { readonly shutdownTimeoutMs?: number }
 budget for startup, requests, transmission and cleanup. Set an integer from 0 to
 2,147,483,647 milliseconds. The default is 30,000. Zero requests immediate expiry,
 even for an idle instance. An invalid value rejects startup before the environment
-loader runs. The current CLI and in-memory test helper do not use this budget.
+loader runs. `routa start` applies this budget. The development server and in-memory test helper do not.
 
 ```ts title="src/routa.ts"
 import { createRouta } from "@routa-ts/core";

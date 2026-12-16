@@ -408,7 +408,7 @@ function validateRuntimeOutput(
 	runtimeRoot: string,
 	routes: readonly RouteMetadata[],
 ): string | undefined {
-	const runtimeFiles = new Set(["src/routa.ts", ".routa/routes.gen.ts"]);
+	const runtimeFiles = new Set(["src/routa.ts", ".routa/routes.gen.ts", ".routa/app.gen.ts"]);
 
 	for (const route of routes) {
 		runtimeFiles.add(route.file);

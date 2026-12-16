@@ -406,6 +406,7 @@ export function startServer(app: Definition) {
 	return Object.freeze({
 		started: started.promise,
 		closed: closed.promise,
+		shutdownReport: bounded.promise,
 		shutdown,
 		get state(): State {
 			return state;

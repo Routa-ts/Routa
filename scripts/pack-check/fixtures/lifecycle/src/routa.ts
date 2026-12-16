@@ -1,0 +1,52 @@
+import { channel } from "node:diagnostics_channel";
+import type { Server } from "node:net";
+import { createLogger, createRouta, defineServices } from "@routa-ts/core";
+import { setTimeout as delay } from "node:timers/promises";
+
+export interface AppServices {
+	ready: boolean;
+}
+const defineAppServices = defineServices<AppServices>();
+const mode = process.env.PROBE;
+const pending = () => new Promise<void>(() => {});
+export async function loadEnv() {
+	if (mode === "env") {
+		console.log("loading");
+		await pending();
+	}
+	return {};
+}
+if (mode === "fatal") {
+	channel("net.server.socket").subscribe((message) => {
+		const { socket } = message as { socket: { server: Server } };
+		socket.server.emit("error", new Error("SECRET_SENTINEL"));
+	});
+}
+export default createRouta({
+	logger:
+		mode === "sink"
+			? createLogger({
+					sink: (event) => {
+						if (event.event === "api.failed") throw new Error("SECRET_SENTINEL");
+						return pending();
+					},
+				})
+			: false,
+	lifecycle: { shutdownTimeoutMs: 500 },
+	env: loadEnv,
+	services: defineAppServices(async ({ onCleanup }) => {
+		onCleanup(async () => {
+			console.log("releasing");
+			if (mode === "hang" || mode === "fatal") await pending();
+			if (mode === "failure" || mode === "sink") throw new Error("SECRET_SENTINEL");
+			await delay(60);
+			console.log("released");
+		});
+		if (mode === "startup") throw new Error("SECRET_SENTINEL");
+		if (mode === "late") {
+			console.log("building");
+			await delay(200);
+		}
+		return { ready: true };
+	}),
+});

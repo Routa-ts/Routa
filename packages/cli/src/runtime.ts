@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { writeSync } from "node:fs";
+import { startServer } from "@routa-ts/core/node";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve } from "@hono/node-server";
@@ -13,25 +15,20 @@ import {
 type RuntimeMode = "dev" | "start";
 
 /**
- * Starts the Routa API server for a working directory.
+ * Starts the development server for a working directory.
  *
  * Application services are constructed before the server listens. When the listener fails to
  * start, the services are released and the listener failure stays the reported error.
  *
  * @param cwd - The working directory that contains the Routa project files.
  * @param runtimeRoot - The directory containing source or compiled runtime modules.
- * @param runtimeMode - The explicit `dev` or `start` command mode.
  * @throws When the services factory fails, or the listen options are invalid
  */
-export async function startRuntime(
-	cwd: string,
-	runtimeRoot: string,
-	runtimeMode: RuntimeMode,
-): Promise<void> {
+export async function startRuntime(cwd: string, runtimeRoot: string): Promise<void> {
 	const { application, config, logger, routes } = await createProjectApplication(
 		cwd,
 		runtimeRoot,
-		runtimeMode,
+		"dev",
 	);
 	const hostname = process.env.HOST ?? config.host ?? "127.0.0.1";
 	const port = Number(process.env.PORT ?? config.port ?? 3000);
@@ -128,6 +125,68 @@ function runtimePath(cwd: string, runtimeRoot: string, file: string): string {
 	return join(runtimeRoot, runtimeFile);
 }
 
+/** The production executable owns signals and exit, including fatal listener shutdown. */
+async function startProduction(root: string): Promise<never> {
+	let server: ReturnType<typeof startServer> | undefined;
+	function stop() {
+		// Before the generated definition loads there are no registered resources.
+		if (!server) process.exit(0);
+		void server.shutdown();
+	}
+	process.on("SIGTERM", stop);
+	process.on("SIGINT", stop);
+	// A pending factory promise alone does not keep Node alive to receive a signal.
+	setInterval(() => {}, 2_147_483_647);
+	try {
+		const { app }: { app: Parameters<typeof startServer>[0] } = await import(
+			pathToFileURL(join(root, ".routa/app.gen.js")).href
+		);
+		server = startServer({
+			...app,
+			config: {
+				...app.config,
+				host: process.env.HOST ?? app.config.host ?? "127.0.0.1",
+				port: process.env.PORT === undefined ? (app.config.port ?? 3000) : Number(process.env.PORT),
+			},
+		});
+	} catch {
+		return terminalFailure("moduleLoadFailed", {
+			initialization: 0,
+			requestExecution: 0,
+			transmissions: 0,
+			requestCleanup: 0,
+			applicationCleanup: 0,
+		});
+	}
+	const report = await server.shutdownReport;
+	if (report.outcome === "completed" && report.failureCount === 0) process.exit(0);
+	return terminalFailure(
+		report.primaryFailure?.code ?? report.failures[0]?.code ?? report.outcome,
+		report.pending,
+		report.outcome,
+		report.failureCount,
+	);
+}
+
+function terminalFailure(
+	code: string,
+	pending: object,
+	outcome = "completed",
+	failureCount = 1,
+): never {
+	const hint =
+		code === "addressInUse"
+			? "Port already in use. Set PORT to another port."
+			: code.startsWith("ROUTA_ENV_")
+				? "Check the env loader in src/routa.ts."
+				: undefined;
+	try {
+		writeSync(2, JSON.stringify({ code, outcome, failureCount, pending, hint }) + "\n");
+	} finally {
+		process.exit(1);
+	}
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 	const cwd = process.argv[2] ?? process.cwd();
 	const runtimeRoot = process.argv[3] ?? cwd;
@@ -138,7 +197,8 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
 	}
 
 	try {
-		await startRuntime(cwd, runtimeRoot, runtimeMode);
+		if (runtimeMode === "start") await startProduction(runtimeRoot);
+		await startRuntime(cwd, runtimeRoot);
 	} catch (error) {
 		if (!(error instanceof EnvironmentInitializationError)) throw error;
 		const diagnostic =

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { checkLifecycle } from "./pack-check/lifecycle.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -194,6 +195,10 @@ run("vp", ["exec", "routa", "check"], noOpenApiDir);
 run("vp", ["exec", "routa", "build"], noOpenApiDir);
 expectApplicationCodeOnly(noOpenApiDir);
 run("vp", ["run", "test"], noOpenApiDir);
+
+copyFixture("lifecycle", noOpenApiDir);
+run("vp", ["exec", "routa", "build"], noOpenApiDir);
+await checkLifecycle(noOpenApiDir, freePort);
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
 // after scaffolding, then routa check (including tsc on the narrowed ctx.auth) and routa start

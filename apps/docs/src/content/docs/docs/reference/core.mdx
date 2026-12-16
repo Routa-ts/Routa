@@ -67,6 +67,9 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   with code `startupInterrupted` and skips subsequent stages. An initialization
   or listener failure starts teardown automatically. Inspect the safe `code` and
   `phase` on the rejection. A fatal listener error after startup also starts teardown.
+- `shutdownReport` observes the same bounded result as `shutdown()` without
+  triggering it. This lets an executable handle automatic failure and signals
+  through one exit path. See the [custom executable](/docs/guides/run-start/#shutdown).
 - `shutdown()` closes admission. Late requests receive a 503 when writable.
   The listener can keep its port while admitted responses drain. Refusals do not
   extend the drain or appear in pending counts. A refusal still writing gets a short
@@ -107,7 +110,7 @@ gives totals by phase even when the first ten entries fill up.
 Configure `lifecycle: { shutdownTimeoutMs: 5000 }` in `createRouta` to change the
 default 30,000 ms. Supply an integer from 0 through 2,147,483,647. Other values
 reject startup with `invalidShutdownTimeoutMs` before environment or service
-initialization. Zero expires immediately, even with no pending requests. Only `startServer` applies this setting in this release. The first stop sets one budget across
+initialization. Zero expires immediately, even with no pending requests. Both `startServer` and `routa start` apply this setting. The first stop sets one budget across
 startup, draining and cleanup. Expiry closes connections and requests cancellation.
 It cannot preempt JavaScript. If blocking work delays expiry past the budget,
 `shutdown()` still reports `deadlineExceeded`. Every pending count is zero when the
@@ -1249,8 +1252,7 @@ function createApplication<const R extends readonly HonoRoute<unknown>[]>(
 ```
 
 Creates one application instance. It awaits the optional [environment loader](/docs/reference/configuration/#env) once before it runs the services factory once, checks the returned
-names, and registers the routes with the services exposed as `ctx.services`. `routa dev` and
-`routa start` call it for you.
+names, and registers the routes with the services exposed as `ctx.services`. The production CLI uses [startServer](#startserver).
 
 | Option             | Type                              | Purpose                                                          |
 | ------------------ | --------------------------------- | ---------------------------------------------------------------- |
@@ -1330,7 +1332,7 @@ function createProjectApplication(
 ```
 
 Builds a project's application instance from its generated metadata without listening.
-`routa dev`, `routa start`, and the generated `createTestApp` all build through it, so a
+`routa dev` and the generated `createTestApp` build through it, so a
 test application runs the same routes, middleware chains, and services as the server.
 
 | Parameter                       | Type                                 | Purpose                                                                                                                   |
