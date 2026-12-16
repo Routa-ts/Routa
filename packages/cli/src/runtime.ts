@@ -141,6 +141,7 @@ async function startProduction(root: string): Promise<never> {
 		channel.write("ready");
 		let permission = "";
 		for await (const chunk of channel) permission += chunk;
+		if (permission === "stop") process.exit(0);
 		if (permission !== "start") process.exit(1);
 	}
 	// A pending factory promise alone does not keep Node alive to receive a signal.
@@ -208,7 +209,8 @@ function terminalFailure(
 		invalidPort: "Set PORT to an integer from 0 through 65535.",
 		hostNotFound: "Set HOST to a resolvable hostname or local address.",
 		listenerFailed: "Check local network interfaces and permission to bind the port.",
-		startupFailed: "Check environment loading and application service initialization.",
+		startupFailed:
+			"Check application service initialization and route registration. Run routa dev locally for details.",
 	};
 	const hint = code.startsWith("ROUTA_ENV_")
 		? "Check the env loader in src/routa.ts."

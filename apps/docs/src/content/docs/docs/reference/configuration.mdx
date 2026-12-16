@@ -335,8 +335,8 @@ GET /boom failed with 500 (unexpected_failure in handler). Routa dev prints this
     at Object.run (/home/me/api/src/routes/boom/route.ts:8:10)
 ```
 
-Setting the option replaces that output in `routa dev` too. Routa reads the option once at startup and throws a `TypeError` when it is
-not a function:
+Setting the option replaces that output in `routa dev` too. Routa reads the option once at startup. If it is not a function,
+`routa start` reports `projectMismatch`. Development and test applications throw a `TypeError`:
 
 ```txt
 onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.

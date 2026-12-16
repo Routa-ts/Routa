@@ -286,8 +286,9 @@ function validateStart(cwd: string): void {
 		const cause = error instanceof Error ? (error as NodeJS.ErrnoException) : undefined;
 		const file = cause?.path && relative(cwd, cause.path);
 		const source = safeSource(file);
+		const reason = systemCode(cause);
 		const hint =
-			cause?.code === "EPIPE"
+			reason === "EPIPE"
 				? "Check that the native TypeScript package is installed and executable."
 				: cause?.message.startsWith("Unable to resolve @typescript/typescript-")
 					? "Install the native TypeScript package for the deployment platform."
@@ -297,7 +298,7 @@ function validateStart(cwd: string): void {
 			stderr:
 				JSON.stringify({
 					code: "projectValidationFailed",
-					reason: systemCode(cause),
+					reason,
 					file: source,
 					hint,
 				}) + "\n",
@@ -382,7 +383,12 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 }
 
 function systemCode(error?: NodeJS.ErrnoException) {
-	return error?.code && /^E[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : undefined;
+	try {
+		const code = error?.code;
+		return typeof code === "string" && /^E[A-Z0-9_]{1,40}$/.test(code) ? code : undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 function spawnProduction(args: string[], options: SpawnOptions): ChildProcess {
@@ -417,7 +423,11 @@ export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = proc
 		// A preload can observe and swallow signals, or never settle. Before
 		// permission to start, there are no application resources to drain.
 		if (!ready) interrupted = true;
-		runtime.kill(ready ? signal : "SIGKILL");
+		try {
+			runtime.kill(ready ? signal : "SIGKILL");
+		} catch (error) {
+			deliveryFailed(error instanceof Error ? error : undefined);
+		}
 	};
 	host.on("SIGTERM", forward);
 	host.on("SIGINT", forward);
@@ -425,12 +435,36 @@ export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = proc
 		// A group signal can close the pipe before the acknowledgement.
 		channel.once("error", () => channel.destroy());
 		channel.once("data", () => {
-			if (interrupted) return;
+			if (interrupted) {
+				channel.end("stop");
+				return;
+			}
 			ready = true;
 			channel.end("start");
 		});
 	}
-	runtime.once("error", launchFailed);
+	// Failed delivery leaves a running child. Keep the relay alive for a retry.
+	let warned = false;
+	function deliveryFailed(error?: NodeJS.ErrnoException) {
+		if (warned) return;
+		warned = true;
+		try {
+			writeSync(
+				2,
+				JSON.stringify({
+					code: "signalDeliveryFailed",
+					reason: systemCode(error),
+					hint: "Check signal permissions and retry. Waiting for the runtime to exit.",
+				}) + "\n",
+			);
+		} catch {
+			/* A closed stderr must not orphan the runtime. */
+		}
+	}
+	runtime.on("error", (error: NodeJS.ErrnoException) => {
+		if (runtime.pid === undefined) launchFailed(error);
+		deliveryFailed(error);
+	});
 	runtime.once("exit", (code, signal) => {
 		host.off("SIGTERM", forward);
 		host.off("SIGINT", forward);

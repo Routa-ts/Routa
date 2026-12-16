@@ -144,7 +144,7 @@ Before starting, Routa checks that every runtime source file has a compiled coun
 `dist/` that is not older than its source, and reports the first file that fails.
 `--print` behaves as it does for `dev`.
 
-The CLI forwards SIGTERM and SIGINT to its runtime child and waits for its exit.
+On POSIX systems the CLI forwards SIGTERM and SIGINT to its runtime child and waits for its exit.
 Send either signal to the CLI process or the process group. Repeated signals
 share one [shutdown budget](/docs/reference/configuration/#lifecycle). The server
 stops admitting work, drains responses and releases registered services.
@@ -160,7 +160,9 @@ If source validation fails, production reports `projectValidationFailed` with
 the first diagnostic code, the number of errors and a project-relative file
 when available. Run `routa check` locally to see the full source diagnostics.
 If the CLI cannot spawn the validator or runtime, `runtimeLaunchFailed` points
-to the Node executable, working directory or process limits. Keep stderr
+to child-process permissions, the Node executable, working directory or process limits.
+If forwarding fails, the CLI reports `signalDeliveryFailed` once and keeps waiting
+for the runtime. Check permissions and retry the signal. Keep stderr
 open and draining so the supervisor can capture terminal diagnostics.
 
 **Migration.** Remove application signal handlers that call `process.exit()`

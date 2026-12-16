@@ -419,7 +419,9 @@ export default route({
 });
 ```
 
-`routa check` reports `ROUTA_OUTCOME_NAME_COLLISION`, and the app fails at startup with
+`routa check` reports `ROUTA_OUTCOME_NAME_COLLISION`, and `routa start` includes that code in the validation summary.
+If the collision only becomes visible during route registration, production reports
+`startupFailed`. Development shows the detailed error
 `Outcome "unauthorized" on GET /reports is declared by … and by …. Give each outcome its own name.` For a reject of the
 route's own `middleware`, TypeScript also reports
 `Outcome "unauthorized" is also a reject of this route's middleware. Give each outcome its own name.`

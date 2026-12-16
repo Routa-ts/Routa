@@ -6,8 +6,25 @@ import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
+export const validatorPreload =
+	"--import=" + new URL("./track-validator.mjs", import.meta.url).href;
+export function trackValidator(child) {
+	let pid = "";
+	child.stdio[3].on("data", (chunk) => (pid += chunk));
+	return {
+		get pid() {
+			return pid.trim();
+		},
+		stop() {
+			if (/^\d+\n$/.test(pid) && Number(pid) > 1) killGroup(Number(pid));
+			child.stdio[3].destroy();
+		},
+	};
+}
+
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"retry",
 		"persistent",
 		"parser",
 		"killed",
@@ -83,9 +100,7 @@ export default createRouteRoot("/invalid")({
 		const child = spawn(
 			process.execPath,
 			[
-				...(mode === "denied"
-					? ["--permission", "--allow-fs-read=*"]
-					: ["--import=" + new URL("./track-validator.mjs", import.meta.url).href]),
+				...(mode === "denied" ? ["--permission", "--allow-fs-read=*"] : [validatorPreload]),
 				join(cwd, "node_modules/@routa-ts/cli/dist/index.js"),
 				"start",
 			],
@@ -110,11 +125,9 @@ export default createRouteRoot("/invalid")({
 		child.stderr.on("data", (chunk) => (err += chunk));
 		const closed = once(child, "close");
 		// The validator has its own process group, even in ordinary startup cases.
-		let validator = "";
-		child.stdio[3].on("data", (chunk) => (validator += chunk));
+		const validator = trackValidator(child);
 		function killFixtures() {
-			if (/^\d+\n$/.test(validator) && Number(validator) > 1) killGroup(Number(validator));
-			child.stdio[3].destroy();
+			validator.stop();
 			// Descendants can retain the pipes even after their leader exits.
 			if (child.pid) killGroup(child.pid);
 			child.stdout.destroy();
@@ -164,6 +177,13 @@ export default createRouteRoot("/invalid")({
 				began = performance.now();
 				if (mode === "group" || mode.endsWith("-group")) process.kill(-child.pid, "SIGINT");
 				else child.kill(mode === "interrupt" ? "SIGINT" : "SIGTERM");
+				if (mode === "retry") {
+					while (!err && child.exitCode === null) await delay(10, undefined, { signal });
+					assert.equal(JSON.parse(err).code, "signalDeliveryFailed");
+					assert.equal(JSON.parse(err).reason, "EPERM");
+					assert.equal((await fetch(url, { signal })).status, 200);
+					child.kill("SIGTERM");
+				}
 				if (response) {
 					assert.equal((await response)?.status, 204);
 				}
@@ -178,7 +198,7 @@ export default createRouteRoot("/invalid")({
 			const elapsed = performance.now() - began;
 			console.log(mode, code, killed, out.trim(), err.trim());
 			assert.equal(killed, null);
-			if (mode !== "denied") assert.match(validator, /^\d+\n$/);
+			if (mode !== "denied") assert.match(validator.pid, /^\d+$/);
 			const expired = mode === "env" || mode === "hang" || mode === "fatal";
 			const failed = expired || mode === "sink" || mode === "failure" || startupFailure;
 			assert.equal(code, failed ? 1 : 0);
@@ -186,7 +206,7 @@ export default createRouteRoot("/invalid")({
 			if (early) {
 				if (mode.startsWith("early-validation")) {
 					assert.match(out.trim(), /^validating \d+$/);
-					for (const pid of [validator.trim(), out.trim().split(" ")[1]]) {
+					for (const pid of [validator.pid, out.trim().split(" ")[1]]) {
 						while (alive(Number(pid))) await delay(10, undefined, { signal });
 					}
 					assert.equal(err, "");
@@ -252,12 +272,13 @@ export default createRouteRoot("/invalid")({
 					assert.match(out, /released/);
 					continue;
 				}
+				if (mode === "startup") assert.match(diagnostic.hint, /route registration/);
 				assert.match(err, /pending/);
 				assert.match(
 					err,
 					expired ? /deadlineExceeded/ : mode === "startup" ? /startupFailed/ : /cleanupFailed/,
 				);
-			} else assert.equal(err, "");
+			} else if (mode !== "retry") assert.equal(err, "");
 			if (expired) {
 				if (mode === "fatal") {
 					assert.match(err, /listenerFailed/);

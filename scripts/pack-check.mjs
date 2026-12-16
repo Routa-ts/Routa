@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { checkLifecycle } from "./pack-check/lifecycle.mjs";
+import { checkLifecycle, trackValidator, validatorPreload } from "./pack-check/lifecycle.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
@@ -392,12 +392,14 @@ async function startServer(cwd, env = {}) {
 	// `routa start` runs the runtime in a child process. stop() sends SIGTERM to the CLI's pid
 	// alone, as docker stop, systemd, and kill do, so the CLI must stop the runtime itself. The
 	// server gets its own process group so the SIGKILL fallback can reach an orphaned runtime.
-	const child = spawn(process.execPath, [join(cli, bin), "start"], {
+	const child = spawn(process.execPath, [validatorPreload, join(cli, bin), "start"], {
 		cwd,
 		env: { ...process.env, ...env, PORT: String(port), HOST: "127.0.0.1" },
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: ["ignore", "pipe", "pipe", "pipe"],
 		detached: true,
 	});
+	const validator = trackValidator(child);
+	child.once("close", validator.stop);
 	let written = "";
 	child.stdout.on("data", (chunk) => {
 		written += chunk;
@@ -427,6 +429,7 @@ async function startServer(cwd, env = {}) {
 				return;
 			}
 
+			validator.stop();
 			signalGroup("SIGKILL");
 
 			if (!(await closedWithin(5_000))) {

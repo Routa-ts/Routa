@@ -127,7 +127,7 @@ process.exit(0);
 | `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                               |
 | The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.     |
 | `projectValidationFailed`                                                               | Check the reported system code and source path. Install TypeScript for the target platform and run `routa check` there. |
-| `runtimeLaunchFailed`                                                                   | Check Node executable permissions, the working directory and process limits.                                            |
+| `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                               |
 | `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.               |
 
 <Aside type="caution" title="v0 status">
