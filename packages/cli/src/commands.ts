@@ -276,51 +276,79 @@ function runProjectServer(
  * @param cwd - Project root directory
  */
 export function runProjectStartProcess(argv: readonly string[] = [], cwd = process.cwd()): void {
-	const result = prepareProjectServer("start", argv, cwd);
-
-	if (result.code !== 0 || result.print) {
-		writeCommandResult(result);
-		process.exitCode = result.code;
-		return;
-	}
-
-	relayRuntimeExit(() =>
-		spawn(
+	relayRuntimeExit(() => {
+		const result = prepareProjectServer("start", argv, cwd);
+		if (result.code !== 0 || result.print) {
+			writeCommandResult(result);
+			process.exitCode = result.code;
+			return;
+		}
+		return spawn(
 			process.execPath,
-			runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
-			{ cwd, env: runtimeEnv("start"), stdio: ["inherit", "inherit", "inherit", "ipc"] },
-		),
-	);
+			[
+				...runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
+				"--notify-ready",
+			],
+			{
+				cwd,
+				env: runtimeEnv("start"),
+				stdio: ["inherit", "inherit", "inherit", "pipe"],
+			},
+		);
+	});
 }
 
 type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number): void };
 
-/** Install handlers before spawning. The child waits for permission to import the app. */
-export function relayRuntimeExit(launch: () => ChildProcess, host: RuntimeHost = process): void {
-	let ready = false;
-	let interrupted = false;
+/** Install handlers before synchronous preparation. Always forward, even during preloads. */
+export function relayRuntimeExit(
+	launch: () => ChildProcess | undefined,
+	host: RuntimeHost = process,
+): void {
+	let runtime: ChildProcess | undefined;
 	const forward = (signal: NodeJS.Signals) => {
-		interrupted = true;
-		if (ready) runtime.kill(signal);
+		if (runtime) runtime.kill(signal);
+		else host.exit(0);
 	};
+	function detach() {
+		host.off("SIGTERM", forward);
+		host.off("SIGINT", forward);
+	}
 	host.on("SIGTERM", forward);
 	host.on("SIGINT", forward);
-	const runtime = launch();
+	try {
+		runtime = launch();
+	} catch {
+		// Group signals can also stop the TypeScript parser during synchronous validation.
+		// Give pending process signals a chance to run before treating it as a failure.
+		setImmediate(() => {
+			detach();
+			process.stderr.write(
+				"projectValidationFailed: Unable to validate the production application.\n",
+			);
+			host.exit(1);
+		});
+		return;
+	}
+	if (!runtime) {
+		detach();
+		return;
+	}
+	// The notification pipe distinguishes a pre-handler signal from an unexpected
+	// termination after startup without exposing an IPC channel to the application.
+	const notification = runtime.stdio[3];
+	let ready = !notification;
+	notification?.once("data", () => {
+		ready = true;
+	});
 	runtime.once("error", () => {
 		process.stderr.write("runtimeLaunchFailed: Unable to start the Routa runtime.\n");
 		host.exit(1);
 	});
-	runtime.once("message", () => {
-		ready = true;
-		runtime.send(interrupted ? "stop" : "start", () => {
-			// The child can exit on a group signal while the message is in flight.
-		});
-	});
 	runtime.once("exit", (code, signal) => {
-		host.off("SIGTERM", forward);
-		host.off("SIGINT", forward);
-		// A process-group signal can end Node before its handlers exist. No application
-		// code has loaded at this point, so there are no resources to release.
+		detach();
+		// Signals can end Node during a preload. The generated app has not started
+		// and Routa has no registered resources to release.
 		if (!ready && (signal === "SIGTERM" || signal === "SIGINT")) return host.exit(0);
 		host.exit(signal ? 128 + osConstants.signals[signal] : (code ?? 1));
 	});

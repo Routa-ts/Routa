@@ -202,7 +202,7 @@ the request logger, so their data starts with `requestId`, then `correlationId` 
 | `api.failed`             | `error` | `startServer` failure code and phase                                                                |
 | `api.deadline_exceeded`  | `error` | The shutdown budget expired                                                                         |
 | `api.stopped`            | `info`  | Tracked work and cleanup settled                                                                    |
-| `api.start_failed`       | `error` | `error`, `host`, `port`                                                                             |
+| `api.start_failed`       | `error` | Development only. `error`, `host`, `port`                                                           |
 | `http.response.prepared` | `info`  | `requestId`, `method`, `route`, `status`, `durationMs`                                              |
 | `http.error`             | `error` | `requestId`, `method`, `route`, `status`, `code`, `stage`, and sometimes `issueCount`, `issueCodes` |
 

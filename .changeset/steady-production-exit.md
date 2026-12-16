@@ -9,6 +9,9 @@ supervisors that expected 143 or 130 to accept 0 after clean shutdown and 1 on
 startup, listener or cleanup failure or deadline expiry. Allow more time than
 `lifecycle.shutdownTimeoutMs` (30 seconds by default) before forcing termination.
 
+Remove application signal handlers that call `process.exit()` under `routa start`.
+Move resource release to `onCleanup` so shutdown can finish draining.
+
 Production now emits `api.failed` instead of `api.start_failed`, omits the host
 from `api.started`, and writes a safe terminal diagnostic on failure even with
 logging disabled. Custom executables can await `server.shutdownReport` to observe

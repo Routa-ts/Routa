@@ -1,11 +1,18 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { once } from "node:events";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"config",
+		"route",
+		"occupied",
+		"early-validation",
+		"early-validation-group",
+		"drain",
 		"early",
 		"early-group",
 		"clean",
@@ -22,6 +29,12 @@ export async function checkLifecycle(cwd, freePort) {
 		const early = mode.startsWith("early");
 		const port = await freePort();
 		const url = "http://127.0.0.1:" + port + "/status";
+		const blocker = mode === "occupied" ? createServer() : undefined;
+		if (blocker) {
+			blocker.listen(port, "127.0.0.1");
+			await once(blocker, "listening");
+		}
+		const startupFailure = ["startup", "config", "route", "occupied"].includes(mode);
 		const child = spawn(
 			process.execPath,
 			[join(cwd, "node_modules/@routa-ts/cli/dist/index.js"), "start"],
@@ -61,7 +74,7 @@ export async function checkLifecycle(cwd, freePort) {
 					await fetch(url, { signal }).catch(() => null);
 					await delay(15);
 				}
-			} else if (mode !== "startup") {
+			} else if (!startupFailure) {
 				while (true) {
 					signal.throwIfAborted();
 					assert.equal(child.exitCode, null, err);
@@ -79,9 +92,17 @@ export async function checkLifecycle(cwd, freePort) {
 					}
 					await delay(15);
 				}
+				let response;
+				if (mode === "drain") {
+					response = fetch(new URL("/drain", url), { signal }).catch(() => null);
+					while (!out.includes("admitted")) await delay(10, undefined, { signal });
+				}
 				began = performance.now();
-				if (mode === "group" || mode === "early-group") process.kill(-child.pid, "SIGINT");
+				if (mode === "group" || mode.endsWith("-group")) process.kill(-child.pid, "SIGINT");
 				else child.kill(mode === "interrupt" ? "SIGINT" : "SIGTERM");
+				if (response) {
+					assert.equal((await response)?.status, 204);
+				}
 				if (mode === "hang" || mode === "env") {
 					await delay(300);
 					child.kill("SIGINT");
@@ -92,10 +113,13 @@ export async function checkLifecycle(cwd, freePort) {
 			console.log(mode, code, killed, out.trim(), err.trim());
 			assert.equal(killed, null);
 			const expired = mode === "env" || mode === "hang" || mode === "fatal";
-			const failed = expired || mode === "sink" || mode === "failure" || mode === "startup";
+			const failed = expired || mode === "sink" || mode === "failure" || startupFailure;
 			assert.equal(code, failed ? 1 : 0);
+			if (mode === "drain") assert.match(out, /admitted\nfinished\nreleasing\nreleased/);
 			if (early) {
-				assert.equal(err, "");
+				// A group stop also reaches TypeScript's parser, which inherits stderr.
+				if (mode === "early-validation-group") assert.match(err.trim(), /^(context canceled)?$/);
+				else assert.equal(err, "");
 				assert.equal(out.trim(), "bootstrapping");
 				continue;
 			}
@@ -108,6 +132,21 @@ export async function checkLifecycle(cwd, freePort) {
 				if (mode === "sink") assert.equal(lines.shift()?.event, "routa.logger.sink_failed");
 				assert.equal(lines.length, 1);
 				assert.ok(lines[0].pending);
+				const diagnostic = lines[0];
+				if (mode === "config" || mode === "route") {
+					assert.equal(diagnostic.code, "moduleLoadFailed");
+					assert.equal(diagnostic.phase, "configuration");
+					if (mode === "route") assert.equal(diagnostic.file, "src/routes/drain/route.ts");
+					else assert.match(diagnostic.hint, /src\/routa.ts/);
+					assert.equal(out, "");
+					continue;
+				}
+				if (mode === "occupied") {
+					assert.equal(diagnostic.code, "addressInUse");
+					assert.equal(diagnostic.phase, "listener");
+					assert.match(out, /released/);
+					continue;
+				}
 				assert.match(err, /pending/);
 				assert.match(
 					err,
@@ -124,6 +163,7 @@ export async function checkLifecycle(cwd, freePort) {
 			if (!failed || mode === "startup") assert.match(out, /released/);
 			await assert.rejects(fetch(url, { signal: AbortSignal.timeout(500) }), /fetch failed/);
 		} finally {
+			blocker?.close();
 			clearTimeout(timer);
 			if (child.exitCode === null && child.signalCode === null) {
 				try {

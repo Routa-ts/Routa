@@ -8,6 +8,8 @@ export interface AppServices {
 }
 const defineAppServices = defineServices<AppServices>();
 const mode = process.env.PROBE;
+if (mode === "config") throw new Error("SECRET_SENTINEL");
+if (mode === "clean") process.send?.("ready");
 const pending = () => new Promise<void>(() => {});
 export async function loadEnv() {
 	if (mode === "env") {

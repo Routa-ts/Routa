@@ -135,12 +135,7 @@ async function startProduction(root: string): Promise<never> {
 	}
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
-	if (process.send) {
-		const command = new Promise<unknown>((resolve) => process.once("message", resolve));
-		process.send("ready");
-		if ((await command) !== "start") process.exit(0);
-		process.disconnect?.();
-	}
+	if (process.argv[5] === "--notify-ready") writeSync(3, "ready");
 	// A pending factory promise alone does not keep Node alive to receive a signal.
 	setInterval(() => {}, 2_147_483_647);
 	try {
@@ -156,28 +151,31 @@ async function startProduction(root: string): Promise<never> {
 			},
 		});
 	} catch {
-		return terminalFailure("moduleLoadFailed", {
-			outcome: "completed",
-			failureCount: 1,
-			pending: {
-				initialization: 0,
-				requestExecution: 0,
-				transmissions: 0,
-				requestCleanup: 0,
-				applicationCleanup: 0,
+		return terminalFailure(
+			{ code: "moduleLoadFailed", phase: "configuration" },
+			{
+				outcome: "completed",
+				failureCount: 1,
+				pending: {
+					initialization: 0,
+					requestExecution: 0,
+					transmissions: 0,
+					requestCleanup: 0,
+					applicationCleanup: 0,
+				},
 			},
-		});
+		);
 	}
 	const report = await server.shutdownReport;
 	if (report.outcome === "completed" && report.failureCount === 0) process.exit(0);
 	return terminalFailure(
-		report.primaryFailure?.code ?? report.failures[0]?.code ?? report.outcome,
+		report.primaryFailure ?? report.failures[0] ?? { code: report.outcome },
 		report,
 	);
 }
 
 function terminalFailure(
-	code: string,
+	{ code, phase, file }: { code: string; phase?: string; file?: string },
 	{
 		pending,
 		outcome,
@@ -188,13 +186,18 @@ function terminalFailure(
 	>,
 ): never {
 	const hint =
-		code === "addressInUse"
-			? "Port already in use. Set PORT to another port."
-			: code.startsWith("ROUTA_ENV_")
-				? "Check the env loader in src/routa.ts."
-				: undefined;
+		code === "moduleLoadFailed" && !file
+			? "Check src/routa.ts and its imports. Rebuild the generated application."
+			: code === "addressInUse"
+				? "Port already in use. Set PORT to another port."
+				: code.startsWith("ROUTA_ENV_")
+					? "Check the env loader in src/routa.ts."
+					: undefined;
 	try {
-		writeSync(2, JSON.stringify({ code, outcome, failureCount, pending, hint }) + "\n");
+		writeSync(
+			2,
+			JSON.stringify({ code, phase, file, outcome, failureCount, pending, hint }) + "\n",
+		);
 	} finally {
 		process.exit(1);
 	}

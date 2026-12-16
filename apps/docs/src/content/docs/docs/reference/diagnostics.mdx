@@ -428,7 +428,7 @@ the following output. An invalid return value uses `ROUTA_ENV_INVALID_RESULT`
 in the same format.
 
 ```json title="routa start"
-{"code":"ROUTA_ENV_LOAD_FAILED","outcome":"completed","failureCount":1,"pending":{"initialization":0,"requestExecution":0,"transmissions":0,"requestCleanup":0,"applicationCleanup":0},"hint":"Check the env loader in src/routa.ts."}
+{"code":"ROUTA_ENV_LOAD_FAILED","phase":"initialization","outcome":"completed","failureCount":1,"pending":{"initialization":0,"requestExecution":0,"transmissions":0,"requestCleanup":0,"applicationCleanup":0},"hint":"Check the env loader in src/routa.ts."}
 ```
 
 Here `completed` describes teardown after the failure. Both environment startup errors stop the server before it listens. `routa start`

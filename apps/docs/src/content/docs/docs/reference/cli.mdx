@@ -149,16 +149,20 @@ Send either signal to the CLI process or the process group. Repeated signals
 share one [shutdown budget](/docs/reference/configuration/#lifecycle). The server
 stops admitting work, drains responses and releases registered services.
 
-Clean shutdown returns 0, including interruption during startup. Startup failure,
+Signal handling begins before project validation. During Node bootstrap, before
+the CLI module itself runs, the OS can still terminate the process by signal.
+Clean shutdown returns 0, including interruption during application startup. Startup failure,
 a fatal listener error, final cleanup failure or deadline expiry returns 1.
 The CLI preserves the runtime status. If an unhandled signal kills the runtime,
 the CLI returns 128 plus its signal number.
 
-**Migration.** Rebuild to include `dist/.routa/app.gen.js`. Replace expectations
+**Migration.** Remove application signal handlers that call `process.exit()`
+under `routa start`. They can interrupt draining. Register resource release with
+`onCleanup` instead. Rebuild to include `dist/.routa/app.gen.js`. Replace expectations
 of 143 or 130 after a normal stop with 0. Production logging now uses `api.failed`
 for lifecycle failures and omits `host` from `api.started`. On failure the runtime
 writes one terminal JSON diagnostic to stderr with a stable code, outcome,
-failure count and pending counts. It works with `logger: false` and does not wait
+failure count and pending counts. When available it includes the failure phase and safe project-relative file. It works with `logger: false` and does not wait
 for log delivery. Logger events can appear separately.
 See [shutdown examples](/docs/guides/run-start/#shutdown).
 

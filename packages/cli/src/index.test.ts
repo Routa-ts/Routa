@@ -78,15 +78,10 @@ describe("routa cli", () => {
 	it.each(["SIGTERM", "SIGINT"] as const)(
 		"stops the start runtime when the CLI receives %s",
 		async (signal) => {
-			const runtime = spawn(
-				process.execPath,
-				["-e", 'process.on("message",()=>process.send("running"));process.send("ready")'],
-				{ stdio: ["ignore", "ignore", "ignore", "ipc"] },
-			);
+			const runtime = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
 			const cli = Object.assign(new EventEmitter(), { exit: vi.fn<(code: number) => void>() });
 			relayRuntimeExit(() => runtime, cli);
-			await once(runtime, "message");
-			await once(runtime, "message");
+			await once(runtime, "spawn");
 
 			cli.emit(signal, signal);
 			await once(runtime, "exit");
