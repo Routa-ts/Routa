@@ -12,6 +12,20 @@ childProcess.spawn = function (file, args, options) {
 		return child;
 	}
 	const child = spawn(file, args, options);
+	if (process.env.PROBE === "validated" && args.includes("--print")) {
+		child.once("message", () =>
+			queueMicrotask(() => {
+				// Interrupt after the CLI receives validation but before the child closes.
+				const kill = process.kill;
+				process.kill = (pid, signal) => {
+					if (pid === -child.pid)
+						throw Object.assign(new Error("Validator already exiting"), { code: "EPERM" });
+					return kill(pid, signal);
+				};
+				process.emit("SIGTERM", "SIGTERM");
+			}),
+		);
+	}
 	if (
 		["retry", "early-independent"].includes(process.env.PROBE)
 		&& args.includes("--notify-ready")

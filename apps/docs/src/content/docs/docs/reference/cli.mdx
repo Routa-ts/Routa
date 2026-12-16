@@ -153,8 +153,9 @@ Signal handling begins before project validation. During Node bootstrap, before
 the CLI module itself runs, the OS can still terminate the process by signal.
 Clean shutdown returns 0, including interruption during application startup. Startup failure,
 a fatal listener error, final cleanup failure or deadline expiry returns 1.
-The CLI preserves the runtime status. If an unhandled signal kills the runtime,
-the CLI returns 128 plus its signal number.
+SIGTERM and SIGINT during runtime bootstrap count as clean interruptions.
+After startup the CLI preserves the runtime exit status. If an unexpected signal
+terminates the running server, the CLI returns 128 plus its signal number.
 
 If source validation fails, production reports `projectValidationFailed` with
 the first diagnostic code, the number of errors and a project-relative file

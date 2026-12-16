@@ -352,12 +352,14 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		return;
 	}
 	let interrupted = false;
+	let result: ReturnType<typeof runProjectStart> | undefined;
 	let delivered = false;
 	const deliveryFailed = deliveryWarning();
 	const stop = () => {
 		// Keep the stop decision even when delivery fails. A later signal retries.
 		interrupted = true;
-		delivered ||= discardValidation(validation, deliveryFailed);
+		// After sending its result the validator exits on its own.
+		if (!result) delivered ||= discardValidation(validation, deliveryFailed);
 	};
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
@@ -367,7 +369,7 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		env: { ...process.env, ROUTA_START_VALIDATOR: "1" },
 		stdio: ["ignore", "ignore", "ignore", "ipc"],
 	});
-	let result: ReturnType<typeof runProjectStart> | undefined;
+
 	validation.on(
 		"message",
 		(message: { validation?: ReturnType<typeof runProjectStart> } | null) => {

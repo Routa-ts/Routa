@@ -24,6 +24,7 @@ export function trackValidator(child) {
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"validated",
 		"early-independent",
 		"early-validation-double",
 		"early-validation-valid",
@@ -157,7 +158,7 @@ export default createRouteRoot("/invalid")({
 					await fetch(url, { signal }).catch(() => null);
 					await delay(15);
 				}
-			} else if (!startupFailure) {
+			} else if (!startupFailure && mode !== "validated") {
 				while (true) {
 					signal.throwIfAborted();
 					assert.equal(child.exitCode, null, err);
@@ -213,6 +214,12 @@ export default createRouteRoot("/invalid")({
 			const expired = mode === "env" || mode === "hang" || mode === "fatal";
 			const failed =
 				invalidSchema || expired || mode === "sink" || mode === "failure" || startupFailure;
+			if (mode === "validated") {
+				assert.equal(code, 0);
+				assert.equal(err, "");
+				assert.equal(out, "");
+				continue;
+			}
 			if (mode === "early-independent") {
 				assert.equal(code, 137);
 				assert.equal(out.trim(), "bootstrapping");
