@@ -146,8 +146,12 @@ async function startProduction(root: string): Promise<never> {
 			...app,
 			config: {
 				...app.config,
-				host: process.env.HOST ?? app.config.host ?? "127.0.0.1",
-				port: process.env.PORT === undefined ? (app.config.port ?? 3000) : Number(process.env.PORT),
+				get host() {
+					return process.env.HOST ?? app.config.host ?? "127.0.0.1";
+				},
+				get port() {
+					return Number(process.env.PORT ?? app.config.port ?? 3000);
+				},
 			},
 		});
 	} catch {

@@ -38,6 +38,13 @@ correct for local development and wrong inside a container.
 
 </Steps>
 
+## Allow time for shutdown
+
+Give the process more time than [`lifecycle.shutdownTimeoutMs`](/docs/reference/configuration/#lifecycle)
+before forcing termination. With the default 30-second budget, for example, use
+`docker stop --timeout 40 my-api` for a container named `my-api`.
+A blocked event loop can delay the shutdown timer. The supervisor owns the hard limit.
+
 ## Verify
 
 The start log confirms the listening port. To verify the binding, request a known route from outside the container, for example `curl http://127.0.0.1:8080/status` when port 8080 is published and the app has a status route.

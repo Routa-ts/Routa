@@ -12,6 +12,7 @@ if (mode === "config") throw new Error("SECRET_SENTINEL");
 if (mode === "clean") process.send?.("ready");
 const pending = () => new Promise<void>(() => {});
 export async function loadEnv() {
+	if (mode === "address") process.loadEnvFile(".listener.env");
 	if (mode === "env") {
 		console.log("loading");
 		await pending();
@@ -25,6 +26,7 @@ if (mode === "fatal") {
 	});
 }
 export default createRouta({
+	port: 0,
 	logger:
 		mode === "sink"
 			? createLogger({

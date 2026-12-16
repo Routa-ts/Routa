@@ -16,3 +16,6 @@ Production now emits `api.failed` instead of `api.start_failed`, omits the host
 from `api.started`, and writes a safe terminal diagnostic on failure even with
 logging disabled. Custom executables can await `server.shutdownReport` to observe
 automatic shutdown without initiating it. Only `closed` proves completion.
+
+Production now imports configuration before route modules. Development still loads
+routes first. Import environment setup directly where module-level values need it.

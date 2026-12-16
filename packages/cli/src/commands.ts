@@ -276,64 +276,95 @@ function runProjectServer(
  * @param cwd - Project root directory
  */
 export function runProjectStartProcess(argv: readonly string[] = [], cwd = process.cwd()): void {
-	relayRuntimeExit(() => {
-		const result = prepareProjectServer("start", argv, cwd);
-		if (result.code !== 0 || result.print) {
-			writeCommandResult(result);
+	if (argv.includes("--print")) {
+		// Keep the parser client alive until its synchronous calls and disposal finish.
+		process.on("SIGTERM", () => process.exit(0));
+		process.on("SIGINT", () => process.exit(0));
+		try {
+			const result = runProjectStart(argv, cwd);
 			process.exitCode = result.code;
-			return;
+			writeCommandResult(result);
+		} catch (error) {
+			process.exitCode = 1;
+			const cause = error instanceof Error ? (error as NodeJS.ErrnoException) : undefined;
+			const file = cause?.path && relative(cwd, cause.path);
+			const source =
+				file
+				&& file.length <= 240
+				&& /^src\/[a-zA-Z0-9_.$()/-]+\.ts$/.test(file)
+				&& !file.includes("..")
+					? file
+					: undefined;
+			const hint = cause?.message.startsWith("Unable to resolve @typescript/typescript-")
+				? "Install the native TypeScript package for the deployment platform."
+				: "Check project file permissions and run routa check on this host.";
+			process.stderr.write(
+				JSON.stringify({
+					code: "projectValidationFailed",
+					reason: systemCode(cause),
+					file: source,
+					hint,
+				}) + "\n",
+			);
 		}
-		return spawn(
-			process.execPath,
-			[
-				...runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
-				"--notify-ready",
-			],
-			{
-				cwd,
-				env: runtimeEnv("start"),
-				stdio: ["inherit", "inherit", "inherit", "pipe"],
-			},
-		);
+		return;
+	}
+	// The native parser uses synchronous RPC. Keep it out of the terminal's process
+	// group so Ctrl+C cannot interrupt the parser mid-reply and strand validation.
+	let interrupted = false;
+	const stop = () => {
+		interrupted = true;
+		validation.kill("SIGTERM");
+	};
+	process.on("SIGTERM", stop);
+	process.on("SIGINT", stop);
+	const validation = spawn(process.execPath, [fileURLToPath(import.meta.url), "start", "--print"], {
+		cwd,
+		detached: true,
+		stdio: ["ignore", "ignore", "inherit"],
 	});
+	validation.once("error", launchFailed);
+	validation.once("close", (code) => {
+		// Keep the parent protected throughout spawn, until the runtime relay owns both signals.
+		if (!interrupted && code === 0) {
+			const runtimeFile = join(dirname(fileURLToPath(import.meta.url)), "runtime.js");
+			relayRuntimeExit(
+				spawn(
+					process.execPath,
+					[...runtimeArgs(runtimeFile, cwd, join(cwd, "dist"), false, "start"), "--notify-ready"],
+					{ cwd, env: runtimeEnv("start"), stdio: ["inherit", "inherit", "inherit", "pipe"] },
+				),
+			);
+		} else if (!interrupted) process.exitCode = 1;
+		process.off("SIGTERM", stop);
+		process.off("SIGINT", stop);
+	});
+}
+
+function systemCode(error?: NodeJS.ErrnoException) {
+	return error?.code && /^E[A-Z0-9_]{1,40}$/.test(error.code) ? error.code : undefined;
+}
+
+function launchFailed(error: NodeJS.ErrnoException) {
+	process.stderr.write(
+		JSON.stringify({
+			code: "runtimeLaunchFailed",
+			reason: systemCode(error),
+			hint: "Check the Node executable, working directory and process limits.",
+		}) + "\n",
+	);
+	process.exit(1);
 }
 
 type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number): void };
 
-/** Install handlers before synchronous preparation. Always forward, even during preloads. */
-export function relayRuntimeExit(
-	launch: () => ChildProcess | undefined,
-	host: RuntimeHost = process,
-): void {
-	let runtime: ChildProcess | undefined;
+/** Forward immediately, even if the child is still loading preloads. */
+export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
 	const forward = (signal: NodeJS.Signals) => {
-		if (runtime) runtime.kill(signal);
-		else host.exit(0);
+		runtime.kill(signal);
 	};
-	function detach() {
-		host.off("SIGTERM", forward);
-		host.off("SIGINT", forward);
-	}
 	host.on("SIGTERM", forward);
 	host.on("SIGINT", forward);
-	try {
-		runtime = launch();
-	} catch {
-		// Group signals can also stop the TypeScript parser during synchronous validation.
-		// Give pending process signals a chance to run before treating it as a failure.
-		setImmediate(() => {
-			detach();
-			process.stderr.write(
-				"projectValidationFailed: Unable to validate the production application.\n",
-			);
-			host.exit(1);
-		});
-		return;
-	}
-	if (!runtime) {
-		detach();
-		return;
-	}
 	// The notification pipe distinguishes a pre-handler signal from an unexpected
 	// termination after startup without exposing an IPC channel to the application.
 	const notification = runtime.stdio[3];
@@ -341,12 +372,10 @@ export function relayRuntimeExit(
 	notification?.once("data", () => {
 		ready = true;
 	});
-	runtime.once("error", () => {
-		process.stderr.write("runtimeLaunchFailed: Unable to start the Routa runtime.\n");
-		host.exit(1);
-	});
+	runtime.once("error", launchFailed);
 	runtime.once("exit", (code, signal) => {
-		detach();
+		host.off("SIGTERM", forward);
+		host.off("SIGINT", forward);
 		// Signals can end Node during a preload. The generated app has not started
 		// and Routa has no registered resources to release.
 		if (!ready && (signal === "SIGTERM" || signal === "SIGINT")) return host.exit(0);

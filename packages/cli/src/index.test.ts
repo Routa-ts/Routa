@@ -80,7 +80,7 @@ describe("routa cli", () => {
 		async (signal) => {
 			const runtime = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"]);
 			const cli = Object.assign(new EventEmitter(), { exit: vi.fn<(code: number) => void>() });
-			relayRuntimeExit(() => runtime, cli);
+			relayRuntimeExit(runtime, cli);
 			await once(runtime, "spawn");
 
 			cli.emit(signal, signal);
@@ -95,7 +95,7 @@ describe("routa cli", () => {
 	it("exits the start CLI with the runtime's exit code", async () => {
 		const runtime = spawn(process.execPath, ["-e", "process.exit(3)"]);
 		const cli = Object.assign(new EventEmitter(), { exit: vi.fn<(code: number) => void>() });
-		relayRuntimeExit(() => runtime, cli);
+		relayRuntimeExit(runtime, cli);
 
 		await once(runtime, "exit");
 

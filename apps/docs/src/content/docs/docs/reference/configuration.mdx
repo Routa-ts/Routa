@@ -702,9 +702,10 @@ if (existsSync(".env")) {
 }
 ```
 
-Routa loads your route files, and everything they import, before `src/routa.ts`. A module that
-reads the environment when it loads must import `env.js` itself, ahead of the read, or it runs
-before the file is loaded:
+Production loads `src/routa.ts` through the generated application definition
+before loading route modules. Development loads route modules first. For consistent
+behavior, import `env.js` directly in each module that reads the environment at
+module scope, ahead of the read:
 
 ```ts title="src/settings.ts"
 import "./env.js";
@@ -721,8 +722,8 @@ import { createRouta } from "@routa-ts/core";
 export default createRouta({});
 ```
 
-`PORT` and `HOST` from `.env` apply, because Routa reads them after it imports
-`src/routa.ts`. A variable already set in the environment wins over the file. Keep `.env` out
+`PORT` and `HOST` from `.env` apply, because the CLI resolves listener overrides after
+environment loading and application service initialization. A variable already set in the environment wins over the file. Keep `.env` out
 of production images and set real environment variables there instead.
 
 ## Precedence

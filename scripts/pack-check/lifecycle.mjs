@@ -1,3 +1,4 @@
+import { writeFileSync, unlinkSync } from "node:fs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -7,8 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"permission",
 		"config",
 		"route",
+		"address",
 		"occupied",
 		"early-validation",
 		"early-validation-group",
@@ -34,7 +37,11 @@ export async function checkLifecycle(cwd, freePort) {
 			blocker.listen(port, "127.0.0.1");
 			await once(blocker, "listening");
 		}
-		const startupFailure = ["startup", "config", "route", "occupied"].includes(mode);
+		const startupFailure = ["startup", "permission", "config", "route", "occupied"].includes(mode);
+		if (mode === "address")
+			writeFileSync(join(cwd, ".listener.env"), "HOST=127.0.0.1\nPORT=" + port + "\n", {
+				flag: "wx",
+			});
 		const child = spawn(
 			process.execPath,
 			[join(cwd, "node_modules/@routa-ts/cli/dist/index.js"), "start"],
@@ -43,12 +50,12 @@ export async function checkLifecycle(cwd, freePort) {
 				detached: true,
 				env: {
 					...process.env,
-					...(early
+					...(early || mode === "permission"
 						? { NODE_OPTIONS: "--import=" + new URL("./before-runtime.mjs", import.meta.url).href }
 						: {}),
 					PROBE: mode,
-					HOST: "127.0.0.1",
-					PORT: String(port),
+					HOST: mode === "address" ? undefined : "127.0.0.1",
+					PORT: mode === "address" ? undefined : String(port),
 				},
 				stdio: ["ignore", "pipe", "pipe"],
 			},
@@ -79,7 +86,7 @@ export async function checkLifecycle(cwd, freePort) {
 					signal.throwIfAborted();
 					assert.equal(child.exitCode, null, err);
 					if (early) {
-						if (out.includes("bootstrapping")) break;
+						if (err.includes("validating") || out.includes("bootstrapping")) break;
 					} else if (mode === "env" || mode === "late") {
 						if (out.includes(mode === "env" ? "loading" : "building")) break;
 					} else {
@@ -117,10 +124,13 @@ export async function checkLifecycle(cwd, freePort) {
 			assert.equal(code, failed ? 1 : 0);
 			if (mode === "drain") assert.match(out, /admitted\nfinished\nreleasing\nreleased/);
 			if (early) {
-				// A group stop also reaches TypeScript's parser, which inherits stderr.
-				if (mode === "early-validation-group") assert.match(err.trim(), /^(context canceled)?$/);
-				else assert.equal(err, "");
-				assert.equal(out.trim(), "bootstrapping");
+				if (mode.startsWith("early-validation")) {
+					assert.equal(err.trim(), "validating");
+					assert.equal(out, "");
+				} else {
+					assert.equal(err, "");
+					assert.equal(out.trim(), "bootstrapping");
+				}
 				continue;
 			}
 			assert.doesNotMatch(out + err, /SECRET_SENTINEL|node_modules/);
@@ -131,6 +141,12 @@ export async function checkLifecycle(cwd, freePort) {
 					.map((line) => JSON.parse(line));
 				if (mode === "sink") assert.equal(lines.shift()?.event, "routa.logger.sink_failed");
 				assert.equal(lines.length, 1);
+				if (mode === "permission") {
+					assert.equal(lines[0].code, "projectValidationFailed");
+					assert.equal(lines[0].reason, "EACCES");
+					assert.equal(lines[0].file, "src/routes/status/route.ts");
+					continue;
+				}
 				assert.ok(lines[0].pending);
 				const diagnostic = lines[0];
 				if (mode === "config" || mode === "route") {
@@ -163,6 +179,7 @@ export async function checkLifecycle(cwd, freePort) {
 			if (!failed || mode === "startup") assert.match(out, /released/);
 			await assert.rejects(fetch(url, { signal: AbortSignal.timeout(500) }), /fetch failed/);
 		} finally {
+			if (mode === "address") unlinkSync(join(cwd, ".listener.env"));
 			blocker?.close();
 			clearTimeout(timer);
 			if (child.exitCode === null && child.signalCode === null) {

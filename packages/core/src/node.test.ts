@@ -286,7 +286,9 @@ it("treats a running listener error as fatal without exposing its text", async (
 	const socket = connect(port, "127.0.0.1");
 	try {
 		socket.end();
-		const report = await server.closed;
+		const report = await server.shutdownReport;
+		expect(server.shutdown()).toBe(server.shutdownReport);
+		expect(await server.closed).toBe(report);
 		expect(report.failureCount).toBe(2);
 		expect(report.primaryFailure).toEqual({
 			code: "listenerFailed",
