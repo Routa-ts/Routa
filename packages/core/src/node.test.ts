@@ -411,7 +411,12 @@ it("shares one signal and holds application services through interrupted request
 			transmissions: 1,
 		});
 		// The connections and the listener have closed. The request still holds the services.
-		await listenerClosed.promise;
+		// Fail clearly, instead of hanging, if Node stops publishing the accepting server.
+		const closedInTime = await Promise.race([
+			listenerClosed.promise.then(() => true),
+			delay(5000, false, { ref: false }),
+		]);
+		expect(closedInTime).toBe(true);
 		await new Promise((resolve) => setImmediate(resolve));
 		expect(events).toEqual([]);
 	} finally {

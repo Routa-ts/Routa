@@ -38,4 +38,7 @@ Run and Start guide shows how to reproduce these errors in the failing environme
 Production now imports configuration before route modules. Development still loads
 routes first. Import environment setup directly where module-level values need it.
 
-Production summarizes source validation errors. Run `routa check` for full diagnostics.
+Production summarizes source validation errors and no longer prints the TypeScript parser's
+own output. Run `routa check` for full diagnostics. A failed launch of the validator or
+runtime reports `runtimeLaunchFailed` instead of the raw spawn error. A missing or stale build
+names the file when its path is safe to show, and otherwise "a project module".

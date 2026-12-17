@@ -1833,9 +1833,10 @@ import { createRouta } from "@routa-ts/core";
 export default createRouta({ correlation: { header: "x-trace-ref" } });
 ```
 
-**Errors:** `createHonoApp`, `createApplication`, and startup throw a `TypeError` for any other
-shape, a header that is not a valid name, or one that names `x-request-id`, a credential
-header, or a header Routa owns on every response.
+**Errors:** `createHonoApp`, `createApplication`, and `routa dev` throw a `TypeError` for any
+other shape, a header that is not a valid name, or one that names `x-request-id`, a
+credential header, or a header Routa owns on every response. `routa start` and
+`startServer` report it as `projectMismatch`.
 
 ## `RequestErrorReporter`
 
@@ -1872,8 +1873,9 @@ const onRequestError: RequestErrorReporter = async (error, diagnostic) => {
 export default createRouta({ onRequestError });
 ```
 
-**Errors:** `createHonoApp`, `createApplication`, and startup throw a `TypeError` when the
-option is present and not a function.
+**Errors:** `createHonoApp`, `createApplication`, and `routa dev` throw a `TypeError` when the
+option is present and not a function. `routa start` and `startServer` report it as
+`projectMismatch`.
 
 ## `RequestErrorDiagnostic`
 

@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 
-import { checkLifecycle, trackValidator, validatorPreload } from "./pack-check/lifecycle.mjs";
+import {
+	checkLifecycle,
+	killGroup,
+	trackValidator,
+	validatorPreload,
+} from "./pack-check/lifecycle.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -239,13 +244,13 @@ try {
 } finally {
 	occupied.close();
 }
-const free = String(await freePort());
+// Port 0 lets the system assign a port, so no other process can take it first.
 const healthy = await runGroup("sh", ["-c", startupCheck], {
 	cwd: compositionDir,
-	env: { ...process.env, PATH: nodeFirstPath, HOST: "127.0.0.1", PORT: free },
+	env: { ...process.env, PATH: nodeFirstPath, HOST: "127.0.0.1", PORT: "0" },
 	ms: 10_000,
 });
-if (healthy.status !== 0 || !healthy.stdout.includes(`Routa can listen on 127.0.0.1:${free}.`))
+if (healthy.status !== 0 || !/Routa can listen on 127\.0\.0\.1:[1-9]\d*\./.test(healthy.stdout))
 	throw new Error(`The documented startup check failed.\n${healthy.stdout}${healthy.stderr}`);
 process.stdout.write("The documented startup check agrees with routa start.\n");
 
@@ -889,11 +894,7 @@ async function runGroup(command, args, { cwd, env, ms }) {
 	const ended = await Promise.race([once(child, "close"), sleep(ms, "timeout", { ref: false })]);
 	validator.stop();
 	if (ended === "timeout") {
-		try {
-			process.kill(-Number(child.pid), "SIGKILL");
-		} catch {
-			// The group has already exited.
-		}
+		killGroup(Number(child.pid));
 		child.stdout.destroy();
 		child.stderr.destroy();
 		throw new Error(
