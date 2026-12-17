@@ -176,8 +176,8 @@ of 143 or 130 after a normal stop with 0. Production logging now uses `api.faile
 for lifecycle failures and omits `host` from `api.started`. On failure the runtime
 writes one terminal JSON diagnostic to stderr with a stable code, outcome,
 failure count and pending counts. When available it includes the failure phase and safe project-relative file. It works with `logger: false` and does not wait
-for log delivery. Logger events can appear separately. `api.failed` has a code, phase and
-sometimes a reason instead of `error`, `host` and `port`. Production no longer prints the
+for log delivery. Logger events can appear separately. `api.failed` has a code and phase,
+and sometimes a file or reason, instead of `error`, `host` and `port`. Production no longer prints the
 error behind a startup failure: configuration and module imports, project mismatches,
 service factories, route registration or the listener. See the guide for
 [finding the cause](/docs/guides/run-start/#startup-failures) and for

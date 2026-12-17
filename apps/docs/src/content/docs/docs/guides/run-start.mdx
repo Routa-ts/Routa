@@ -122,10 +122,11 @@ process.exit(0);
 ## Startup Failures
 
 `routa start` reports a startup failure by code and omits the error behind it, whose
-message may hold a credential. `routa dev` prints that error, except for an
-[environment loader](/docs/reference/configuration/#env), whose error Routa always omits.
-Some causes exist only in production, such as an unset variable or a package left out of
-the install. Find those where they happen.
+message may hold a credential. `routa dev` prints errors from configuration, modules,
+service factories and route registration. Routa omits an
+[environment loader](/docs/reference/configuration/#env) error in both. Some causes exist
+only in production, such as an unset variable or a package left out of the install. Find
+those where they happen.
 
 ### Module Load Failures
 
@@ -144,7 +145,8 @@ Error: DATABASE_URL is not set
 
 Quote the path, because a shell expands `$userId` and rejects a group such as `(private)`.
 When the diagnostic has no `file`, run `ROUTA_MODE=start node dist/src/routa.js`, then load
-each route file. Node does not redact this output, so keep it out of shared logs.
+each route and middleware file. Leave out `ROUTA_MODE` if you run a custom executable. Node
+does not redact this output, so keep it out of shared logs.
 
 ### Service Factory Failures
 

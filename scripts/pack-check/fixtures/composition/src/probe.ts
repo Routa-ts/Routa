@@ -1,6 +1,8 @@
+import type { RoutaLogEvent } from "@routa-ts/core";
+
 /** What the application did, in order. Both instances and their owner share it. */
 export const trace: string[] = [];
-export const events: string[] = [];
+export const events: RoutaLogEvent[] = [];
 export const reported: string[] = [];
 
 export function gate() {

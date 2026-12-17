@@ -19,9 +19,10 @@ automatic shutdown without initiating it. Only `closed` proves completion.
 
 Production no longer prints the error behind a startup failure, because its message may
 hold credentials. This covers configuration and module imports, project mismatches, service
-factories, route registration and the listener. `api.failed` has a code, phase and sometimes
-a reason instead of `error`, `host` and `port`. `routa dev` still prints the error. The Run
-and Start guide shows how to find a cause that exists only in production.
+factories, route registration and the listener. `api.failed` has a code and phase, and
+sometimes a file or reason, instead of `error`, `host` and `port`. `routa dev` still prints
+errors from configuration, modules, factories and registration. The Run and Start guide
+shows how to find a cause that exists only in production.
 
 Production now imports configuration before route modules. Development still loads
 routes first. Import environment setup directly where module-level values need it.

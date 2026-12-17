@@ -56,12 +56,13 @@ assert.equal(second.state, "running");
 const final = await second.shutdown();
 assert.equal(final.outcome, "completed");
 assert.deepEqual(final.failures, [{ code: "cleanupFailed", phase: "applicationCleanup" }]);
-assert.ok(events.includes("api.failed"));
+assert.ok(events.some(({ event }) => event === "api.failed"));
+assert.doesNotMatch(JSON.stringify([events, final]), /private/);
 assert.deepEqual(reported, ["unexpected_failure"]);
 assert.equal(trace.at(-1), "close live-2");
 assert.equal(trace.filter((entry) => entry.startsWith("close")).length, 2);
 
 // Both instances have stopped and the application's logger still works.
 logger.info("owner.finished", "Both instances stopped.");
-assert.equal(events.at(-1), "owner.finished");
+assert.equal(events.at(-1)?.event, "owner.finished");
 console.log(trace.join(" -> "));

@@ -12,7 +12,7 @@ export interface AppServices {
 const defineAppServices = defineServices<AppServices>();
 
 // The application owns this logger. No instance may close it.
-export const logger = createLogger({ sink: ({ event }) => void events.push(event) });
+export const logger = createLogger({ sink: (event) => void events.push(event) });
 
 let instances = 0;
 export default createRouta({

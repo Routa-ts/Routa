@@ -10,6 +10,7 @@ it("replaces the environment and every factory, then drains without a deadline",
 	const cleanup = gate();
 	const signalHandlers = () => process.listenerCount("SIGTERM") + process.listenerCount("SIGINT");
 	const originalHandlers = signalHandlers();
+	let signal: AbortSignal | undefined;
 	const app = await createTestApp({
 		env: { region: "test" },
 		services: ({ env, onCleanup }) => {
@@ -22,6 +23,7 @@ it("replaces the environment and every factory, then drains without a deadline",
 		routes: {
 			"/work": {
 				services: ({ ctx, onCleanup }) => {
+					signal = ctx.signal;
 					onCleanup(async () => {
 						entered.open();
 						await cleanup.wait;
@@ -45,6 +47,7 @@ it("replaces the environment and every factory, then drains without a deadline",
 	// The production budget passes many times over, and disposal still waits for the request.
 	await vi.advanceTimersByTimeAsync(10 * config.lifecycle.shutdownTimeoutMs);
 	expect(disposed).toBe(false);
+	expect(signal?.aborted).toBe(false);
 	// The production loader and factories never ran.
 	expect(trace).toEqual([]);
 

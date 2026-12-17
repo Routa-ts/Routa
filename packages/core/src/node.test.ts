@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createLogger } from "./logger.js";
 import { createMiddleware, createRoute, requireAuth } from "./index.js";
 import { z } from "zod";
-import { connect, type Socket, type Server } from "node:net";
+import { connect, Server, type Socket } from "node:net";
 import { once } from "node:events";
 import * as diagnostics from "node:diagnostics_channel";
 import { expect, it, vi } from "vite-plus/test";
@@ -200,6 +200,7 @@ it("reports startup promptly and counts failures even behind stalled sequential 
 		pending: { applicationCleanup: 1, initialization: 0 },
 	});
 	expect(snapshot.failures).toHaveLength(10);
+	expect(snapshot.failures.every((failure) => Object.isFrozen(failure))).toBe(true);
 	expect(JSON.stringify(snapshot)).not.toContain("private");
 	expect(events).toEqual([]);
 	release.resolve();
@@ -211,6 +212,7 @@ it("reports startup promptly and counts failures even behind stalled sequential 
 it("releases resources acquired after interruption once without listening", async () => {
 	const factory = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
+	const listen = vi.spyOn(Server.prototype, "listen");
 	let count = 0;
 	const server = startServer(
 		servicesProject(async ({ onCleanup }) => {
@@ -226,6 +228,8 @@ it("releases resources acquired after interruption once without listening", asyn
 	release.resolve();
 	expect(await stop).toMatchObject({ outcome: "completed", failureCount: 0 });
 	expect(count).toBe(1);
+	expect(listen).not.toHaveBeenCalled();
+	listen.mockRestore();
 });
 
 it("tears down after an occupied port without stopping the existing listener", async () => {
@@ -395,6 +399,9 @@ it("shares one signal and holds application services through interrupted request
 			requestCleanup: 1,
 			transmissions: 1,
 		});
+		// The connection has closed. The request still holds the application services.
+		await request;
+		await delay(20);
 		expect(events).toEqual([]);
 	} finally {
 		release.resolve();
