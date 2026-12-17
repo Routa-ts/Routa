@@ -150,6 +150,10 @@ they throw. A listener that throws, or an async listener that rejects, becomes a
 uncaught exception that can stop the process and every server in it. Catch failures
 inside the listeners you add.
 
+Use `ctx.signal.aborted` to detect cancellation even when the CLI and the application
+load separate copies of core. The `instanceof` check below requires both to use
+the same copy because each installation defines its own error class.
+
 ```ts title="src/cancellation.ts"
 import { RequestCancellationError } from "@routa-ts/core";
 

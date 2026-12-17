@@ -19,7 +19,7 @@ else if (mode === "parser") {
 		return read(path, ...args);
 	};
 	syncBuiltinESMExports();
-} else if (mode === "killed" || mode.startsWith("early-validation")) {
+} else if (mode === "validator-exit" || mode === "killed" || mode.startsWith("early-validation")) {
 	// Signal while the validator has sent a request to TypeScript and is reading its reply.
 	const spawn = childProcess.spawn;
 	childProcess.spawn = function (file, args, ...rest) {
@@ -68,7 +68,12 @@ else if (mode === "parser") {
 				if (fd === child.stdout._handle.fd) {
 					fs.readSync = read;
 					syncBuiltinESMExports();
-					if (mode === "killed") process.kill(process.pid, "SIGKILL");
+					if (mode === "killed" || mode === "validator-exit") {
+						child.kill("SIGSTOP");
+						process.send({ parser: child.pid });
+						if (mode === "killed") process.kill(process.pid, "SIGKILL");
+						process.exit(1);
+					}
 					if (mode === "early-validation-stall" || mode === "early-validation-retry")
 						child.kill("SIGSTOP");
 					process.send({ parser: child.pid });

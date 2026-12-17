@@ -24,6 +24,7 @@ export function trackValidator(child) {
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"validator-exit",
 		"early-validation-tree",
 		"validated",
 		"early-independent",
@@ -75,6 +76,7 @@ export async function checkLifecycle(cwd, freePort) {
 			"startup",
 			"parser",
 			"killed",
+			"validator-exit",
 			"descriptors",
 			"denied",
 			"schema",
@@ -117,7 +119,8 @@ export default createRouteRoot("/invalid")({
 				detached: true,
 				env: {
 					...process.env,
-					...(early || ["permission", "persistent", "parser", "killed"].includes(mode)
+					...(early
+					|| ["permission", "persistent", "parser", "killed", "validator-exit"].includes(mode)
 						? { NODE_OPTIONS: "--import=" + new URL("./before-runtime.mjs", import.meta.url).href }
 						: {}),
 					PROBE: mode,
@@ -285,7 +288,12 @@ export default createRouteRoot("/invalid")({
 					assert.match(lines[0].hint, /permissions/);
 					continue;
 				}
-				if (mode === "parser" || mode === "killed") {
+				if (mode === "parser" || mode === "killed" || mode === "validator-exit") {
+					if (mode !== "parser") {
+						assert.match(out.trim(), /^validating \d+$/);
+						const parser = Number(out.trim().split(" ")[1]);
+						while (alive(parser)) await delay(10, undefined, { signal });
+					}
 					assert.equal(lines[0].code, "projectValidationFailed");
 					if (mode === "killed") assert.equal(lines[0].signal, "SIGKILL");
 					else assert.match(lines[0].hint, /TypeScript/);

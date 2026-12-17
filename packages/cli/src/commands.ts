@@ -382,13 +382,15 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 	});
 	validation.once("close", (code, signal) => {
 		// A stop request prevents startup, but cannot turn validation errors into success.
-		if (signal && !delivered) discardValidation(validation);
+		// A validator that exits without its expected status may leave its parser behind.
+		const unexpected = !result || code !== result.code;
+		if (unexpected && !delivered) discardValidation(validation);
 		// A supervisor can stop the validator directly before the CLI sees the signal.
 		if ((delivered && signal === "SIGKILL") || signal === "SIGTERM" || signal === "SIGINT") {
 			if (result?.code === 1 && result.stderr) writeSync(2, result.stderr);
 			process.exit(result?.code ?? 0);
 		}
-		if (signal || !result || code !== result.code) {
+		if (unexpected) {
 			writeSync(
 				2,
 				JSON.stringify({
