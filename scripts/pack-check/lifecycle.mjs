@@ -24,6 +24,7 @@ export function trackValidator(child) {
 
 export async function checkLifecycle(cwd, freePort) {
 	for (const mode of [
+		"early-validation-tree",
 		"validated",
 		"early-independent",
 		"early-validation-double",
@@ -186,7 +187,12 @@ export default createRouteRoot("/invalid")({
 					while (!out.includes("admitted")) await delay(10, undefined, { signal });
 				}
 				began = performance.now();
-				if (mode === "group" || mode.endsWith("-group")) process.kill(-child.pid, "SIGINT");
+				if (mode === "early-validation-tree") {
+					// A supervisor may signal the detached validator before the CLI.
+					while (!validator.pid) await delay(5, undefined, { signal });
+					process.kill(Number(validator.pid), "SIGTERM");
+					child.kill("SIGTERM");
+				} else if (mode === "group" || mode.endsWith("-group")) process.kill(-child.pid, "SIGINT");
 				else child.kill(mode === "interrupt" ? "SIGINT" : "SIGTERM");
 				if (mode === "early-validation-retry") {
 					while (!out.includes("blocked") || !validator.pid) await delay(10, undefined, { signal });
