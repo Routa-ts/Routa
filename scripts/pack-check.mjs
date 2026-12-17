@@ -161,17 +161,10 @@ for (const [zodVersion, label] of zodVersions) {
 
 	run("vp", ["exec", "routa", "build"], appDir);
 	expectApplicationCodeOnly(appDir);
-	const nodeConsumer = spawnSync(process.execPath, ["dist/src/node-consumer.js"], {
-		cwd: appDir,
-		timeout: 10000,
-		killSignal: "SIGKILL",
-		encoding: "utf8",
-	});
-	if (nodeConsumer.status !== 0)
-		throw new Error(`Node consumer failed: ${nodeConsumer.stderr} ${nodeConsumer.error ?? ""}`);
-	if (!nodeConsumer.stdout.includes("Node lifecycle completed without process ownership."))
+	const nodeConsumer = runProgram(appDir, "dist/src/node-consumer.js");
+	if (!nodeConsumer.includes("Node lifecycle completed without process ownership."))
 		throw new Error("Early process exit in the Node lifecycle consumer.");
-	process.stdout.write(nodeConsumer.stdout);
+	process.stdout.write(nodeConsumer);
 	run("vp", ["run", "test"], appDir);
 	run("vp", ["exec", "routa", "openapi", "check"], appDir);
 	// The starter has no response headers or cookies, so prove them through the packed
@@ -199,6 +192,22 @@ run("vp", ["run", "test"], noOpenApiDir);
 copyFixture("lifecycle", noOpenApiDir);
 run("vp", ["exec", "routa", "build"], noOpenApiDir);
 await checkLifecycle(noOpenApiDir, freePort);
+
+// One application with an environment loader, application and request services, a shared logger,
+// and onRequestError. The generated test helper replaces every factory, one process then runs two
+// instances that stop independently, and routa start serves the same build.
+const compositionDir = scaffoldConsumer("app-composition", []);
+copyFixture("composition", compositionDir);
+run("vp", ["exec", "routa", "check"], compositionDir);
+run("vp", ["exec", "routa", "build"], compositionDir);
+expectApplicationCodeOnly(compositionDir);
+run("vp", ["run", "test"], compositionDir);
+const composed = runProgram(compositionDir, "dist/src/instances.js");
+if (!composed.trim().endsWith("close live-2"))
+	throw new Error(`Early process exit in the composed consumer: ${composed}`);
+const compositionServer = await startServer(compositionDir);
+await compositionServer.stop();
+process.stdout.write(`Packed composed consumer passed: ${composed}`);
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
 // after scaffolding, then routa check (including tsc on the narrowed ctx.auth) and routa start
@@ -426,6 +435,11 @@ async function startServer(cwd, env = {}) {
 			child.kill("SIGTERM");
 
 			if (await closedWithin(10_000)) {
+				// Every consumer drains within its budget, so anything but 0 is a failed shutdown.
+				if (child.exitCode !== 0)
+					throw new Error(
+						`routa start ended with ${child.exitCode ?? child.signalCode} after SIGTERM.\n${output()}`,
+					);
 				return;
 			}
 
@@ -803,6 +817,21 @@ function expectApplicationCodeOnly(appDir) {
 	if (testOutput.length > 0) {
 		throw new Error(`routa build compiled test code into dist/: ${testOutput.join(", ")}`);
 	}
+}
+
+/**
+ * Runs a consumer's compiled program and returns what it printed. The program may hold work that
+ * never settles, so its time limit is enforced from here.
+ */
+function runProgram(cwd, file) {
+	const { status, signal, stdout, stderr } = spawnSync(process.execPath, [file], {
+		cwd,
+		timeout: 10_000,
+		killSignal: "SIGKILL",
+		encoding: "utf8",
+	});
+	if (status !== 0) throw new Error(`${file} ended with ${status ?? signal}.\n${stdout}${stderr}`);
+	return stdout;
 }
 
 function readJson(file) {

@@ -118,9 +118,37 @@ work finished late. Your supervisor enforces wall-clock
 limits if the event loop stalls.
 
 Routa installs no signal handlers and never exits your process through this API.
-Wait for every instance's `closed` before flushing shared application resources.
 Set `logger: false` to suppress lifecycle events while keeping reports. Test
 applications keep their deadline-free `dispose()` behavior.
+
+### Multiple Instances
+
+Each call starts an instance with its own state, deadline and services. Stopping one
+leaves the others serving. Your executable decides when each stops and owns anything
+they share, such as a logger backend or a telemetry client. Wait for every `closed`
+before you flush or close shared resources.
+
+```ts title="src/instances.ts"
+import { startServer } from "@routa-ts/core/node";
+import { app } from "../.routa/app.gen.js";
+
+const start = (port: number) => startServer({ ...app, config: { ...app.config, port } });
+const publicApi = start(3000);
+const internalApi = start(3001);
+try {
+	await Promise.all([publicApi.started, internalApi.started]);
+	await publicApi.shutdown();
+	const response = await fetch("http://127.0.0.1:3001/status");
+	console.log(publicApi.state, internalApi.state, response.status);
+} finally {
+	await Promise.all([publicApi.shutdown(), internalApi.shutdown()]);
+	await Promise.all([publicApi.closed, internalApi.closed]);
+	console.log("Flush shared resources here.");
+}
+```
+
+With the starter's status route, this prints `stopped running 200` before it stops the
+second instance.
 
 ## `RequestCancellationError`
 

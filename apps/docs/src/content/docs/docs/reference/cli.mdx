@@ -176,7 +176,9 @@ of 143 or 130 after a normal stop with 0. Production logging now uses `api.faile
 for lifecycle failures and omits `host` from `api.started`. On failure the runtime
 writes one terminal JSON diagnostic to stderr with a stable code, outcome,
 failure count and pending counts. When available it includes the failure phase and safe project-relative file. It works with `logger: false` and does not wait
-for log delivery. Logger events can appear separately.
+for log delivery. Logger events can appear separately. Production no longer prints the
+error a service factory throws. If you relied on that output,
+[log its cause](/docs/guides/run-start/#startup-failures) in the factory.
 See [shutdown examples](/docs/guides/run-start/#shutdown).
 
 ## `routa check`

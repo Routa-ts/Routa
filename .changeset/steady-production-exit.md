@@ -17,6 +17,9 @@ from `api.started`, and writes a safe terminal diagnostic on failure even with
 logging disabled. Custom executables can await `server.shutdownReport` to observe
 automatic shutdown without initiating it. Only `closed` proves completion.
 
+Production no longer prints the error a service factory throws, because its message may
+hold a credential. Log safe details in the factory and rethrow to keep the cause.
+
 Production now imports configuration before route modules. Development still loads
 routes first. Import environment setup directly where module-level values need it.
 
