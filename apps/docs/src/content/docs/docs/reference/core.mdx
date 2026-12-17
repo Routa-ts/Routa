@@ -96,16 +96,16 @@ Reports count request cleanup failures during shutdown and application cleanup
 failures. Earlier request cleanup failures stay in request logs. `failureCounts`
 gives totals by phase even when the first ten entries fill up.
 
-| Code                                                | What to check                                                                                                                     |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `invalidLogger`                                     | Use `createLogger` or disable logging with `false`.                                                                               |
-| `missingModule`, `projectMismatch`                  | Check the project configuration, regenerate and rebuild.                                                                          |
-| `moduleLoadFailed`                                  | Check application module initialization. [Load the compiled file](/docs/guides/run-start/#module-load-failures) to see the error. |
-| `ROUTA_ENV_LOAD_FAILED`, `ROUTA_ENV_INVALID_RESULT` | Check environment inputs and return a non-null, non-array object.                                                                 |
-| `startupFailed`                                     | Check service construction and route registration.                                                                                |
-| `addressInUse`, `invalidPort`, `hostNotFound`       | Choose an available port from 0 through 65535 and a resolvable host.                                                              |
-| `listenerFailed`                                    | Check bind permissions (`reason: EACCES`) or local interfaces (`reason: EADDRNOTAVAIL`).                                          |
-| `cleanupFailed`                                     | Check the registered callbacks in the reported phase.                                                                             |
+| Code                                                | What to check                                                                                                       |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `invalidLogger`                                     | Use `createLogger` or disable logging with `false`.                                                                 |
+| `missingModule`, `projectMismatch`                  | Check the project configuration, regenerate and rebuild.                                                            |
+| `moduleLoadFailed`                                  | Check application module initialization. [Reproduce it](/docs/guides/run-start/#startup-failures) to see the error. |
+| `ROUTA_ENV_LOAD_FAILED`, `ROUTA_ENV_INVALID_RESULT` | Check environment inputs and return a non-null, non-array object.                                                   |
+| `startupFailed`                                     | Check service construction and route registration.                                                                  |
+| `addressInUse`, `invalidPort`, `hostNotFound`       | Choose an available port from 0 through 65535 and a resolvable host.                                                |
+| `listenerFailed`                                    | Check bind permissions (`reason: EACCES`) or local interfaces (`reason: EADDRNOTAVAIL`).                            |
+| `cleanupFailed`                                     | Check the registered callbacks in the reported phase.                                                               |
 
 Configure `lifecycle: { shutdownTimeoutMs: 5000 }` in `createRouta` to change the
 default 30,000 ms. Supply an integer from 0 through 2,147,483,647. Other values
@@ -147,8 +147,7 @@ try {
 ```
 
 With the starter's status route, this prints `stopped running 200` before it stops the
-second instance. Copying `config` reads its values at once. A getter that needs the loaded
-environment fails here, so pass such a configuration to `startServer(app)` unchanged.
+second instance. The example copies `config`, which reads its values immediately.
 
 ## `RequestCancellationError`
 

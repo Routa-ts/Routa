@@ -8,7 +8,7 @@ afterEach(() => void vi.useRealTimers());
 it("replaces the environment and every factory, then drains without a deadline", async () => {
 	const entered = gate();
 	const cleanup = gate();
-	const signalHandlers = () => process.listenerCount("SIGTERM") + process.listenerCount("SIGINT");
+	const signalHandlers = () => [process.listeners("SIGTERM"), process.listeners("SIGINT")];
 	const originalHandlers = signalHandlers();
 	let signal: AbortSignal | undefined;
 	const app = await createTestApp({
@@ -37,7 +37,7 @@ it("replaces the environment and every factory, then drains without a deadline",
 
 	const request = app.request("/work");
 	await entered.wait;
-	expect(signalHandlers()).toBe(originalHandlers);
+	expect(signalHandlers()).toEqual(originalHandlers);
 	vi.useFakeTimers();
 	const disposal = app.dispose();
 	let disposed = false;
@@ -47,6 +47,7 @@ it("replaces the environment and every factory, then drains without a deadline",
 	// The production budget passes many times over, and disposal still waits for the request.
 	await vi.advanceTimersByTimeAsync(10 * config.lifecycle.shutdownTimeoutMs);
 	expect(disposed).toBe(false);
+	expect(signalHandlers()).toEqual(originalHandlers);
 	expect(signal?.aborted).toBe(false);
 	// The production loader and factories never ran.
 	expect(trace).toEqual([]);
@@ -56,4 +57,5 @@ it("replaces the environment and every factory, then drains without a deadline",
 	await expect(disposal).rejects.toThrow(AggregateError);
 	expect(app.dispose()).toBe(disposal);
 	expect(trace).toEqual(["request", "application"]);
+	expect(signalHandlers()).toEqual(originalHandlers);
 });

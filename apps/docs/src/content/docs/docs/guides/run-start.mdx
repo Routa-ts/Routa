@@ -123,37 +123,40 @@ process.exit(0);
 
 `routa start` reports a startup failure by code and omits the error behind it, whose
 message may hold a credential. `routa dev` prints errors from configuration, modules,
-service factories and route registration. Routa omits an
-[environment loader](/docs/reference/configuration/#env) error in both. Some causes exist
-only in production, such as an unset variable or a package left out of the install. Find
-those where they happen.
+service factories and route registration. Some causes exist only in production, such as
+an unset variable or a package left out of the install.
 
-### Module Load Failures
-
-`moduleLoadFailed` names the route or middleware file Routa was importing. The error can
-come from anything that file imports. In the failing environment, load the compiled file
-from the project root the way `routa start` does, after your configuration and with
-`ROUTA_MODE` set:
+To see such an error, build the application the way `routa start` does, without listening.
+Run this from the project root in the failing environment, for example inside the container:
 
 ```sh
-ROUTA_MODE=start node --import ./dist/src/routa.js 'dist/src/routes/users/$userId/route.js'
+ROUTA_MODE=start node --input-type=module -e '
+import { createProjectApplication } from "@routa-ts/core/hono";
+import { app } from "./dist/.routa/app.gen.js";
+
+const load = (file) => app.modules[file]();
+const { application } = await createProjectApplication(load, { runtimeMode: "start" });
+await application.dispose();
+console.log("Startup succeeded.");
+'
 ```
 
 ```txt
 Error: DATABASE_URL is not set
 ```
 
-Quote the path, because a shell expands `$userId` and rejects a group such as `(private)`.
-When the diagnostic has no `file`, run `ROUTA_MODE=start node dist/src/routa.js`, then load
-each route and middleware file. Leave out `ROUTA_MODE` if you run a custom executable. Node
-does not redact this output, so keep it out of shared logs.
+It loads your configuration and modules, then runs your environment loader and service
+factories and releases what they registered. Node prints the error without redaction, so
+keep the output out of shared logs. Leave out `ROUTA_MODE` for a custom executable that
+does not set it. Routa omits an [environment loader](/docs/reference/configuration/#env)
+error even here.
 
-### Service Factory Failures
+### Log a Cause in Production
 
-A failed factory reports `startupFailed`. To record the cause, log a reason you choose, then
-rethrow. Do not log the error's own fields, because a driver can put a connection string in
-any of them. This example uses the contract from [Services](/docs/concepts/services/) and a
-`connectUserStore` function you supply.
+To record a cause in your production logs, log a reason you choose, then rethrow. Do not
+log the error's own fields, because a driver can put a connection string in any of them.
+The same pattern works in an environment loader. This example uses the contract from
+[Services](/docs/concepts/services/) and a `connectUserStore` function you supply.
 
 ```ts title="src/routa.ts"
 import { createRouta } from "@routa-ts/core";
@@ -183,7 +186,8 @@ export default createRouta({
 ```
 
 The default logger writes errors to stderr, so your event comes before Routa's own and the
-[terminal diagnostic](/docs/reference/cli/#routa-start). The process exits 1:
+[terminal diagnostic](/docs/reference/cli/#routa-start). Stderr shows the following, and the
+process exits 1:
 
 ```txt
 {"timestamp":"2026-01-01T00:00:00.000Z","level":"error","event":"users.connect_failed","message":"The user store is unavailable.","data":{"reason":"refused"}}
@@ -202,9 +206,9 @@ Rethrowing also lets Routa run the cleanup the factory already registered. With
 | `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                                                                |
 | The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                                                      |
 | `projectValidationFailed`                                                               | For a `ROUTA_*` reason, run `routa check` to see every diagnostic. For a system code such as `EACCES`, check permissions on the reported file. When the hint names TypeScript, reinstall dependencies on the target platform and check available memory. |
-| `moduleLoadFailed`                                                                      | A module threw while loading, or a package is missing. [Run the compiled file](#module-load-failures) to see the error.                                                                                                                                  |
-| `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally for the error, or [log its cause](#service-factory-failures).                                                                                                                    |
-| `projectMismatch`                                                                       | The configuration, a module export or the generated metadata disagree. Run `routa dev` locally for the explanation, then rebuild. If `src/routa.ts` branches on `ROUTA_MODE`, check its `start` branch.                                                  |
+| `moduleLoadFailed`                                                                      | A module threw while loading, or a package is missing. [Reproduce it](#startup-failures) in the failing environment.                                                                                                                                     |
+| `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally, or [reproduce it](#startup-failures) where it fails.                                                                                                                            |
+| `projectMismatch`                                                                       | The configuration, a module export or the generated metadata disagree. Run `routa dev` locally, or [reproduce it](#startup-failures) where it fails.                                                                                                     |
 | `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                                                                                                                                                                |
 | `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.                                                                                                                                                |
 
