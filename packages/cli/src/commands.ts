@@ -352,14 +352,14 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		return;
 	}
 	let interrupted = false;
-	let result: ReturnType<typeof runProjectStart> | undefined;
+	let validationResult: ReturnType<typeof runProjectStart> | undefined;
 	let delivered = false;
 	const deliveryFailed = deliveryWarning();
 	const stop = () => {
 		// Keep the stop decision even when delivery fails. A later signal retries.
 		interrupted = true;
 		// After sending its result the validator exits on its own.
-		if (!result) delivered ||= discardValidation(validation, deliveryFailed);
+		if (!validationResult) delivered ||= discardValidation(validation, deliveryFailed);
 	};
 	process.on("SIGTERM", stop);
 	process.on("SIGINT", stop);
@@ -373,7 +373,7 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 	validation.on(
 		"message",
 		(message: { validation?: ReturnType<typeof runProjectStart> } | null) => {
-			if (message?.validation) result = message.validation;
+			if (message?.validation) validationResult = message.validation;
 		},
 	);
 	validation.on("error", (error: NodeJS.ErrnoException) => {
@@ -381,7 +381,7 @@ export function runProjectStartProcess(argv: readonly string[] = [], cwd = proce
 		deliveryFailed(error);
 	});
 	validation.once("close", (code, signal) => {
-		// A stop request prevents startup, but cannot turn validation errors into success.
+		const result = validationResult;
 		// A validator that exits without its expected status may leave its parser behind.
 		const unexpected = !result || code !== result.code;
 		if (unexpected && !delivered) discardValidation(validation);
