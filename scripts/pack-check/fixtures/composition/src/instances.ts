@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { startServer } from "@routa-ts/core/node";
 import { app } from "../.routa/app.gen.js";
-import { events, held, reported, trace } from "./probe.js";
+import { events, failingCleanups, held, reported, trace } from "./probe.js";
 import { logger } from "./routa.js";
 
 // Importing the definition runs neither the loader nor a factory.
@@ -13,6 +13,8 @@ const first = startServer({
 	config: { ...app.config, lifecycle: { shutdownTimeoutMs: 0 } },
 });
 const firstUrl = `http://127.0.0.1:${(await first.started).port}/work`;
+// Only the second instance fails its application cleanup.
+failingCleanups.add("live-2");
 const second = startServer(app);
 const secondUrl = `http://127.0.0.1:${(await second.started).port}/work`;
 assert.deepEqual(trace, ["environment", "open live-1", "environment", "open live-2"]);

@@ -389,6 +389,13 @@ it("shares one signal and holds application services through interrupted request
 		},
 	});
 	const { port } = await server.started;
+	const listenerClosed = Promise.withResolvers<void>();
+	const channel = diagnostics.channel("net.server.socket");
+	const observe = (message: unknown) => {
+		const { socket } = message as { socket: Socket & { server: Server } };
+		if (socket.localPort === port) socket.server.once("close", () => listenerClosed.resolve());
+	};
+	channel.subscribe(observe);
 	const request = fetch(`http://127.0.0.1:${port}`).catch(() => undefined);
 	try {
 		await entered.promise;
@@ -401,11 +408,12 @@ it("shares one signal and holds application services through interrupted request
 			requestCleanup: 1,
 			transmissions: 1,
 		});
-		// The connection has closed. The request still holds the application services.
-		await request;
-		await delay(20);
+		// The connections and the listener have closed. The request still holds the services.
+		await listenerClosed.promise;
+		await new Promise((resolve) => setImmediate(resolve));
 		expect(events).toEqual([]);
 	} finally {
+		channel.unsubscribe(observe);
 		release.resolve();
 		await server.shutdown();
 		await request;

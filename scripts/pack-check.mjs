@@ -2,6 +2,7 @@
 
 import { checkLifecycle, trackValidator, validatorPreload } from "./pack-check/lifecycle.mjs";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -205,6 +206,48 @@ await whileServing(compositionDir, {}, async ({ port, signal }) => {
 	if (body !== '{"value":"live-1"}') throw new Error(`Composed consumer served ${body}.`);
 });
 process.stdout.write(`Packed composed consumer passed: ${composed}`);
+// The Run and Start guide's startup check copies how routa start builds and binds the
+// application. Run it as documented on the address routa start fails on, and on a free one.
+const startupCheck = documentedCommand("guides/run-start.mdx", "ROUTA_MODE=start node ");
+const occupied = createServer().listen(0, "127.0.0.1");
+await once(occupied, "listening");
+try {
+	const port = String(occupied.address().port);
+	const env = { ...process.env, HOST: "127.0.0.1", PORT: port };
+	const start = spawnSync(process.execPath, [cliBin(compositionDir), "start"], {
+		cwd: compositionDir,
+		env,
+		encoding: "utf8",
+		timeout: 30_000,
+		killSignal: "SIGKILL",
+	});
+	const check = spawnSync("sh", ["-c", startupCheck], {
+		cwd: compositionDir,
+		env,
+		encoding: "utf8",
+		timeout: 10_000,
+		killSignal: "SIGKILL",
+	});
+	if (start.status !== 1 || !start.stderr.includes('"code":"addressInUse"'))
+		throw new Error(`routa start did not report addressInUse.\n${start.stdout}${start.stderr}`);
+	if (check.status !== 1 || !check.stderr.includes("EADDRINUSE"))
+		throw new Error(
+			`The documented startup check missed EADDRINUSE.\n${check.stdout}${check.stderr}`,
+		);
+} finally {
+	occupied.close();
+}
+const free = String(await freePort());
+const healthy = spawnSync("sh", ["-c", startupCheck], {
+	cwd: compositionDir,
+	env: { ...process.env, HOST: "127.0.0.1", PORT: free },
+	encoding: "utf8",
+	timeout: 10_000,
+	killSignal: "SIGKILL",
+});
+if (healthy.status !== 0 || !healthy.stdout.includes(`Routa can listen on 127.0.0.1:${free}.`))
+	throw new Error(`The documented startup check failed.\n${healthy.stdout}${healthy.stderr}`);
+process.stdout.write("The documented startup check agrees with routa start.\n");
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
 // after scaffolding, then routa check (including tsc on the narrowed ctx.auth) and routa start
@@ -835,6 +878,20 @@ function runProgram(cwd, file) {
 	if (status !== 0)
 		throw new Error(`${file} ended with ${error ?? status ?? signal}.\n${stdout}${stderr}`);
 	return stdout;
+}
+
+/** The shell command a docs page shows in the `sh` block that starts with `start`. */
+function documentedCommand(page, start) {
+	const text = readFileSync(join(root, "apps/docs/src/content/docs/docs", page), "utf8");
+	const from = text.indexOf("```sh\n" + start);
+	if (from < 0) throw new Error(`${page} no longer shows a command starting with ${start}.`);
+	return text.slice(from + "```sh\n".length, text.indexOf("```", from + 1));
+}
+
+/** The packed CLI's executable in a consumer project. */
+function cliBin(cwd) {
+	const cli = join(cwd, "node_modules/@routa-ts/cli");
+	return join(cli, readJson(join(cli, "package.json")).bin.routa);
 }
 
 function readJson(file) {

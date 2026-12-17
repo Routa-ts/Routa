@@ -139,13 +139,17 @@ import { app } from "./dist/.routa/app.gen.js";
 const load = (file) => app.modules[file]();
 const { application, config } = await createProjectApplication(load, { runtimeMode: "start" });
 try {
-	// routa start reads these after initialization, environment variables first.
-	const host = process.env.HOST ?? config.host ?? "127.0.0.1";
+	// routa start reads these after initialization: environment variables, then config.
 	const port = Number(process.env.PORT ?? config.port ?? 3000);
+	const host = process.env.HOST ?? config.host ?? "127.0.0.1";
 	const server = createServer();
 	await new Promise((resolve, reject) => server.once("error", reject).listen(port, host, resolve));
 	server.close();
-	console.log(`Startup succeeded. Routa can listen on ${host}:${port}.`);
+	console.log(`Built the application. Routa can listen on ${host}:${port}.`);
+} catch (error) {
+	// Print the listener error before cleanup, which can fail or hang.
+	console.error(error);
+	process.exitCode = 1;
 } finally {
 	await application.dispose();
 }
@@ -163,24 +167,28 @@ Error: DATABASE_URL is not set
 ```
 
 It loads your configuration and modules, runs your environment loader and service
-factories, reads `host` and `port` as `routa start` does, and releases what the factories
-registered. A listener problem prints Node's error, such as
-`Error: listen EINVAL: invalid argument 224.0.0.1:3000`. Node prints every error without
-redaction, so keep the output out of shared logs. Leave out `ROUTA_MODE` for a custom
-executable that does not set it. Routa omits an
-[environment loader](/docs/reference/configuration/#env) error even here. Run it with the same environment as `routa start`, including any secrets your entrypoint
-injects. If a failed factory registered a cleanup callback that never settles, Node exits
-with `Warning: Detected unsettled top-level await` instead of printing the error, so log the
-cause in the factory. A handle a factory opens without `onCleanup`, such as a timer, can
-keep the script running after it prints its result.
+factories against your real dependencies, reads `port` and `host` as `routa start` does,
+briefly binds that address, and releases what the factories registered. A factory with
+side effects, such as running migrations, performs them here too. It does not check
+[lifecycle settings](/docs/reference/configuration/#lifecycle), which `routa start`
+reports by code. A listener problem prints Node's error, such as `Error: listen
+EADDRINUSE: address already in use 127.0.0.1:3000`. Node prints every error without
+redaction, so keep the output out of shared logs.
+
+Run it with the same environment as `routa start`, including any secrets your entrypoint
+injects. Leave out `ROUTA_MODE` for a custom executable that does not set it. Routa omits
+an [environment loader](/docs/reference/configuration/#env) error even here. If a failed
+factory registered a cleanup callback that never settles, Node exits with `Warning:
+Detected unsettled top-level await` instead of printing the error, so log the cause in the
+factory. A handle a factory opens without `onCleanup`, such as a timer, can keep the
+script running after it prints its result.
 
 ### Log a Cause in Production
 
 To record a cause in your production logs, log a reason you choose, then rethrow. Do not
 log the error's own fields, because a driver can put a connection string in any of them.
-An environment loader receives no logger, so log from it with a logger you create with
-[`createLogger`](/docs/reference/core/#createlogger) and import, or with `console.error`. This example uses the contract from
-[Services](/docs/concepts/services/) and a `connectUserStore` function you supply.
+This example uses the contract from [Services](/docs/concepts/services/) and a
+`connectUserStore` function you supply.
 
 ```ts title="src/routa.ts"
 import { createRouta } from "@routa-ts/core";
@@ -220,8 +228,28 @@ process exits 1:
 {"code":"startupFailed","phase":"initialization","outcome":"completed","failureCount":1,"pending":{"initialization":0,"requestExecution":0,"transmissions":0,"requestCleanup":0,"applicationCleanup":0},"hint":"Check application service initialization and route registration. Run routa dev locally for details."}
 ```
 
-Rethrowing also lets Routa run the cleanup the factory already registered. With
-`logger: false` the event does not print, so write the same reason to stderr yourself.
+Rethrowing also lets Routa run the cleanup the factory already registered. With `logger:
+false` the event does not print, so write the same reason to stderr yourself.
+
+An environment loader receives no logger. Create one with
+[`createLogger`](/docs/reference/core/#createlogger) and give it to the configuration too:
+
+```ts title="src/routa.ts"
+import { createLogger, createRouta } from "@routa-ts/core";
+
+const logger = createLogger();
+
+export async function loadEnv() {
+	const databaseUrl = process.env.DATABASE_URL;
+	if (!databaseUrl) {
+		logger.error("env.invalid", "A required variable is missing.", { variable: "DATABASE_URL" });
+		throw new Error("DATABASE_URL is not set");
+	}
+	return { databaseUrl };
+}
+
+export default createRouta({ env: loadEnv, logger });
+```
 
 ## Troubleshooting
 

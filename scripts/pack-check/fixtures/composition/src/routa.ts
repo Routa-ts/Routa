@@ -1,5 +1,5 @@
 import { createLogger, createRouta, defineServices } from "@routa-ts/core";
-import { events, reported, trace } from "./probe.js";
+import { events, failingCleanups, reported, trace } from "./probe.js";
 
 export async function loadEnv() {
 	trace.push("environment");
@@ -26,8 +26,7 @@ export default createRouta({
 		trace.push(`open ${label}`);
 		onCleanup(() => {
 			trace.push(`close ${label}`);
-			// Only the second instance of a process fails, so routa start still stops cleanly.
-			if (label === "live-2") throw new Error("private cleanup");
+			if (failingCleanups.has(label)) throw new Error("private cleanup");
 		});
 		return { label };
 	}),

@@ -4,6 +4,8 @@ import type { RoutaLogEvent } from "@routa-ts/core";
 export const trace: string[] = [];
 export const events: RoutaLogEvent[] = [];
 export const reported: string[] = [];
+/** Instances whose application cleanup fails, chosen by the program that starts them. */
+export const failingCleanups = new Set<string>();
 
 export function gate() {
 	let open!: () => void;
