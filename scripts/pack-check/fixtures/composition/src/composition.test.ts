@@ -8,6 +8,8 @@ afterEach(() => void vi.useRealTimers());
 it("replaces the environment and every factory, then drains without a deadline", async () => {
 	const entered = gate();
 	const cleanup = gate();
+	const signalHandlers = () => process.listenerCount("SIGTERM") + process.listenerCount("SIGINT");
+	const originalHandlers = signalHandlers();
 	const app = await createTestApp({
 		env: { region: "test" },
 		services: ({ env, onCleanup }) => {
@@ -33,6 +35,7 @@ it("replaces the environment and every factory, then drains without a deadline",
 
 	const request = app.request("/work");
 	await entered.wait;
+	expect(signalHandlers()).toBe(originalHandlers);
 	vi.useFakeTimers();
 	const disposal = app.dispose();
 	let disposed = false;

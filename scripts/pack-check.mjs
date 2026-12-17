@@ -832,13 +832,14 @@ function expectApplicationCodeOnly(appDir) {
  * never settles, so its time limit is enforced from here.
  */
 function runProgram(cwd, file) {
-	const { status, signal, stdout, stderr } = spawnSync(process.execPath, [file], {
+	const { status, signal, error, stdout, stderr } = spawnSync(process.execPath, [file], {
 		cwd,
 		timeout: 10_000,
 		killSignal: "SIGKILL",
 		encoding: "utf8",
 	});
-	if (status !== 0) throw new Error(`${file} ended with ${status ?? signal}.\n${stdout}${stderr}`);
+	if (status !== 0)
+		throw new Error(`${file} ended with ${error ?? status ?? signal}.\n${stdout}${stderr}`);
 	return stdout;
 }
 

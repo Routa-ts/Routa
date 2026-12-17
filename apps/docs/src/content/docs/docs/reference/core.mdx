@@ -123,10 +123,9 @@ applications keep their deadline-free `dispose()` behavior.
 
 ### Multiple Instances
 
-Each call starts an instance with its own state, deadline and services. Stopping one
-leaves the others serving. Your executable decides when each stops and owns anything
-they share, such as a logger backend or a telemetry client. Wait for every `closed`
-before you flush or close shared resources.
+Stopping one instance leaves the others serving. Your executable decides when each stops
+and owns anything they share, such as a logger backend or a telemetry client. Wait for
+every `closed` before you flush or close shared resources.
 
 ```ts title="src/instances.ts"
 import { startServer } from "@routa-ts/core/node";

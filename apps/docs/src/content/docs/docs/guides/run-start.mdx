@@ -158,7 +158,8 @@ The default logger writes errors to stderr, so your event comes before Routa's o
 ```
 
 Rethrow so startup stops. Routa then runs the cleanup the factory already registered. With
-`logger: false` your event does not print either, so write the cause to stderr yourself.
+`logger: false` your event does not print either, so write the same safe fields to stderr
+yourself.
 
 ## Troubleshooting
 

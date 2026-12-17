@@ -31,7 +31,10 @@ it("starts independent listeners and shares each shutdown", async () => {
 		const stop = first.shutdown();
 		expect(first.state).toBe("stopping");
 		expect(first.shutdown()).toBe(stop);
-		expect(await stop).toBe(await first.closed);
+		const report = await stop;
+		expect(report).toBe(await first.closed);
+		const parts = [report, report.pending, report.failures, report.failureCounts];
+		expect(parts.every((part) => Object.isFrozen(part))).toBe(true);
 		expect(first.state).toBe("stopped");
 		expect(second.state).toBe("running");
 	} finally {
