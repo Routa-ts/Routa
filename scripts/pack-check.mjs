@@ -214,19 +214,19 @@ await once(occupied, "listening");
 try {
 	const port = String(occupied.address().port);
 	const env = { ...process.env, HOST: "127.0.0.1", PORT: port };
-	const start = spawnSync(process.execPath, [cliBin(compositionDir), "start"], {
+	const start = await runGroup(
+		process.execPath,
+		[validatorPreload, cliBin(compositionDir), "start"],
+		{
+			cwd: compositionDir,
+			env,
+			ms: 30_000,
+		},
+	);
+	const check = await runGroup("sh", ["-c", startupCheck], {
 		cwd: compositionDir,
 		env,
-		encoding: "utf8",
-		timeout: 30_000,
-		killSignal: "SIGKILL",
-	});
-	const check = spawnSync("sh", ["-c", startupCheck], {
-		cwd: compositionDir,
-		env,
-		encoding: "utf8",
-		timeout: 10_000,
-		killSignal: "SIGKILL",
+		ms: 10_000,
 	});
 	if (start.status !== 1 || !start.stderr.includes('"code":"addressInUse"'))
 		throw new Error(`routa start did not report addressInUse.\n${start.stdout}${start.stderr}`);
@@ -238,12 +238,10 @@ try {
 	occupied.close();
 }
 const free = String(await freePort());
-const healthy = spawnSync("sh", ["-c", startupCheck], {
+const healthy = await runGroup("sh", ["-c", startupCheck], {
 	cwd: compositionDir,
 	env: { ...process.env, HOST: "127.0.0.1", PORT: free },
-	encoding: "utf8",
-	timeout: 10_000,
-	killSignal: "SIGKILL",
+	ms: 10_000,
 });
 if (healthy.status !== 0 || !healthy.stdout.includes(`Routa can listen on 127.0.0.1:${free}.`))
 	throw new Error(`The documented startup check failed.\n${healthy.stdout}${healthy.stderr}`);
@@ -319,29 +317,18 @@ for (const count of [undefined, "7"]) {
 	run("vp", ["exec", "vitest", "run", "src/env.test.ts"], envDir, { ROUTA_SAMPLE_COUNT: count });
 }
 const secret = "fake-loader-secret";
-const failed = spawnSync(
-	process.execPath,
-	[
-		join(
-			envDir,
-			"node_modules/@routa-ts/cli",
-			readJson(join(envDir, "node_modules/@routa-ts/cli/package.json")).bin.routa,
-		),
-		"start",
-	],
-	{
-		cwd: envDir,
-		encoding: "utf8",
-		timeout: 10000,
-		env: {
-			...process.env,
-			HOST: "127.0.0.1",
-			PORT: String(await freePort()),
-			ROUTA_SAMPLE_COUNT: "7",
-			ROUTA_SAMPLE_THROW: secret,
-		},
+const failed = spawnSync(process.execPath, [cliBin(envDir), "start"], {
+	cwd: envDir,
+	encoding: "utf8",
+	timeout: 10000,
+	env: {
+		...process.env,
+		HOST: "127.0.0.1",
+		PORT: String(await freePort()),
+		ROUTA_SAMPLE_COUNT: "7",
+		ROUTA_SAMPLE_THROW: secret,
 	},
-);
+});
 const output = failed.stdout + failed.stderr;
 expectNoLeak(output, secret);
 if (
@@ -424,12 +411,10 @@ function scaffoldConsumer(name, flags) {
 async function startServer(cwd, env = {}) {
 	const port = await freePort();
 	const signal = AbortSignal.timeout(30_000);
-	const cli = join(cwd, "node_modules/@routa-ts/cli");
-	const bin = readJson(join(cli, "package.json")).bin.routa;
 	// `routa start` runs the runtime in a child process. stop() sends SIGTERM to the CLI's pid
 	// alone, as docker stop, systemd, and kill do, so the CLI must stop the runtime itself. The
 	// server gets its own process group so the SIGKILL fallback can reach an orphaned runtime.
-	const child = spawn(process.execPath, [validatorPreload, join(cli, bin), "start"], {
+	const child = spawn(process.execPath, [validatorPreload, cliBin(cwd), "start"], {
 		cwd,
 		env: { ...process.env, ...env, PORT: String(port), HOST: "127.0.0.1" },
 		stdio: ["ignore", "pipe", "pipe", "pipe"],
@@ -878,6 +863,40 @@ function runProgram(cwd, file) {
 	if (status !== 0)
 		throw new Error(`${file} ended with ${error ?? status ?? signal}.\n${stdout}${stderr}`);
 	return stdout;
+}
+
+/**
+ * Runs a command in its own process group and returns its exit status and output. Afterwards, or
+ * past `ms`, it kills that group and the validator group a `routa start` child reports, so no
+ * descendant outlives the check.
+ */
+async function runGroup(command, args, { cwd, env, ms }) {
+	const child = spawn(command, args, {
+		cwd,
+		env,
+		detached: true,
+		stdio: ["ignore", "pipe", "pipe", "pipe"],
+	});
+	const validator = trackValidator(child);
+	let stdout = "";
+	let stderr = "";
+	child.stdout.on("data", (chunk) => (stdout += chunk));
+	child.stderr.on("data", (chunk) => (stderr += chunk));
+	const ended = await Promise.race([once(child, "close"), sleep(ms, "timeout", { ref: false })]);
+	validator.stop();
+	try {
+		process.kill(-Number(child.pid), "SIGKILL");
+	} catch {
+		// The group has already exited.
+	}
+	if (ended === "timeout") {
+		child.stdout.destroy();
+		child.stderr.destroy();
+		throw new Error(
+			`${command} ${args.at(-1)} did not finish within ${ms} ms.\n${stdout}${stderr}`,
+		);
+	}
+	return { status: ended[0], stdout, stderr };
 }
 
 /** The shell command a docs page shows in the `sh` block that starts with `start`. */

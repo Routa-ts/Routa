@@ -181,8 +181,11 @@ failed application cleanup logs one `api.failed` event per callback, with code
 `cleanupFailed`, instead of one `services.cleanup_failed` event with `failureCount`.
 Request cleanup failures still log `services.cleanup_failed` once their callbacks settle,
 and during shutdown also one `api.failed` with phase `requestCleanup` per failed callback.
-Count failures with the terminal diagnostic or the shutdown report. `api.failed` has a
-code and phase, and sometimes a file or reason, instead of `error`, `host` and `port`.
+For a cleanup alert, count `api.failed` events with code `cleanupFailed` by `phase`, or
+read `failureCounts` from the shutdown report. The terminal diagnostic's `failureCount`
+covers every lifecycle failure. `api.failed` has a code and phase, and sometimes a file or
+reason, instead of `error`, `host` and `port`. Production no longer prints the plain-text
+`Port … is already in use` line or `ROUTA_ENV_LOAD_FAILED: src/routa.ts: …` lines.
 Production no longer prints the error behind a startup failure: configuration and module
 imports, project mismatches, service factories, route registration or the listener. See
 the guide for [finding the cause](/docs/guides/run-start/#startup-failures) and for

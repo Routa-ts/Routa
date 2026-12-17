@@ -18,7 +18,7 @@ than bundled.
 | `@routa-ts/core`               | `createRouta`, `defineServices`, `createRoute`, `createRouteRoot`, `createRouteRootFactory`, `createMiddleware`, `bearer`, `apiKey`, `sessionCookie`, `requireAuth`, and the contract types |
 | `@routa-ts/core/node`          | `startServer`                                                                                                                                                                               |
 | `@routa-ts/core/testing`       | `createTestApplication` and test types                                                                                                                                                      |
-| `@routa-ts/core/hono`          | `createHonoApp`, `createApplication`, `isBodylessStatus`                                                                                                                                    |
+| `@routa-ts/core/hono`          | `createHonoApp`, `createApplication`, `createProjectApplication`, `isBodylessStatus`                                                                                                        |
 | `@routa-ts/core/logger`        | `createLogger` and the logger types                                                                                                                                                         |
 | `@routa-ts/core/query/helpers` | `Sort`, `Fields`                                                                                                                                                                            |
 
@@ -147,9 +147,7 @@ try {
 ```
 
 With the starter's status route, this prints `stopped running 200` before it stops the
-second instance. Spreading `config` reads any getters in it at that moment. Each instance
-runs the environment loader and the application factories itself, so share an expensive
-client through an ordinary module import instead.
+second instance. Spreading `config` reads any getters in it at that moment.
 
 ## `RequestCancellationError`
 

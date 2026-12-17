@@ -176,8 +176,9 @@ EADDRINUSE: address already in use 127.0.0.1:3000`. Node prints every error with
 redaction, so keep the output out of shared logs.
 
 Run it with the same environment as `routa start`, including any secrets your entrypoint
-injects. Leave out `ROUTA_MODE` for a custom executable that does not set it. Routa omits
-an [environment loader](/docs/reference/configuration/#env) error even here. If a failed
+injects. For a custom executable, leave out `ROUTA_MODE` and set `HOST` and `PORT` to the
+address your executable passes to `startServer`, which reads only `config`. Routa omits an
+[environment loader](/docs/reference/configuration/#env) error even here. If a failed
 factory registered a cleanup callback that never settles, Node exits with `Warning:
 Detected unsettled top-level await` instead of printing the error, so log the cause in the
 factory. A handle a factory opens without `onCleanup`, such as a timer, can keep the
@@ -208,9 +209,13 @@ export default createRouta({
 			onCleanup(() => users.close());
 			return { clock, users };
 		} catch (error) {
-			// Read the property without running a getter, which could throw.
-			const code = Object.getOwnPropertyDescriptor(Object(error), "code")?.value;
-			const reason = reasons.get(code) ?? "unknown";
+			let reason = "unknown";
+			try {
+				// Read the property without running a getter, which could throw.
+				reason = reasons.get(Object.getOwnPropertyDescriptor(Object(error), "code")?.value) ?? reason;
+			} catch {
+				// Keep "unknown" and rethrow the original error below.
+			}
 			logger.error("users.connect_failed", "The user store is unavailable.", { reason });
 			throw error;
 		}

@@ -24,11 +24,12 @@ now logs `api.failed` with `code: "cleanupFailed"` and `phase: "applicationClean
 of `services.cleanup_failed`. It logs one event per failed callback instead of one event
 with `failureCount`. Request cleanup failures still log `services.cleanup_failed`, once
 their callbacks settle, and during shutdown also `api.failed` with `phase: "requestCleanup"`
-for each failed callback. Use the terminal diagnostic or the shutdown report for totals.
-`api.failed` reports each failure while logging works. `api.failed` has a code and phase,
-and sometimes a file or reason, instead of `error`, `host` and `port`. `routa dev` still
-prints errors from configuration, modules, factories and registration. The Run and Start
-guide shows how to reproduce these errors in the failing environment.
+for each failed callback. For a cleanup alert, count `api.failed` events with code
+`cleanupFailed` by phase, or read `failureCounts` from the shutdown report. The terminal
+diagnostic's `failureCount` covers every lifecycle failure. `api.failed` has a code and
+phase, and sometimes a file or reason, instead of `error`, `host` and `port`. `routa dev`
+still prints errors from configuration, modules, factories and registration. The Run and
+Start guide shows how to reproduce these errors in the failing environment.
 
 Production now imports configuration before route modules. Development still loads
 routes first. Import environment setup directly where module-level values need it.
