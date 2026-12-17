@@ -178,8 +178,8 @@ writes one terminal JSON diagnostic to stderr with a stable code, outcome,
 failure count and pending counts. When available it includes the failure phase and safe project-relative file. It works with `logger: false` and does not wait
 for log delivery. Logger events can appear separately. A failed application cleanup logs one `api.failed` event per callback,
 with code `cleanupFailed`, instead of one `services.cleanup_failed` event with `failureCount`.
-Request cleanup failures still log `services.cleanup_failed`, and during shutdown also
-`api.failed` with phase `requestCleanup`.
+Request cleanup failures still log `services.cleanup_failed` once their callbacks settle, and during shutdown also
+one `api.failed` with phase `requestCleanup` per failed callback. Count shutdown failures with `api.failed`.
 `api.failed` has a code and phase,
 and sometimes a file or reason, instead of `error`, `host` and `port`. Production no longer prints the
 error behind a startup failure: configuration and module imports, project mismatches,

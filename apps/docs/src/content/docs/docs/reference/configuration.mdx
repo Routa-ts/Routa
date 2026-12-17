@@ -200,7 +200,7 @@ the request logger, so their data starts with `requestId`, then `correlationId` 
 | Event                    | Level   | Data                                                                                                |
 | ------------------------ | ------- | --------------------------------------------------------------------------------------------------- |
 | `api.started`            | `info`  | `port`, `routes`, plus `host` in development                                                        |
-| `api.failed`             | `error` | `startServer` failure code and phase                                                                |
+| `api.failed`             | `error` | `startServer` failure `code` and `phase`, and a `file` or `reason` when one is safe to show         |
 | `api.deadline_exceeded`  | `error` | The shutdown budget expired                                                                         |
 | `api.stopped`            | `info`  | Tracked work and cleanup settled                                                                    |
 | `api.start_failed`       | `error` | Development only. `error`, `host`, `port`                                                           |

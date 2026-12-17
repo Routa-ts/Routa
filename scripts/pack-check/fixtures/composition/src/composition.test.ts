@@ -38,7 +38,7 @@ it("replaces the environment and every factory, then drains without a deadline",
 	const request = app.request("/work");
 	await entered.wait;
 	expect(signalHandlers()).toEqual(originalHandlers);
-	vi.useFakeTimers();
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 	const disposal = app.dispose();
 	let disposed = false;
 	disposal.catch(() => void (disposed = true));

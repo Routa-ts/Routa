@@ -22,12 +22,13 @@ credentials. This covers configuration and module imports, project mismatches, s
 factories, route registration and the listener. A failed application cleanup in production
 now logs `api.failed` with `code: "cleanupFailed"` and `phase: "applicationCleanup"` instead
 of `services.cleanup_failed`. It logs one event per failed callback instead of one event
-with `failureCount`. Request cleanup failures still log `services.cleanup_failed`, and
-during shutdown also `api.failed` with `phase: "requestCleanup"`, so count only one of the
-two. `api.failed` has a code and phase, and sometimes a file or reason, instead of `error`,
+with `failureCount`. Request cleanup failures still log `services.cleanup_failed`, once their
+callbacks settle, and during shutdown also `api.failed` with `phase: "requestCleanup"` for
+each failed callback. Use `api.failed` or the shutdown report for shutdown totals.
+`api.failed` has a code and phase, and sometimes a file or reason, instead of `error`,
 `host` and `port`. `routa dev` still prints errors from configuration, modules, factories
-and registration. The Run and Start guide shows how to reproduce these errors in the failing
-environment.
+and registration. The Run and Start guide shows how to reproduce these errors, including
+listener errors, in the failing environment.
 
 Production now imports configuration before route modules. Development still loads
 routes first. Import environment setup directly where module-level values need it.

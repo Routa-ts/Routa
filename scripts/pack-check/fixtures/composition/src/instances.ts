@@ -24,7 +24,7 @@ await held.first.entered.wait;
 const kept = fetch(`${secondUrl}?hold=second`);
 await held.second.entered.wait;
 
-// Neither a lost connection nor an expired budget releases services a handler still uses.
+// After the client gives up, an expired budget still keeps the services its handler uses.
 client.abort();
 await assert.rejects(lost, { name: "AbortError" });
 const report = await first.shutdown();

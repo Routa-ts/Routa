@@ -29,35 +29,35 @@ Runtime configuration is executable and typed in `src/routa.ts`:
 
 ## Feature map
 
-| Public feature                                                          | Concrete example                                                                                     |
-| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Typed route contracts and validated results                             | Every file in `src/routes`; `GET /showcase/:itemId` has route-owned `success` and `notFound` results |
-| GET, POST, PUT, PATCH, DELETE, HEAD                                     | Application-owned contracts; `src/routes/showcase/$itemId/route.ts` adds PUT and explicit HEAD       |
-| Automatic OPTIONS and derived `Allow`                                   | `OPTIONS /showcase/:itemId` advertises GET, HEAD, OPTIONS, and PUT                                   |
-| 200, 201, 204, 400, 401, 403, 404, 405, 406, 415                        | Runnable requests below                                                                              |
-| Params, query, headers, cookies, JSON body                              | Project, session, audit, and showcase routes                                                         |
-| Zod parsing and coercion                                                | `verbose` uses `z.stringbool()`; scaffold query parameters generate boolean/number coercion          |
-| Group, segment, route, and method middleware                            | `(private)`, `admin`, tenant, and project contracts                                                  |
-| Generated request identity and correlation                              | `x-request-id` on every response, `correlation: true` in `src/routa.ts`, and `pnpm auth:exercise`    |
-| Middleware `requires`, `provides`, typed rejects, security, permissions | `src/middleware` and private route graph                                                             |
-| Authentication: principal union, Bearer, API key, session, custom       | `src/routa.ts`, `src/identities.ts`, `GET /whoami`, and `pnpm auth:exercise`                         |
-| Inherited, nested, and method-level `requireAuth`                       | `(private)/middleware.ts`, `(private)/tenants/$tenantId/middleware.ts`, `admin/reports.ts`           |
-| Typed application services                                              | `src/services.ts` declares `AppServices`; project routes call `ctx.services.projects`                |
-| Route-file and method services                                          | The projects route file builds `tenantProjects` per request; its `POST` adds `audit` with cleanup    |
-| Middleware service requirements                                         | `withProjectList` in `src/middleware/projects.ts` requires `tenantProjects` on the projects `GET`    |
-| Generated test application                                              | `.routa/testing.gen.ts` exports `createTestApp` and a `ServicesFactory` type per services scope      |
-| Response cookies set and cleared through `createCookie` handles         | `src/cookies.ts`; `POST` and `DELETE /auth/session`                                                  |
-| Bodyless outcomes                                                       | `DELETE /auth/session`, project `DELETE`, and showcase `HEAD` return `204` with no body              |
-| `Fields()` and `Sort()` query helpers                                   | `GET /tenants/:tenantId/projects`                                                                    |
-| Directory, flat, dynamic-flat, group, and dynamic-segment routing       | `status/route.ts`, `legacy.ts`, `legacy.$id.ts`, `(private)`, `$tenantId`                            |
-| Local and absolute-URL deprecation replacements                         | `/legacy` points to `/status`; `/legacy/:id` points to a reserved `.invalid` external URL            |
-| Host, port, env overrides, disabled logger, Pino sink                   | `src/routa.ts`, `src/logger.ts`, and start commands above                                            |
-| Cancellable work during shutdown                                        | `GET /admin/reports` passes `ctx.signal` to a timer standing in for a slow query                     |
-| Complete typed logger in route context and a shared imported logger     | `POST /logger-showcase`, `pnpm logger:exercise`, and the project catalog in `src/services.ts`        |
-| OpenAPI drift and breaking-change baseline                              | `.routa/openapi-baseline.json` and scripts below                                                     |
-| Safe scaffold preview/update with manifest ownership                    | `scaffold/openapi.yaml` and `scaffold/.routa/manifest.json`                                          |
-| Scaffolded formats, nullable values, maps, unions, const                | `scaffold/src/routes/catalog/items/$itemId/schemas.ts`                                               |
-| CLI validation, generation, build, route reference                      | `check`, `generate`, `build`, `routes`, and `routes:json` scripts                                    |
+| Public feature                                                          | Concrete example                                                                                           |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Typed route contracts and validated results                             | Every file in `src/routes`; `GET /showcase/:itemId` has route-owned `success` and `notFound` results       |
+| GET, POST, PUT, PATCH, DELETE, HEAD                                     | Application-owned contracts; `src/routes/showcase/$itemId/route.ts` adds PUT and explicit HEAD             |
+| Automatic OPTIONS and derived `Allow`                                   | `OPTIONS /showcase/:itemId` advertises GET, HEAD, OPTIONS, and PUT                                         |
+| 200, 201, 204, 400, 401, 403, 404, 405, 406, 415                        | Runnable requests below                                                                                    |
+| Params, query, headers, cookies, JSON body                              | Project, session, audit, and showcase routes                                                               |
+| Zod parsing and coercion                                                | `verbose` uses `z.stringbool()`; scaffold query parameters generate boolean/number coercion                |
+| Group, segment, route, and method middleware                            | `(private)`, `admin`, tenant, and project contracts                                                        |
+| Generated request identity and correlation                              | `x-request-id` on every response, `correlation: true` in `src/routa.ts`, and `pnpm auth:exercise`          |
+| Middleware `requires`, `provides`, typed rejects, security, permissions | `src/middleware` and private route graph                                                                   |
+| Authentication: principal union, Bearer, API key, session, custom       | `src/routa.ts`, `src/identities.ts`, `GET /whoami`, and `pnpm auth:exercise`                               |
+| Inherited, nested, and method-level `requireAuth`                       | `(private)/middleware.ts`, `(private)/tenants/$tenantId/middleware.ts`, `admin/reports.ts`                 |
+| Typed application services                                              | `src/services.ts` declares `AppServices`; project routes call `ctx.services.projects`                      |
+| Route-file and method services                                          | The projects route file builds `tenantProjects` per request; its `POST` adds `audit` with cleanup          |
+| Middleware service requirements                                         | `withProjectList` in `src/middleware/projects.ts` requires `tenantProjects` on the projects `GET`          |
+| Generated test application                                              | `.routa/testing.gen.ts` exports `createTestApp` and a `ServicesFactory` type per services scope            |
+| Response cookies set and cleared through `createCookie` handles         | `src/cookies.ts`; `POST` and `DELETE /auth/session`                                                        |
+| Bodyless outcomes                                                       | `DELETE /auth/session`, project `DELETE`, and showcase `HEAD` return `204` with no body                    |
+| `Fields()` and `Sort()` query helpers                                   | `GET /tenants/:tenantId/projects`                                                                          |
+| Directory, flat, dynamic-flat, group, and dynamic-segment routing       | `status/route.ts`, `legacy.ts`, `legacy.$id.ts`, `(private)`, `$tenantId`                                  |
+| Local and absolute-URL deprecation replacements                         | `/legacy` points to `/status`; `/legacy/:id` points to a reserved `.invalid` external URL                  |
+| Host, port, env overrides, disabled logger, Pino sink                   | `src/routa.ts`, `src/logger.ts`, and start commands above                                                  |
+| Cancellable work                                                        | `GET /admin/reports` forwards `ctx.signal`; a `startServer` executable cancels it at the shutdown deadline |
+| Complete typed logger in route context and a shared imported logger     | `POST /logger-showcase`, `pnpm logger:exercise`, and the project catalog in `src/services.ts`              |
+| OpenAPI drift and breaking-change baseline                              | `.routa/openapi-baseline.json` and scripts below                                                           |
+| Safe scaffold preview/update with manifest ownership                    | `scaffold/openapi.yaml` and `scaffold/.routa/manifest.json`                                                |
+| Scaffolded formats, nullable values, maps, unions, const                | `scaffold/src/routes/catalog/items/$itemId/schemas.ts`                                                     |
+| CLI validation, generation, build, route reference                      | `check`, `generate`, `build`, `routes`, and `routes:json` scripts                                          |
 
 ## Route layout
 

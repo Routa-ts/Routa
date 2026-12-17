@@ -147,7 +147,9 @@ try {
 ```
 
 With the starter's status route, this prints `stopped running 200` before it stops the
-second instance. The example copies `config`, which reads its values immediately.
+second instance. Spreading `config` reads any getters in it at that moment. Each instance
+runs the environment loader and the application factories itself, so share an expensive
+client through an ordinary module import instead.
 
 ## `RequestCancellationError`
 
