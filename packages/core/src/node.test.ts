@@ -6,7 +6,7 @@ import { z } from "zod";
 import { connect, type Socket, type Server } from "node:net";
 import { once } from "node:events";
 import * as diagnostics from "node:diagnostics_channel";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { createApplication } from "./hono.js";
 import { startServer } from "./node.js";
 
@@ -112,6 +112,30 @@ it("cancels but retains ignored work beyond connection closure", async () => {
 	} finally {
 		release.resolve();
 		await server.shutdown();
+		await server.closed;
+	}
+});
+
+it.each([{}, { lifecycle: {} }])("expires after 30 seconds by default with %j", async (config) => {
+	const loading = Promise.withResolvers<void>();
+	const env = Promise.withResolvers<object>();
+	const loader = () => {
+		loading.resolve();
+		return env.promise;
+	};
+	const server = startServer(project({ ...config, env: loader }));
+	await loading.promise;
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		let outcome: string | undefined;
+		void server.shutdown().then((report) => (outcome = report.outcome));
+		await vi.advanceTimersByTimeAsync(29_999);
+		expect(outcome).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(outcome).toBe("deadlineExceeded");
+	} finally {
+		vi.useRealTimers();
+		env.resolve({});
 		await server.closed;
 	}
 });

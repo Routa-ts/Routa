@@ -12,4 +12,4 @@ export function gate() {
 }
 
 export const entered = gate();
-export const release = gate();
+export const unblock = gate();

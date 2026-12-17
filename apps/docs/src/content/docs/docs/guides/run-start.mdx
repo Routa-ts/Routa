@@ -123,19 +123,21 @@ process.exit(0);
 
 `routa start` reports a failed service factory as `startupFailed` and omits the thrown
 error, whose message may hold a credential. `routa dev` prints that error. To record the
-cause in production, log the fields you know are safe, then rethrow. This example uses a
-`connectUsers` function and a `defineAppServices` helper
-[declared for your services](/docs/concepts/services/).
+cause in production, log the fields you know are safe, then rethrow. This example uses the
+contract and store from [Services](/docs/concepts/services/).
 
 ```ts title="src/routa.ts"
 import { createRouta } from "@routa-ts/core";
 import { defineAppServices } from "./services.js";
-import { connectUsers } from "./users.js";
+import { connectUserStore } from "./users.js";
 
 export default createRouta({
-	services: defineAppServices(async ({ logger }) => {
+	services: defineAppServices(async ({ logger, onCleanup }) => {
+		const clock = { now: () => new Date() };
 		try {
-			return { users: await connectUsers() };
+			const users = await connectUserStore(process.env.DATABASE_URL);
+			onCleanup(() => users.close());
+			return { clock, users };
 		} catch (error) {
 			// The message may hold the connection string. The code does not.
 			const { code } = error as NodeJS.ErrnoException;
@@ -146,26 +148,29 @@ export default createRouta({
 });
 ```
 
-Your event precedes the terminal diagnostic, and the process exits 1:
+The default logger writes errors to stderr, so your event comes before Routa's own and the
+[terminal diagnostic](/docs/reference/cli/#routa-start). The process exits 1:
 
 ```txt
 {"timestamp":"2026-01-01T00:00:00.000Z","level":"error","event":"users.connect_failed","message":"The user store is unavailable.","data":{"code":"ECONNREFUSED"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","level":"error","event":"api.failed","message":"Routa lifecycle failure.","data":{"code":"startupFailed","phase":"initialization"}}
+{"code":"startupFailed","phase":"initialization","outcome":"completed","failureCount":1,"pending":{"initialization":0,"requestExecution":0,"transmissions":0,"requestCleanup":0,"applicationCleanup":0},"hint":"Check application service initialization and route registration. Run routa dev locally for details."}
 ```
 
-Rethrow so startup stops. Routa then releases the resources the factory already registered
-with `onCleanup`.
+Rethrow so startup stops. Routa then runs the cleanup the factory already registered. With
+`logger: false` your event does not print either, so write the cause to stderr yourself.
 
 ## Troubleshooting
 
-| Problem                                                                                 | Fix                                                                                                                                                                                                                          |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                                                                                                                                   |
-| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                                    |
-| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                          |
-| `projectValidationFailed`                                                               | For a `ROUTA_*` reason, run `routa check` to see every diagnostic. For a system code such as `EACCES`, check permissions on the reported file. Reinstall dependencies on the target platform when the hint names TypeScript. |
-| `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally for the error, or [log its cause](#startup-failures).                                                                                                |
-| `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                                                                                                                                    |
-| `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.                                                                                                                    |
+| Problem                                                                                 | Fix                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                                                                                                                                                               |
+| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                                                                |
+| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                                                      |
+| `projectValidationFailed`                                                               | For a `ROUTA_*` reason, run `routa check` to see every diagnostic. For a system code such as `EACCES`, check permissions on the reported file. When the hint names TypeScript, reinstall dependencies on the target platform and check available memory. |
+| `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally for the error, or [log its cause](#startup-failures).                                                                                                                            |
+| `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                                                                                                                                                                |
+| `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.                                                                                                                                                |
 
 <Aside type="caution" title="v0 status">
 	Development supervision and the built `start` runtime are implemented in v0. `routa

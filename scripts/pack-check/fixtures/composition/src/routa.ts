@@ -24,7 +24,11 @@ export default createRouta({
 	services: defineAppServices(({ env, onCleanup }) => {
 		const label = `${env.region}-${++instances}`;
 		trace.push(`open ${label}`);
-		onCleanup(() => void trace.push(`close ${label}`));
+		onCleanup(() => {
+			trace.push(`close ${label}`);
+			// Only the second instance of a process fails, so routa start still stops cleanly.
+			if (label === "live-2") throw new Error("private cleanup");
+		});
 		return { label };
 	}),
 });

@@ -1,6 +1,6 @@
 import { createRoute, createRouteRoot, defineServices } from "@routa-ts/core";
 import { z } from "zod";
-import { entered, release, trace } from "../../probe.js";
+import { entered, trace, unblock } from "../../probe.js";
 
 export interface WorkServices {
 	value: string;
@@ -15,16 +15,16 @@ export default createRouteRoot("/work")({
 		return { value };
 	}),
 	get: createRoute({
+		input: { query: z.object({ hold: z.stringbool().default(false) }) },
 		responses: { success: { status: 200, schema: z.object({ value: z.string() }) } },
-		run: async ({ ctx }) => {
-			const { value } = ctx.services;
-			if (value === "live-1") {
+		run: async ({ ctx, input }) => {
+			if (input.query.hold) {
 				entered.open();
 				// Ignores cancellation, so the instance must keep its services past the deadline.
-				await release.wait;
+				await unblock.wait;
 				trace.push(`aborted ${ctx.signal.aborted}`);
 			}
-			return { type: "success", data: { value } };
+			return { type: "success", data: { value: ctx.services.value } };
 		},
 	}),
 	post: createRoute({

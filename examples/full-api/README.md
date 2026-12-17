@@ -52,6 +52,7 @@ Runtime configuration is executable and typed in `src/routa.ts`:
 | Directory, flat, dynamic-flat, group, and dynamic-segment routing       | `status/route.ts`, `legacy.ts`, `legacy.$id.ts`, `(private)`, `$tenantId`                            |
 | Local and absolute-URL deprecation replacements                         | `/legacy` points to `/status`; `/legacy/:id` points to a reserved `.invalid` external URL            |
 | Host, port, env overrides, disabled logger, Pino sink                   | `src/routa.ts`, `src/logger.ts`, and start commands above                                            |
+| Cancellable work during shutdown                                        | `GET /admin/reports` passes `ctx.signal` to its query                                                |
 | Complete typed logger in route context and a shared imported logger     | `POST /logger-showcase`, `pnpm logger:exercise`, and the project catalog in `src/services.ts`        |
 | OpenAPI drift and breaking-change baseline                              | `.routa/openapi-baseline.json` and scripts below                                                     |
 | Safe scaffold preview/update with manifest ownership                    | `scaffold/openapi.yaml` and `scaffold/.routa/manifest.json`                                          |

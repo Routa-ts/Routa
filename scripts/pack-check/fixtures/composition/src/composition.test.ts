@@ -1,6 +1,9 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createTestApp } from "../.routa/testing.gen.js";
 import { gate, trace } from "./probe.js";
+import config from "./routa.js";
+
+afterEach(() => void vi.useRealTimers());
 
 it("replaces the environment and every factory, then drains without a deadline", async () => {
 	const entered = gate();
@@ -30,10 +33,16 @@ it("replaces the environment and every factory, then drains without a deadline",
 
 	const request = app.request("/work");
 	await entered.wait;
+	vi.useFakeTimers();
 	const disposal = app.dispose();
+	let disposed = false;
+	disposal.catch(() => void (disposed = true));
 	expect(app.dispose()).toBe(disposal);
 	await expect(app.request("/work")).rejects.toThrow(/disposed/);
-	// The production loader and factories never ran, and disposal still waits for the request.
+	// The production budget passes many times over, and disposal still waits for the request.
+	await vi.advanceTimersByTimeAsync(10 * config.lifecycle.shutdownTimeoutMs);
+	expect(disposed).toBe(false);
+	// The production loader and factories never ran.
 	expect(trace).toEqual([]);
 
 	cleanup.open();

@@ -157,8 +157,27 @@ cookies, so return the object when an outcome sets one. See
 ## Handler Context
 
 Every handler receives a request-scoped `ctx.signal`. Pass it to operations that
-support cancellation, such as `fetch`. When the shutdown deadline expires,
-[`startServer`](/docs/reference/core/#startserver) aborts the signal for pending
+support cancellation, such as `fetch`:
+
+```ts title="src/routes/quote/route.ts"
+import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+const Quote = z.object({ price: z.number() });
+
+export default createRouteRoot("/quote")({
+	get: createRoute({
+		responses: { success: { status: 200, schema: Quote } },
+		run: async ({ ctx, response }) => {
+			const upstream = await fetch("https://quotes.example.com/latest", { signal: ctx.signal });
+			return response.success(Quote.parse(await upstream.json()));
+		},
+	}),
+});
+```
+
+When the [shutdown deadline](/docs/reference/configuration/#lifecycle) expires, `routa start`
+and [`startServer`](/docs/reference/core/#startserver) abort the signal for pending
 requests. A handler that ignores the signal can keep running.
 
 Every handler receives `ctx.logger`, the request logger of the configured

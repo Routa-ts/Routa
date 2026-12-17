@@ -206,7 +206,15 @@ const composed = runProgram(compositionDir, "dist/src/instances.js");
 if (!composed.trim().endsWith("close live-2"))
 	throw new Error(`Early process exit in the composed consumer: ${composed}`);
 const compositionServer = await startServer(compositionDir);
-await compositionServer.stop();
+try {
+	const work = await fetch(`http://127.0.0.1:${compositionServer.port}/work`, {
+		signal: compositionServer.signal,
+	});
+	const body = await work.text();
+	if (body !== '{"value":"live-1"}') throw new Error(`Composed consumer served ${body}.`);
+} finally {
+	await compositionServer.stop();
+}
 process.stdout.write(`Packed composed consumer passed: ${composed}`);
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
@@ -390,8 +398,8 @@ function scaffoldConsumer(name, flags) {
  *
  * Returns the port; a signal that aborts 30 seconds after the start, the one deadline for
  * readiness and for every request and log wait a check makes; `output()`, what the server has
- * written so far; and `stop()`, which resolves once the server has exited and both of its output
- * streams have ended, and rejects if that takes longer than its bounded waits.
+ * written so far; and `stop()`, which resolves once the server has exited with 0 and both of its
+ * output streams have ended. It rejects on any other exit, or past its bounded waits.
  */
 async function startServer(cwd, env = {}) {
 	const port = await freePort();
