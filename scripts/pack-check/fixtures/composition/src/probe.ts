@@ -11,5 +11,8 @@ export function gate() {
 	return { open, wait };
 }
 
-export const entered = gate();
-export const unblock = gate();
+/** One held request per instance. */
+export const held = {
+	first: { entered: gate(), unblock: gate() },
+	second: { entered: gate(), unblock: gate() },
+};

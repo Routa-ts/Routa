@@ -1,7 +1,7 @@
 import { strict as assert } from "node:assert";
 import { startServer } from "@routa-ts/core/node";
 import { app } from "../.routa/app.gen.js";
-import { entered, events, reported, trace, unblock } from "./probe.js";
+import { events, held, reported, trace } from "./probe.js";
 import { logger } from "./routa.js";
 
 // Importing the definition runs neither the loader nor a factory.
@@ -17,25 +17,32 @@ const second = startServer(app);
 const secondUrl = `http://127.0.0.1:${(await second.started).port}/work`;
 assert.deepEqual(trace, ["environment", "open live-1", "environment", "open live-2"]);
 
-// Neither a lost connection nor an expired budget releases services a handler still uses.
+// Each instance holds one request.
 const client = new AbortController();
-const request = fetch(`${firstUrl}?hold=true`, { signal: client.signal });
-await entered.wait;
+const lost = fetch(`${firstUrl}?hold=first`, { signal: client.signal });
+await held.first.entered.wait;
+const kept = fetch(`${secondUrl}?hold=second`);
+await held.second.entered.wait;
+
+// Neither a lost connection nor an expired budget releases services a handler still uses.
 client.abort();
-await assert.rejects(request, { name: "AbortError" });
+await assert.rejects(lost, { name: "AbortError" });
 const report = await first.shutdown();
 assert.equal(report.outcome, "deadlineExceeded");
 assert.equal(report.pending.requestExecution, 1);
 assert.equal(first.state, "stopping");
-assert.equal(trace.at(-1), "request live-1");
+assert.deepEqual(trace.slice(-2), ["request live-1", "request live-2"]);
 
-// The other instance keeps serving.
+// The other instance keeps its held request uncancelled and serves new ones.
 assert.equal(second.state, "running");
 assert.deepEqual(await (await fetch(secondUrl)).json(), { value: "live-2" });
-assert.deepEqual(trace.slice(-2), ["request live-2", "release live-2"]);
-unblock.open();
+held.second.unblock.open();
+assert.deepEqual(await (await kept).json(), { value: "live-2" });
+assert.deepEqual(trace.slice(-2), ["second aborted false", "release live-2"]);
+
+held.first.unblock.open();
 assert.equal((await first.closed).pending.requestExecution, 0);
-assert.deepEqual(trace.slice(-3), ["aborted true", "release live-1", "close live-1"]);
+assert.deepEqual(trace.slice(-3), ["first aborted true", "release live-1", "close live-1"]);
 assert.deepEqual(reported, []);
 
 // A failing request is reported once and leaves its instance running.

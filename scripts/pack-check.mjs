@@ -440,13 +440,13 @@ async function startServer(cwd, env = {}) {
 	let stopping;
 	const stop = () => {
 		stopping ??= (async () => {
-			child.kill("SIGTERM");
+			const running = child.kill("SIGTERM");
 
 			if (await closedWithin(10_000)) {
 				// Every consumer drains within its budget, so anything but 0 is a failed shutdown.
 				if (child.exitCode !== 0)
 					throw new Error(
-						`routa start ended with ${child.exitCode ?? child.signalCode} after SIGTERM.\n${output()}`,
+						`routa start ended with ${child.exitCode ?? child.signalCode} ${running ? "after" : "before"} SIGTERM.\n${output()}`,
 					);
 				return;
 			}

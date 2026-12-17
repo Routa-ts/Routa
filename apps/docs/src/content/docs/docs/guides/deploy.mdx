@@ -106,12 +106,13 @@ Environment variables win over `src/routa.ts`, which wins over Routa's defaults:
 
 ## Troubleshooting
 
-| Problem                                                        | Fix                                                                                                                                                       |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Health checks fail although the container is running           | The server bound to `127.0.0.1`. Set `HOST=0.0.0.0`.                                                                                                      |
-| `Missing compiled runtime output for … Run routa build first.` | `dist/` was not copied into the runtime stage, or the build stage was skipped.                                                                            |
-| `Compiled runtime output for … is stale.`                      | Source files were copied after the build. Copy `src/` and `dist/` from the same stage.                                                                    |
-| `ROUTA_PROJECT_REQUIRED` at startup                            | `package.json`, `tsconfig.json`, `src/` or `src/routa.ts` is missing from the image. Compare it with [the files it needs](#what-the-runtime-image-needs). |
+| Problem                                                        | Fix                                                                                                                                                                    |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Health checks fail although the container is running           | The server bound to `127.0.0.1`. Set `HOST=0.0.0.0`.                                                                                                                   |
+| `Missing compiled runtime output for … Run routa build first.` | `dist/` was not copied into the runtime stage, or the build stage was skipped.                                                                                         |
+| `Compiled runtime output for … is stale.`                      | Source files were copied after the build. Copy `src/` and `dist/` from the same stage.                                                                                 |
+| `ROUTA_PROJECT_REQUIRED` at startup                            | `package.json`, `tsconfig.json`, `src/` or `src/routa.ts` is missing from the image. Compare it with [the files it needs](#what-the-runtime-image-needs).              |
+| `moduleLoadFailed` at startup                                  | A package is missing from the production install, or a module needs a variable the image does not set. [Find the cause](/docs/guides/run-start/#module-load-failures). |
 
 <Aside type="caution" title="v0 status">
 	Production builds and `routa start` are implemented in v0 for Node.js deployments.

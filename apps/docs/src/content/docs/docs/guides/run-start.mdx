@@ -121,10 +121,33 @@ process.exit(0);
 
 ## Startup Failures
 
-`routa start` reports a failed service factory as `startupFailed` and omits the thrown
-error, whose message may hold a credential. `routa dev` prints that error. To record the
-cause in production, log the fields you know are safe, then rethrow. This example uses the
-contract and store from [Services](/docs/concepts/services/).
+`routa start` omits the error when a module fails to load or a service factory throws,
+because its message may hold a credential. `routa dev` prints both. Some causes exist only
+in production, such as an unset variable or a package left out of the install. Find those
+where they happen.
+
+### Module Load Failures
+
+`moduleLoadFailed` names the route or middleware file Routa was importing. The error can
+come from anything that file imports. In the failing environment, load the compiled file
+with Node after your configuration, the order `routa start` uses:
+
+```sh
+node --import ./dist/src/routa.js dist/src/routes/users/route.js
+```
+
+```txt
+Error: DATABASE_URL is not set
+```
+
+When the diagnostic has no `file`, run `node dist/src/routa.js` first, then your route
+files. Node does not redact this output, so keep it out of shared logs.
+
+### Service Factory Failures
+
+A failed factory reports `startupFailed`. To record the cause, log the fields you know are
+safe, then rethrow. This example uses the contract from
+[Services](/docs/concepts/services/) and a `connectUserStore` function you supply.
 
 ```ts title="src/routa.ts"
 import { createRouta } from "@routa-ts/core";
@@ -157,7 +180,7 @@ The default logger writes errors to stderr, so your event comes before Routa's o
 {"code":"startupFailed","phase":"initialization","outcome":"completed","failureCount":1,"pending":{"initialization":0,"requestExecution":0,"transmissions":0,"requestCleanup":0,"applicationCleanup":0},"hint":"Check application service initialization and route registration. Run routa dev locally for details."}
 ```
 
-Rethrow so startup stops. Routa then runs the cleanup the factory already registered. With
+If an error has no `code`, log a reason you choose. Rethrow so startup stops. Routa then runs the cleanup the factory already registered. With
 `logger: false` your event does not print either, so write the same safe fields to stderr
 yourself.
 
@@ -169,7 +192,8 @@ yourself.
 | `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                                                                |
 | The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                                                      |
 | `projectValidationFailed`                                                               | For a `ROUTA_*` reason, run `routa check` to see every diagnostic. For a system code such as `EACCES`, check permissions on the reported file. When the hint names TypeScript, reinstall dependencies on the target platform and check available memory. |
-| `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally for the error, or [log its cause](#startup-failures).                                                                                                                            |
+| `moduleLoadFailed`                                                                      | A module threw while loading, or a package is missing. [Run the compiled file](#module-load-failures) to see the error.                                                                                                                                  |
+| `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally for the error, or [log its cause](#service-factory-failures).                                                                                                                    |
 | `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                                                                                                                                                                |
 | `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.                                                                                                                                                |
 
