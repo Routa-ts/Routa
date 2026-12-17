@@ -147,7 +147,8 @@ try {
 ```
 
 With the starter's status route, this prints `stopped running 200` before it stops the
-second instance.
+second instance. Copying `config` reads its values at once. A getter that needs the loaded
+environment fails here, so pass such a configuration to `startServer(app)` unchanged.
 
 ## `RequestCancellationError`
 

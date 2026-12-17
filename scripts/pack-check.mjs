@@ -173,12 +173,7 @@ for (const [zodVersion, label] of zodVersions) {
 	copyFixture("session", appDir);
 	run("vp", ["exec", "routa", "build"], appDir);
 	run("vp", ["exec", "routa", "check"], appDir);
-	const server = await startServer(appDir);
-	try {
-		await checkResponseContract(server);
-	} finally {
-		await server.stop();
-	}
+	await whileServing(appDir, {}, checkResponseContract);
 	process.stdout.write(`Packed consumer passed with zod ${zodVersion} (${label}).\n`);
 }
 
@@ -205,16 +200,10 @@ run("vp", ["run", "test"], compositionDir);
 const composed = runProgram(compositionDir, "dist/src/instances.js");
 if (!composed.trim().endsWith("close live-2"))
 	throw new Error(`Early process exit in the composed consumer: ${composed}`);
-const compositionServer = await startServer(compositionDir);
-try {
-	const work = await fetch(`http://127.0.0.1:${compositionServer.port}/work`, {
-		signal: compositionServer.signal,
-	});
-	const body = await work.text();
+await whileServing(compositionDir, {}, async ({ port, signal }) => {
+	const body = await (await fetch(`http://127.0.0.1:${port}/work`, { signal })).text();
 	if (body !== '{"value":"live-1"}') throw new Error(`Composed consumer served ${body}.`);
-} finally {
-	await compositionServer.stop();
-}
+});
 process.stdout.write(`Packed composed consumer passed: ${composed}`);
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
@@ -228,12 +217,7 @@ copyFixture("authenticated", authenticatedDir);
 run("vp", ["exec", "routa", "check"], authenticatedDir);
 run("vp", ["exec", "routa", "build"], authenticatedDir);
 checkAuthenticatedOpenApi(authenticatedDir);
-const authenticatedServer = await startServer(authenticatedDir);
-try {
-	await checkAuthentication(authenticatedServer);
-} finally {
-	await authenticatedServer.stop();
-}
+await whileServing(authenticatedDir, {}, checkAuthentication);
 process.stdout.write("Packed authenticated consumer passed.\n");
 
 // Request identity through the packed packages: identity-bound redacted sink events in a
@@ -270,12 +254,7 @@ for (const [logging, env] of [
 	[true, {}],
 	[false, { SMOKE_LOGGER: "off" }],
 ]) {
-	const identityServer = await startServer(identityDir, env);
-	try {
-		await checkIdentity(identityServer, logging);
-	} finally {
-		await identityServer.stop();
-	}
+	await whileServing(identityDir, env, (server) => checkIdentity(server, logging));
 }
 process.stdout.write("Packed identity consumer passed.\n");
 
@@ -332,17 +311,15 @@ if (
 	throw new Error("Failed loader did not safely stop startup: " + output);
 process.stdout.write("Node startup rejected the loader before listening. No sentinel in output.\n");
 async function checkEnvironment(count) {
-	const server = await startServer(envDir, { ROUTA_SAMPLE_COUNT: String(count) });
-	try {
-		const response = await fetch(`http://127.0.0.1:${server.port}/settings`, {
-			signal: server.signal,
-		});
-		const body = await response.json();
-		if (body.count !== count || body.imported !== count)
-			throw new Error("Wrong provider result: " + JSON.stringify(body));
-	} finally {
-		await server.stop();
-	}
+	const server = await whileServing(
+		envDir,
+		{ ROUTA_SAMPLE_COUNT: String(count) },
+		async ({ port, signal }) => {
+			const body = await (await fetch(`http://127.0.0.1:${port}/settings`, { signal })).json();
+			if (body.count !== count || body.imported !== count)
+				throw new Error("Wrong provider result: " + JSON.stringify(body));
+		},
+	);
 	expectNoLeak(server.output(), secret);
 	process.stdout.write(`Node instance served count ${count} through context and plain import.\n`);
 }
@@ -443,8 +420,9 @@ async function startServer(cwd, env = {}) {
 			const running = child.kill("SIGTERM");
 
 			if (await closedWithin(10_000)) {
-				// Every consumer drains within its budget, so anything but 0 is a failed shutdown.
-				if (child.exitCode !== 0)
+				// Every consumer drains within its budget, so anything but 0 is a failed shutdown. A
+				// server that had already exited never shut down at all.
+				if (!running || child.exitCode !== 0)
 					throw new Error(
 						`routa start ended with ${child.exitCode ?? child.signalCode} ${running ? "after" : "before"} SIGTERM.\n${output()}`,
 					);
@@ -505,6 +483,22 @@ async function startServer(cwd, env = {}) {
 	}
 
 	return { port, signal, output, stop };
+}
+
+/**
+ * Runs `check` against `routa start` in `cwd`, then stops the server and requires a clean exit.
+ * When the check fails, its error stays the reported one, even if stopping fails too.
+ */
+async function whileServing(cwd, env, check) {
+	const server = await startServer(cwd, env);
+	try {
+		await check(server);
+	} catch (error) {
+		await server.stop().catch(() => {});
+		throw error;
+	}
+	await server.stop();
+	return server;
 }
 
 /** Checks the response contract route: header, repeated `Set-Cookie` fields, and an empty body. */

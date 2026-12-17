@@ -150,14 +150,20 @@ does not redact this output, so keep it out of shared logs.
 
 ### Service Factory Failures
 
-A failed factory reports `startupFailed`. To record the cause, log the fields you know are
-safe, then rethrow. This example uses the contract from
-[Services](/docs/concepts/services/) and a `connectUserStore` function you supply.
+A failed factory reports `startupFailed`. To record the cause, log a reason you choose, then
+rethrow. Do not log the error's own fields, because a driver can put a connection string in
+any of them. This example uses the contract from [Services](/docs/concepts/services/) and a
+`connectUserStore` function you supply.
 
 ```ts title="src/routa.ts"
 import { createRouta } from "@routa-ts/core";
 import { defineAppServices } from "./services.js";
 import { connectUserStore } from "./users.js";
+
+const reasons = new Map<unknown, string>([
+	["ECONNREFUSED", "refused"],
+	["ENOTFOUND", "host_not_found"],
+]);
 
 export default createRouta({
 	services: defineAppServices(async ({ logger, onCleanup }) => {
@@ -167,9 +173,9 @@ export default createRouta({
 			onCleanup(() => users.close());
 			return { clock, users };
 		} catch (error) {
-			// The message may hold the connection string. The code does not.
-			const { code } = error as NodeJS.ErrnoException;
-			logger.error("users.connect_failed", "The user store is unavailable.", { code });
+			const code = error instanceof Error && "code" in error ? error.code : undefined;
+			const reason = reasons.get(code) ?? "unknown";
+			logger.error("users.connect_failed", "The user store is unavailable.", { reason });
 			throw error;
 		}
 	}),
@@ -180,14 +186,13 @@ The default logger writes errors to stderr, so your event comes before Routa's o
 [terminal diagnostic](/docs/reference/cli/#routa-start). The process exits 1:
 
 ```txt
-{"timestamp":"2026-01-01T00:00:00.000Z","level":"error","event":"users.connect_failed","message":"The user store is unavailable.","data":{"code":"ECONNREFUSED"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","level":"error","event":"users.connect_failed","message":"The user store is unavailable.","data":{"reason":"refused"}}
 {"timestamp":"2026-01-01T00:00:00.000Z","level":"error","event":"api.failed","message":"Routa lifecycle failure.","data":{"code":"startupFailed","phase":"initialization"}}
 {"code":"startupFailed","phase":"initialization","outcome":"completed","failureCount":1,"pending":{"initialization":0,"requestExecution":0,"transmissions":0,"requestCleanup":0,"applicationCleanup":0},"hint":"Check application service initialization and route registration. Run routa dev locally for details."}
 ```
 
-If an error has no `code`, log a reason you choose. Rethrowing also lets Routa run the
-cleanup the factory already registered. With `logger: false` the event does not print, so
-write the same safe fields to stderr yourself.
+Rethrowing also lets Routa run the cleanup the factory already registered. With
+`logger: false` the event does not print, so write the same reason to stderr yourself.
 
 ## Troubleshooting
 
@@ -199,7 +204,7 @@ write the same safe fields to stderr yourself.
 | `projectValidationFailed`                                                               | For a `ROUTA_*` reason, run `routa check` to see every diagnostic. For a system code such as `EACCES`, check permissions on the reported file. When the hint names TypeScript, reinstall dependencies on the target platform and check available memory. |
 | `moduleLoadFailed`                                                                      | A module threw while loading, or a package is missing. [Run the compiled file](#module-load-failures) to see the error.                                                                                                                                  |
 | `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally for the error, or [log its cause](#service-factory-failures).                                                                                                                    |
-| `projectMismatch`                                                                       | The configuration, a module export or the generated metadata disagree. Run `routa dev` locally for the explanation, then rebuild.                                                                                                                        |
+| `projectMismatch`                                                                       | The configuration, a module export or the generated metadata disagree. Run `routa dev` locally for the explanation, then rebuild. If `src/routa.ts` branches on `ROUTA_MODE`, check its `start` branch.                                                  |
 | `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                                                                                                                                                                |
 | `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.                                                                                                                                                |
 

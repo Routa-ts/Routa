@@ -209,10 +209,13 @@ it("reports startup promptly and counts failures even behind stalled sequential 
 	expect(snapshot.pending.applicationCleanup).toBe(1);
 });
 
-it("releases resources acquired after interruption once without listening", async () => {
+it("releases resources acquired after interruption once without listening", async ({
+	onTestFinished,
+}) => {
 	const factory = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
 	const listen = vi.spyOn(Server.prototype, "listen");
+	onTestFinished(() => listen.mockRestore());
 	let count = 0;
 	const server = startServer(
 		servicesProject(async ({ onCleanup }) => {
@@ -229,7 +232,6 @@ it("releases resources acquired after interruption once without listening", asyn
 	expect(await stop).toMatchObject({ outcome: "completed", failureCount: 0 });
 	expect(count).toBe(1);
 	expect(listen).not.toHaveBeenCalled();
-	listen.mockRestore();
 });
 
 it("tears down after an occupied port without stopping the existing listener", async () => {

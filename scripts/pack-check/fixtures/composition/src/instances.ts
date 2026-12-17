@@ -56,7 +56,10 @@ assert.equal(second.state, "running");
 const final = await second.shutdown();
 assert.equal(final.outcome, "completed");
 assert.deepEqual(final.failures, [{ code: "cleanupFailed", phase: "applicationCleanup" }]);
-assert.ok(events.some(({ event }) => event === "api.failed"));
+assert.deepEqual(
+	events.filter(({ event }) => event === "api.failed").map(({ data }) => data),
+	[{ code: "cleanupFailed", phase: "applicationCleanup" }],
+);
 assert.doesNotMatch(JSON.stringify([events, final]), /private/);
 assert.deepEqual(reported, ["unexpected_failure"]);
 assert.equal(trace.at(-1), "close live-2");
