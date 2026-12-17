@@ -41,7 +41,8 @@ it("replaces the environment and every factory, then drains without a deadline",
 	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 	const disposal = app.dispose();
 	let disposed = false;
-	disposal.catch(() => void (disposed = true));
+	const settled = () => void (disposed = true);
+	disposal.then(settled, settled);
 	expect(app.dispose()).toBe(disposal);
 	await expect(app.request("/work")).rejects.toThrow(/disposed/);
 	// The production budget passes many times over, and disposal still waits for the request.
@@ -58,4 +59,5 @@ it("replaces the environment and every factory, then drains without a deadline",
 	expect(app.dispose()).toBe(disposal);
 	expect(trace).toEqual(["request", "application"]);
 	expect(signalHandlers()).toEqual(originalHandlers);
+	expect(signal?.aborted).toBe(false);
 });

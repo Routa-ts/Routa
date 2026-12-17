@@ -20,7 +20,7 @@ export default route({
 			},
 		},
 		run: async ({ ctx }) => {
-			// Stands in for a slow query. A startServer executable cancels it at the shutdown deadline.
+			// Stands in for a slow query. Routa cancels it at the shutdown deadline.
 			await delay(25, undefined, { signal: ctx.signal });
 
 			return {

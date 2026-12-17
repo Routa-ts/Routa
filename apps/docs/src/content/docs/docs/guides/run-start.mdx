@@ -126,18 +126,29 @@ message may hold a credential. `routa dev` prints errors from configuration, mod
 service factories and route registration. Some causes exist only in production, such as
 an unset variable or a package left out of the install.
 
-To see such an error, build the application the way `routa start` does, without listening.
-Run this from the project root in the failing environment, for example inside the container:
+To see such an error, build the application the way `routa start` does, then try to listen
+on the address it would use. Run this from the project root in the failing environment, for
+example inside the container:
 
 ```sh
 ROUTA_MODE=start node --input-type=module -e '
+import { createServer } from "node:net";
 import { createProjectApplication } from "@routa-ts/core/hono";
 import { app } from "./dist/.routa/app.gen.js";
 
 const load = (file) => app.modules[file]();
-const { application } = await createProjectApplication(load, { runtimeMode: "start" });
-await application.dispose();
-console.log("Startup succeeded.");
+const { application, config } = await createProjectApplication(load, { runtimeMode: "start" });
+try {
+	// routa start reads these after initialization, environment variables first.
+	const host = process.env.HOST ?? config.host ?? "127.0.0.1";
+	const port = Number(process.env.PORT ?? config.port ?? 3000);
+	const server = createServer();
+	await new Promise((resolve, reject) => server.once("error", reject).listen(port, host, resolve));
+	server.close();
+	console.log(`Startup succeeded. Routa can listen on ${host}:${port}.`);
+} finally {
+	await application.dispose();
+}
 '
 ```
 
@@ -151,40 +162,24 @@ Error: DATABASE_URL is not set
 …
 ```
 
-It loads your configuration and modules, then runs your environment loader and service
-factories and releases what they registered. Node prints the error without redaction, so
-keep the output out of shared logs. Leave out `ROUTA_MODE` for a custom executable that
-does not set it. Routa omits an [environment loader](/docs/reference/configuration/#env)
-error even here.
-
-### Listener Failures
-
-The script above does not listen. For `listenerFailed`, try the address `routa start` binds,
-with the same `HOST` and `PORT`. Replace the defaults if `src/routa.ts` sets `host` or `port`:
-
-```sh
-node -e '
-const server = require("node:net").createServer();
-server.on("error", (error) => {
-	console.error(error.message);
-	process.exitCode = 1;
-});
-server.listen(Number(process.env.PORT ?? 3000), process.env.HOST ?? "127.0.0.1", () => {
-	console.log("Routa can listen on this address.");
-	server.close();
-});
-'
-```
-
-```txt
-listen EINVAL: invalid argument 224.0.0.1:3000
-```
+It loads your configuration and modules, runs your environment loader and service
+factories, reads `host` and `port` as `routa start` does, and releases what the factories
+registered. A listener problem prints Node's error, such as
+`Error: listen EINVAL: invalid argument 224.0.0.1:3000`. Node prints every error without
+redaction, so keep the output out of shared logs. Leave out `ROUTA_MODE` for a custom
+executable that does not set it. Routa omits an
+[environment loader](/docs/reference/configuration/#env) error even here. Run it with the same environment as `routa start`, including any secrets your entrypoint
+injects. If a failed factory registered a cleanup callback that never settles, Node exits
+with `Warning: Detected unsettled top-level await` instead of printing the error, so log the
+cause in the factory. A handle a factory opens without `onCleanup`, such as a timer, can
+keep the script running after it prints its result.
 
 ### Log a Cause in Production
 
 To record a cause in your production logs, log a reason you choose, then rethrow. Do not
 log the error's own fields, because a driver can put a connection string in any of them.
-The same pattern works in an environment loader. This example uses the contract from
+An environment loader receives no logger, so log from it with a logger you create with
+[`createLogger`](/docs/reference/core/#createlogger) and import, or with `console.error`. This example uses the contract from
 [Services](/docs/concepts/services/) and a `connectUserStore` function you supply.
 
 ```ts title="src/routa.ts"
@@ -237,9 +232,10 @@ Rethrowing also lets Routa run the cleanup the factory already registered. With
 | The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                                                      |
 | `projectValidationFailed`                                                               | For a `ROUTA_*` reason, run `routa check` to see every diagnostic. For a system code such as `EACCES`, check permissions on the reported file. When the hint names TypeScript, reinstall dependencies on the target platform and check available memory. |
 | `moduleLoadFailed`                                                                      | A module threw while loading, or a package is missing. [Reproduce it](#startup-failures) in the failing environment.                                                                                                                                     |
-| `listenerFailed`                                                                        | Routa could not listen on the address. [Try the address](#listener-failures) to see why.                                                                                                                                                                 |
+| `listenerFailed` or `hostNotFound`                                                      | Routa could not listen on the address. [Reproduce it](#startup-failures) to see why.                                                                                                                                                                     |
 | `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally, or [reproduce it](#startup-failures) where it fails.                                                                                                                            |
-| `projectMismatch`                                                                       | The configuration, a module export or the generated metadata disagree. Run `routa dev` locally, or [reproduce it](#startup-failures) where it fails.                                                                                                     |
+| `ROUTA_ENV_LOAD_FAILED`                                                                 | The environment loader threw. Routa omits its error in every mode, so [log a reason](#log-a-cause-in-production) in the loader.                                                                                                                          |
+| `projectMismatch`                                                                       | The configuration is invalid, or it, a module export or the generated metadata disagree. Run `routa dev` locally, or [reproduce it](#startup-failures) where it fails.                                                                                   |
 | `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                                                                                                                                                                |
 | `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.                                                                                                                                                |
 | Another code in the terminal diagnostic                                                 | See the [lifecycle failure codes](/docs/reference/core/#startserver).                                                                                                                                                                                    |
