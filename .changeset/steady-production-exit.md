@@ -22,14 +22,17 @@ credentials. This covers configuration and module imports, project mismatches, s
 factories, route registration and the listener. A failed application cleanup in production
 now logs `api.failed` with `code: "cleanupFailed"` and `phase: "applicationCleanup"` instead
 of `services.cleanup_failed`. It logs one event per failed callback instead of one event
-with `failureCount`. Request cleanup failures still log `services.cleanup_failed`, once
-their callbacks settle, and during shutdown also `api.failed` with `phase: "requestCleanup"`
-for each failed callback. For a cleanup alert, count `api.failed` events with code
-`cleanupFailed` by phase, or read `failureCounts` from the shutdown report. The terminal
-diagnostic's `failureCount` covers every lifecycle failure. `api.failed` has a code and
-phase, and sometimes a file or reason, instead of `error`, `host` and `port`. `routa dev`
-still prints errors from configuration, modules, factories and registration. The Run and
-Start guide shows how to reproduce these errors in the failing environment.
+with `failureCount`. Request cleanup failures still log `services.cleanup_failed` once their
+callbacks settle, so keep request cleanup alerts on that event. During shutdown each failed
+request callback also logs `api.failed` with phase `requestCleanup`. For an application
+cleanup alert, count `api.failed` events with code `cleanupFailed` and phase
+`applicationCleanup`. The shutdown report's `failureCounts` and the terminal diagnostic's
+`failureCount` count lifecycle failures only, which include request cleanup failures during
+shutdown but not earlier ones. `api.failed` has a code and phase, and sometimes a file or
+reason, instead of `error`, `host` and `port`. The plain-text `Port … is already in use`,
+`ROUTA_ENV_LOAD_FAILED` and `ROUTA_ENV_INVALID_RESULT` lines are now JSON diagnostics.
+`routa dev` still prints errors from configuration, modules, factories and registration. The
+Run and Start guide shows how to reproduce these errors in the failing environment.
 
 Production now imports configuration before route modules. Development still loads
 routes first. Import environment setup directly where module-level values need it.

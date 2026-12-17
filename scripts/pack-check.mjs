@@ -6,7 +6,7 @@ import { once } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expectNoLeak } from "../packages/contract-rules/src/testing.ts";
 
@@ -209,11 +209,13 @@ process.stdout.write(`Packed composed consumer passed: ${composed}`);
 // The Run and Start guide's startup check copies how routa start builds and binds the
 // application. Run it as documented on the address routa start fails on, and on a free one.
 const startupCheck = documentedCommand("guides/run-start.mdx", "ROUTA_MODE=start node ");
+const nodeFirstPath = [dirname(process.execPath), process.env.PATH].join(delimiter);
 const occupied = createServer().listen(0, "127.0.0.1");
 await once(occupied, "listening");
 try {
 	const port = String(occupied.address().port);
-	const env = { ...process.env, HOST: "127.0.0.1", PORT: port };
+	// The documented command runs `node`, so put the Node running this check first on PATH.
+	const env = { ...process.env, PATH: nodeFirstPath, HOST: "127.0.0.1", PORT: port };
 	const start = await runGroup(
 		process.execPath,
 		[validatorPreload, cliBin(compositionDir), "start"],
@@ -240,7 +242,7 @@ try {
 const free = String(await freePort());
 const healthy = await runGroup("sh", ["-c", startupCheck], {
 	cwd: compositionDir,
-	env: { ...process.env, HOST: "127.0.0.1", PORT: free },
+	env: { ...process.env, PATH: nodeFirstPath, HOST: "127.0.0.1", PORT: free },
 	ms: 10_000,
 });
 if (healthy.status !== 0 || !healthy.stdout.includes(`Routa can listen on 127.0.0.1:${free}.`))
@@ -317,10 +319,9 @@ for (const count of [undefined, "7"]) {
 	run("vp", ["exec", "vitest", "run", "src/env.test.ts"], envDir, { ROUTA_SAMPLE_COUNT: count });
 }
 const secret = "fake-loader-secret";
-const failed = spawnSync(process.execPath, [cliBin(envDir), "start"], {
+const failed = await runGroup(process.execPath, [validatorPreload, cliBin(envDir), "start"], {
 	cwd: envDir,
-	encoding: "utf8",
-	timeout: 10000,
+	ms: 10_000,
 	env: {
 		...process.env,
 		HOST: "127.0.0.1",
@@ -866,9 +867,9 @@ function runProgram(cwd, file) {
 }
 
 /**
- * Runs a command in its own process group and returns its exit status and output. Afterwards, or
- * past `ms`, it kills that group and the validator group a `routa start` child reports, so no
- * descendant outlives the check.
+ * Runs a command in its own process group and returns its exit status and output. It stops the
+ * validator group a `routa start` child reports, and past `ms` it kills the command's own group,
+ * so no descendant outlives the check.
  */
 async function runGroup(command, args, { cwd, env, ms }) {
 	const child = spawn(command, args, {
@@ -884,12 +885,12 @@ async function runGroup(command, args, { cwd, env, ms }) {
 	child.stderr.on("data", (chunk) => (stderr += chunk));
 	const ended = await Promise.race([once(child, "close"), sleep(ms, "timeout", { ref: false })]);
 	validator.stop();
-	try {
-		process.kill(-Number(child.pid), "SIGKILL");
-	} catch {
-		// The group has already exited.
-	}
 	if (ended === "timeout") {
+		try {
+			process.kill(-Number(child.pid), "SIGKILL");
+		} catch {
+			// The group has already exited.
+		}
 		child.stdout.destroy();
 		child.stderr.destroy();
 		throw new Error(
@@ -901,7 +902,10 @@ async function runGroup(command, args, { cwd, env, ms }) {
 
 /** The shell command a docs page shows in the `sh` block that starts with `start`. */
 function documentedCommand(page, start) {
-	const text = readFileSync(join(root, "apps/docs/src/content/docs/docs", page), "utf8");
+	const text = readFileSync(join(root, "apps/docs/src/content/docs/docs", page), "utf8").replaceAll(
+		"\r\n",
+		"\n",
+	);
 	const from = text.indexOf("```sh\n" + start);
 	if (from < 0) throw new Error(`${page} no longer shows a command starting with ${start}.`);
 	return text.slice(from + "```sh\n".length, text.indexOf("```", from + 1));

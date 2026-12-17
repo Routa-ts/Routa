@@ -391,6 +391,8 @@ it("shares one signal and holds application services through interrupted request
 	const { port } = await server.started;
 	const listenerClosed = Promise.withResolvers<void>();
 	const channel = diagnostics.channel("net.server.socket");
+	// Node sets the accepting server on each socket it publishes here. It is not part of the
+	// typed API, so this test reads it only to learn when the listener has closed.
 	const observe = (message: unknown) => {
 		const { socket } = message as { socket: Socket & { server: Server } };
 		if (socket.localPort === port) socket.server.once("close", () => listenerClosed.resolve());

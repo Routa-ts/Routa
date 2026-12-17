@@ -131,7 +131,7 @@ on the address it would use. Run this from the project root in the failing envir
 example inside the container:
 
 ```sh
-ROUTA_MODE=start node --input-type=module -e '
+ROUTA_MODE=start node -e '
 import { createServer } from "node:net";
 import { createProjectApplication } from "@routa-ts/core/hono";
 import { app } from "./dist/.routa/app.gen.js";
@@ -179,10 +179,11 @@ Run it with the same environment as `routa start`, including any secrets your en
 injects. For a custom executable, leave out `ROUTA_MODE` and set `HOST` and `PORT` to the
 address your executable passes to `startServer`, which reads only `config`. Routa omits an
 [environment loader](/docs/reference/configuration/#env) error even here. If a failed
-factory registered a cleanup callback that never settles, Node exits with `Warning:
-Detected unsettled top-level await` instead of printing the error, so log the cause in the
-factory. A handle a factory opens without `onCleanup`, such as a timer, can keep the
-script running after it prints its result.
+factory registered a cleanup callback that never settles, the error never prints. Node
+then exits with `Warning: Detected unsettled top-level await` once nothing else keeps it
+running, or keeps running if that cleanup holds a timer or socket. Log the cause in the
+factory for that case. A handle a factory opens without `onCleanup`, such as a timer, can
+also keep the script running after it prints its result.
 
 ### Log a Cause in Production
 

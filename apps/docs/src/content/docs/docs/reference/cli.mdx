@@ -180,16 +180,19 @@ available it includes the failure phase and safe project-relative file. It works
 failed application cleanup logs one `api.failed` event per callback, with code
 `cleanupFailed`, instead of one `services.cleanup_failed` event with `failureCount`.
 Request cleanup failures still log `services.cleanup_failed` once their callbacks settle,
-and during shutdown also one `api.failed` with phase `requestCleanup` per failed callback.
-For a cleanup alert, count `api.failed` events with code `cleanupFailed` by `phase`, or
-read `failureCounts` from the shutdown report. The terminal diagnostic's `failureCount`
-covers every lifecycle failure. `api.failed` has a code and phase, and sometimes a file or
-reason, instead of `error`, `host` and `port`. Production no longer prints the plain-text
-`Port … is already in use` line or `ROUTA_ENV_LOAD_FAILED: src/routa.ts: …` lines.
-Production no longer prints the error behind a startup failure: configuration and module
-imports, project mismatches, service factories, route registration or the listener. See
-the guide for [finding the cause](/docs/guides/run-start/#startup-failures) and for
-[shutdown examples](/docs/guides/run-start/#shutdown).
+so keep request cleanup alerts on that event. During shutdown each failed request callback
+also logs `api.failed` with phase `requestCleanup`. For an application cleanup alert,
+count `api.failed` events with code `cleanupFailed` and phase `applicationCleanup`. The
+shutdown report's `failureCounts` and the terminal diagnostic's `failureCount` count
+lifecycle failures only, which include request cleanup failures during shutdown but not
+earlier ones. `api.failed` has a code and phase, and sometimes a file or reason, instead
+of `error`, `host` and `port`. Production no longer prints the plain-text `Port … is
+already in use` line or the `ROUTA_ENV_LOAD_FAILED: src/routa.ts: …` and
+`ROUTA_ENV_INVALID_RESULT: src/routa.ts: …` lines. Production no longer prints the error
+behind a startup failure: configuration and module imports, project mismatches, service
+factories, route registration or the listener. See the guide for [finding the
+cause](/docs/guides/run-start/#startup-failures) and for [shutdown
+examples](/docs/guides/run-start/#shutdown).
 
 ## `routa check`
 
