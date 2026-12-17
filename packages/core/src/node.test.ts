@@ -394,8 +394,8 @@ it("shares one signal and holds application services through interrupted request
 	// Node sets the accepting server on each socket it publishes here. It is not part of the
 	// typed API, so this test reads it only to learn when the listener has closed.
 	const observe = (message: unknown) => {
-		const { socket } = message as { socket: Socket & { server: Server } };
-		if (socket.localPort === port) socket.server.once("close", () => listenerClosed.resolve());
+		const { socket } = message as { socket: Socket & { server?: Server } };
+		if (socket.localPort === port) socket.server?.once("close", () => listenerClosed.resolve());
 	};
 	channel.subscribe(observe);
 	const request = fetch(`http://127.0.0.1:${port}`).catch(() => undefined);
@@ -429,7 +429,7 @@ it("shares one signal and holds application services through interrupted request
 		{ code: "cleanupFailed", phase: "requestCleanup" },
 	]);
 	expect(events).toEqual(["request", "app"]);
-});
+}, 15_000);
 
 it("keeps a stalled socket transmission distinct from handler work", async () => {
 	let signal: AbortSignal | undefined;

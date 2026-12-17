@@ -126,9 +126,10 @@ message may hold a credential. `routa dev` prints errors from configuration, mod
 service factories and route registration. Some causes exist only in production, such as
 an unset variable or a package left out of the install.
 
-To see such an error, build the application the way `routa start` does, then try to listen
-on the address it would use. Run this from the project root in the failing environment,
-for example inside the container.
+To see such an error, build the application much as `routa start` does, then try to listen
+on the address it would use. It skips source validation and the build freshness check,
+which `routa start` reports with their own messages. Run this from the project root in the
+failing environment, for example inside the container.
 
 <Aside type="caution" title="Real side effects">
 	The command runs your environment loader and service factories against your real
@@ -177,10 +178,13 @@ It loads your configuration and modules, runs your environment loader and servic
 factories, reads `port` and `host` as `routa start` does, binds that address and releases
 what the factories registered. The trailing `startup-check` gives `process.argv[1]` a
 value, as a file entry point would. It does not check [lifecycle
-settings](/docs/reference/configuration/#lifecycle), which `routa start` reports by code.
-A failed application cleanup prints after the success line, as an `AggregateError` of the
-original errors, which explains `cleanupFailed`. A listener problem prints Node's error,
-such as `Error: listen EADDRINUSE: address already in use 127.0.0.1:3000`.
+settings](/docs/reference/configuration/#lifecycle) or the configured `logger`, which
+`routa start` reports by code. When the application builds and a cleanup callback then
+fails, it prints after the success line, as an `AggregateError` of the original errors. It
+never handles a request, so it cannot show a request cleanup failure. When a factory
+fails, it prints the factory's error, and Routa logs only how many cleanup callbacks
+failed while rolling back. A listener problem prints Node's error, such as `Error: listen
+EADDRINUSE: address already in use 127.0.0.1:3000`.
 
 Run it with the same environment as `routa start`, including any secrets your entrypoint
 injects. For a custom executable, leave out `ROUTA_MODE` and set `HOST` and `PORT` to the
