@@ -3,19 +3,20 @@
 "@routa-ts/cli": minor
 ---
 
-Drain requests and release services on SIGTERM or SIGINT in `routa start`. Rebuild
-with `routa build` to include the generated application definition. Update process
-supervisors that expected 143 or 130 to accept 0 after clean shutdown and 1 on
-startup, listener or cleanup failure or deadline expiry. Allow more time than
-`lifecycle.shutdownTimeoutMs` (30 seconds by default) before forcing termination.
+Drain requests and release services on SIGTERM or SIGINT in `routa start`. Rebuild with
+`routa build` to include the generated application definition. Update process supervisors
+that expected 143 or 130 to accept 0 after clean shutdown and 1 on startup, listener or
+cleanup failure or deadline expiry. Allow more time than `lifecycle.shutdownTimeoutMs` (30
+seconds by default) before forcing termination.
 
-Remove application signal handlers that call `process.exit()` under `routa start`.
-Move resource release to `onCleanup` so shutdown can finish draining.
+Remove application signal handlers that call `process.exit()` under `routa start`. Move
+resource release to `onCleanup` so shutdown can finish draining.
 
-Production now emits `api.failed` instead of `api.start_failed`, omits the host
-from `api.started`, and writes a safe terminal diagnostic on failure even with
-logging disabled. Custom executables can await `server.shutdownReport` to observe
-automatic shutdown without initiating it. Only `closed` proves completion.
+Production now emits `api.failed` instead of `api.start_failed`. `api.started` omits the
+host and logs the bound port, so `port: 0` shows the port the system assigned. On failure,
+production writes a safe terminal diagnostic even with logging disabled. Custom executables
+can await `server.shutdownReport` to observe automatic shutdown without initiating it. Only
+`closed` proves completion.
 
 Production no longer prints the error behind a startup failure, because its message may hold
 credentials. This covers configuration and module imports, project mismatches, service

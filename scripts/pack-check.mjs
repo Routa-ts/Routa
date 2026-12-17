@@ -867,18 +867,21 @@ function runProgram(cwd, file) {
 }
 
 /**
- * Runs a command in its own process group and returns its exit status and output. It stops the
- * validator group a `routa start` child reports, and past `ms` it kills the command's own group,
- * so no descendant outlives the check.
+ * Runs a command in its own process group and returns its exit status and output. For a CLI
+ * started with the validator preload it stops the validator group the CLI reports. Past `ms` it
+ * kills the command's own group, which also ends descendants that kept the output open.
  */
 async function runGroup(command, args, { cwd, env, ms }) {
+	// Only a CLI started with the validator preload reports a validator on its fourth stream.
+	// Other commands get no such stream, so their output can never name a group to kill.
+	const tracked = args.includes(validatorPreload);
 	const child = spawn(command, args, {
 		cwd,
 		env,
 		detached: true,
-		stdio: ["ignore", "pipe", "pipe", "pipe"],
+		stdio: ["ignore", "pipe", "pipe", ...(tracked ? ["pipe"] : [])],
 	});
-	const validator = trackValidator(child);
+	const validator = tracked ? trackValidator(child) : { stop() {} };
 	let stdout = "";
 	let stderr = "";
 	child.stdout.on("data", (chunk) => (stdout += chunk));

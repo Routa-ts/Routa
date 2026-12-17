@@ -127,8 +127,14 @@ service factories and route registration. Some causes exist only in production, 
 an unset variable or a package left out of the install.
 
 To see such an error, build the application the way `routa start` does, then try to listen
-on the address it would use. Run this from the project root in the failing environment, for
-example inside the container:
+on the address it would use. Run this from the project root in the failing environment,
+for example inside the container.
+
+<Aside type="caution" title="Real side effects">
+	The command runs your environment loader and service factories against your real
+	dependencies, so a factory that runs migrations runs them here too. It briefly binds the
+	address. Node prints every error without redaction, so keep the output out of shared logs.
+</Aside>
 
 ```sh
 ROUTA_MODE=start node -e '
@@ -153,7 +159,7 @@ try {
 } finally {
 	await application.dispose();
 }
-'
+' startup-check
 ```
 
 ```txt
@@ -167,13 +173,12 @@ Error: DATABASE_URL is not set
 ```
 
 It loads your configuration and modules, runs your environment loader and service
-factories against your real dependencies, reads `port` and `host` as `routa start` does,
-briefly binds that address, and releases what the factories registered. A factory with
-side effects, such as running migrations, performs them here too. It does not check
-[lifecycle settings](/docs/reference/configuration/#lifecycle), which `routa start`
-reports by code. A listener problem prints Node's error, such as `Error: listen
-EADDRINUSE: address already in use 127.0.0.1:3000`. Node prints every error without
-redaction, so keep the output out of shared logs.
+factories, reads `port` and `host` as `routa start` does, binds that address and releases
+what the factories registered. The trailing `startup-check` gives `process.argv[1]` a
+value, as a file entry point would. It does not check [lifecycle
+settings](/docs/reference/configuration/#lifecycle), which `routa start` reports by code.
+A listener problem prints Node's error, such as `Error: listen EADDRINUSE: address already
+in use 127.0.0.1:3000`.
 
 Run it with the same environment as `routa start`, including any secrets your entrypoint
 injects. For a custom executable, leave out `ROUTA_MODE` and set `HOST` and `PORT` to the
