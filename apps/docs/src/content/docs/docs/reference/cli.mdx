@@ -180,13 +180,14 @@ Keep stderr open and draining so the supervisor can capture terminal diagnostics
   `api.failed` replaces `api.start_failed`, and application cleanup failures moved to
   `api.failed`.
 - Expect a diagnostic on stderr instead of a thrown error, even with `logger: false`. A
-  missing or stale build prints one plain line, such as
+  missing or stale build still prints one plain line, such as
   `Missing compiled runtime output for … Run routa build first.` Validation and launch
   failures print one JSON line with a `code` such as `projectValidationFailed` or
   `runtimeLaunchFailed`, a `reason`
   when one is known, and a `hint`. Once the runtime starts, a lifecycle failure or deadline
   prints one JSON line with a stable code, outcome, failure count and pending counts, plus
-  the phase and a safe project-relative file when available.
+  the phase and a safe project-relative file when available. Logger events, such as
+  `api.failed`, can share stderr with these lines, so match the diagnostic by its fields.
 - Production no longer prints the error behind a startup failure, the TypeScript parser's
   own output, or the plain-text `Port … is already in use`, `ROUTA_ENV_LOAD_FAILED` and
   `ROUTA_ENV_INVALID_RESULT` lines. See

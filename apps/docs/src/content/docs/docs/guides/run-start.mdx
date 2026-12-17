@@ -178,8 +178,9 @@ factories, reads `port` and `host` as `routa start` does, binds that address and
 what the factories registered. The trailing `startup-check` gives `process.argv[1]` a
 value, as a file entry point would. It does not check [lifecycle
 settings](/docs/reference/configuration/#lifecycle), which `routa start` reports by code.
-A listener problem prints Node's error, such as `Error: listen EADDRINUSE: address already
-in use 127.0.0.1:3000`.
+A failed application cleanup prints after the success line, as an `AggregateError` of the
+original errors, which explains `cleanupFailed`. A listener problem prints Node's error,
+such as `Error: listen EADDRINUSE: address already in use 127.0.0.1:3000`.
 
 Run it with the same environment as `routa start`, including any secrets your entrypoint
 injects. For a custom executable, leave out `ROUTA_MODE` and set `HOST` and `PORT` to the
@@ -277,7 +278,7 @@ export default createRouta({ env: loadEnv, logger });
 | `ROUTA_ENV_LOAD_FAILED`                                                                 | The environment loader threw. Routa omits its error in every mode, so [log a reason](#log-a-cause-in-production) in the loader.                                                                                                                          |
 | `projectMismatch`                                                                       | The configuration is invalid, or it, a module export or the generated metadata disagree. Run `routa dev` locally, or [reproduce it](#startup-failures) where it fails.                                                                                   |
 | `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                                                                                                                                                                |
-| `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.                                                                                                                                                |
+| `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1 and omits the address, so [reproduce it](#startup-failures) to see it. The dev supervisor keeps watching for changes.                                                                          |
 | Another code in the terminal diagnostic                                                 | See the [lifecycle failure codes](/docs/reference/core/#startserver).                                                                                                                                                                                    |
 
 <Aside type="caution" title="v0 status">

@@ -52,6 +52,8 @@ it("replaces the environment and every factory, then drains without a deadline",
 	expect(signal?.aborted).toBe(false);
 	// The production loader and factories never ran.
 	expect(trace).toEqual([]);
+	// Real timers again, so the request and disposal below cannot wait on a fake clock.
+	vi.useRealTimers();
 
 	cleanup.open();
 	expect(await (await request).json()).toEqual({ value: "test-replacement" });

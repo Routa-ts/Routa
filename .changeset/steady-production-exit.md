@@ -30,10 +30,11 @@ cleanup alert, count `api.failed` events with code `cleanupFailed` and phase
 `applicationCleanup`. The shutdown report's `failureCounts` and the terminal diagnostic's
 `failureCount` count lifecycle failures only, which include request cleanup failures during
 shutdown but not earlier ones. `api.failed` has a code and phase, and sometimes a file or
-reason, instead of `error`, `host` and `port`. The plain-text `Port … is already in use`,
-`ROUTA_ENV_LOAD_FAILED` and `ROUTA_ENV_INVALID_RESULT` lines are now JSON diagnostics.
-`routa dev` still prints errors from configuration, modules, factories and registration. The
-Run and Start guide shows how to reproduce these errors in the failing environment.
+reason, instead of `error`, `host` and `port`. JSON diagnostics replace the plain-text `Port
+… is already in use`, `ROUTA_ENV_LOAD_FAILED` and `ROUTA_ENV_INVALID_RESULT` lines, without
+the address or the loader's message. `routa dev` still prints errors from configuration,
+modules, factories and registration. The Run and Start guide shows how to reproduce these
+errors in the failing environment.
 
 Production now imports configuration before route modules. Development still loads
 routes first. Import environment setup directly where module-level values need it.

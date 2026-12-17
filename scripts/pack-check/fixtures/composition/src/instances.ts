@@ -1,7 +1,9 @@
 import { strict as assert } from "node:assert";
+import { channel } from "node:diagnostics_channel";
+import type { Socket } from "node:net";
 import { startServer } from "@routa-ts/core/node";
 import { app } from "../.routa/app.gen.js";
-import { events, failingCleanups, held, reported, trace } from "./probe.js";
+import { events, failingCleanups, gate, held, reported, trace } from "./probe.js";
 import { logger } from "./routa.js";
 
 // Importing the definition runs neither the loader nor a factory.
@@ -19,7 +21,14 @@ const second = startServer(app);
 const secondUrl = `http://127.0.0.1:${(await second.started).port}/work`;
 assert.deepEqual(trace, ["environment", "open live-1", "environment", "open live-2"]);
 
-// Each instance holds one request.
+// Each instance holds one request. Watch the first instance's side of that connection.
+const disconnected = gate();
+const firstPort = new URL(firstUrl).port;
+const watchSockets = (message: unknown) => {
+	const { socket } = message as { socket: Socket };
+	if (String(socket.localPort) === firstPort) socket.once("close", disconnected.open);
+};
+channel("net.server.socket").subscribe(watchSockets);
 const client = new AbortController();
 const lost = fetch(`${firstUrl}?hold=first`, { signal: client.signal });
 await held.first.entered.wait;
@@ -29,6 +38,10 @@ await held.second.entered.wait;
 // After the client gives up, an expired budget still keeps the services its handler uses.
 client.abort();
 await assert.rejects(lost, { name: "AbortError" });
+// The server has seen the connection close, and the handler still holds its services.
+await disconnected.wait;
+channel("net.server.socket").unsubscribe(watchSockets);
+assert.equal(trace.at(-1), "request live-2");
 const report = await first.shutdown();
 assert.equal(report.outcome, "deadlineExceeded");
 assert.equal(report.pending.requestExecution, 1);
