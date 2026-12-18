@@ -104,7 +104,7 @@ Examples and Community sections.
 "Correctly documented" means all of the following hold. Verify them when adding a feature
 to `@routa-ts/core`, `@routa-ts/cli`, or `create-routa-ts`.
 
-- Every exported symbol from every `@routa-ts/core` entry point (`.`, `./hono`,
+- Every exported symbol from every `@routa-ts/core` entry point (`.`, `./node`, `./hono`,
   `./logger`, `./query/helpers`, `./testing`) appears in Reference with a signature, its options, and
   one example.
 - Every CLI command and every flag appears in the CLI reference, and each appears in at

@@ -128,7 +128,7 @@ The interface the server binds to. Defaults to `127.0.0.1`, which accepts local
 connections only. Container and platform deployments generally need `0.0.0.0`; set that
 through the `HOST` environment variable so local development keeps the safer default.
 
-**Overridden by:** `HOST`.
+**CLI override** — `HOST`. Programmatic `startServer(app)` reads the configured host directly.
 
 ## `port`
 
@@ -136,10 +136,9 @@ through the `HOST` environment variable so local development keeps the safer def
 port?: number
 ```
 
-The TCP port to listen on. Defaults to `3000`. When the port is unavailable the server
-logs `api.start_failed` at `error` level and sets a non-zero exit code.
+The TCP port to listen on. Defaults to `3000`. When the port is unavailable the CLI logs `api.start_failed` and sets a non-zero exit code. Programmatic `startServer(app)` rejects `started` with `addressInUse` when the port is already in use, `hostNotFound` when the host does not resolve, or `listenerFailed` for other bind errors. It logs `api.failed` when enabled and leaves exit policy to you.
 
-**Overridden by:** `PORT`.
+**CLI override** — `PORT`. Programmatic servers use the configured port.
 
 ## `logger`
 
@@ -194,12 +193,15 @@ The [logging guide](/docs/guides/logging/) shows how to share this logger with y
 ### Events Routa Writes
 
 Routa enables logging when a logger is configured. Set `logger: false` to disable it. The
-runtime emits two startup lifecycle events and two request events. Request events go through
+runtime emits lifecycle and request events. Request events go through
 the request logger, so their data starts with `requestId`, then `correlationId` when present:
 
 | Event                    | Level   | Data                                                                                                |
 | ------------------------ | ------- | --------------------------------------------------------------------------------------------------- |
-| `api.started`            | `info`  | `host`, `port`, `routes`                                                                            |
+| `api.started`            | `info`  | `port`, `routes`, plus `host` in the CLI                                                            |
+| `api.failed`             | `error` | `startServer` failure code and phase                                                                |
+| `api.deadline_exceeded`  | `error` | The shutdown budget expired                                                                         |
+| `api.stopped`            | `info`  | Tracked work and cleanup settled                                                                    |
 | `api.start_failed`       | `error` | `error`, `host`, `port`                                                                             |
 | `http.response.prepared` | `info`  | `requestId`, `method`, `route`, `status`, `durationMs`                                              |
 | `http.error`             | `error` | `requestId`, `method`, `route`, `status`, `code`, `stage`, and sometimes `issueCount`, `issueCodes` |
@@ -229,12 +231,14 @@ or middleware context validation fails, `issueCount` is the number of issues Rou
 an issue's path, which can hold request data such as a record key, or the rejected response
 or context values.
 
-With [application services](/docs/concepts/services/), Routa also logs
+For request cleanup, CLI application cleanup and in-memory startup rollback, Routa logs
 `services.cleanup_failed` at `error` level when a cleanup callback throws or rejects. Its
 `failureCount` is how many callbacks failed. Like the request events, it holds no error's
 message, name, or stack. For a request's services it goes through the request logger, so it
-starts with `requestId`, then `correlationId` when present. `dispose()` still rejects with an
-`AggregateError` of the original errors.
+starts with `requestId`, then `correlationId` when present. In-memory `dispose()`
+rejects with an `AggregateError` of the original errors. For application cleanup,
+[`startServer`](/docs/reference/core/#startserver) logs `api.failed` and includes
+each failure in the final count. No logged event includes the thrown error text.
 
 ## `correlation`
 
@@ -337,6 +341,10 @@ not a function:
 onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.
 ```
 
+When middleware fails after calling `next()`, Routa reports the failure once the
+downstream work settles. A handler that never settles delays the report as well as
+the response, so apply timeouts to the operations it awaits.
+
 `src/tracker.ts` is your own module. This one is a stand-in that keeps what it receives in
 memory; replace the body of `send` with a call to your error tracking client. The
 [full API example](/docs/examples/full-api/)'s `src/error-tracker.ts` is a complete version.
@@ -427,11 +435,31 @@ The callback runs whether or not logging is on: `logger: false` and a logger lev
 callback, which would put its text in your logs; send it to your tracker instead. Your
 application owns the tracker client, its delivery, and flushing it before the process exits.
 
-Other failures keep their owners and never reach the callback. A configuration or application
-services factory that fails at startup rejects `createApplication` and stops `routa start`, and
-a server that cannot listen logs `api.start_failed`. A cleanup callback that fails logs
-`services.cleanup_failed`, and `dispose()` rejects with its error. An error thrown by a handler
+When Node cancels work at shutdown, the exact signal reason bypasses the observer. So does a native error whose own `name` is `"AbortError"` and whose own `cause` is that reason, as Node's abortable timers produce. Unrelated errors still reach it.
+
+Startup and cleanup failures never reach this callback. A listener failure logs
+`api.start_failed` under `routa start`. With `startServer`, it logs `api.failed`
+and starts shutdown. See [service cleanup](/docs/concepts/services/) for each
+host's failure reporting. An error thrown by a handler
 you add to the Hono app goes to Hono's `app.onError()`.
+
+## `lifecycle`
+
+```ts
+lifecycle?: { readonly shutdownTimeoutMs?: number }
+```
+
+[Programmatic Node servers](/docs/reference/core/#startserver) use one shutdown
+budget for startup, requests, transmission and cleanup. Set an integer from 0 to
+2,147,483,647 milliseconds. The default is 30,000. Zero requests immediate expiry,
+even for an idle instance. An invalid value rejects startup before the environment
+loader runs. The current CLI and in-memory test helper do not use this budget.
+
+```ts title="src/routa.ts"
+import { createRouta } from "@routa-ts/core";
+
+export default createRouta({ lifecycle: { shutdownTimeoutMs: 5000 } });
+```
 
 ## `lifecycleHeaders`
 
@@ -645,7 +673,7 @@ request's credentials resolve.
 
 ## Environment Variables
 
-Environment variables are read at server start and take precedence over `src/routa.ts`.
+`routa dev` and `routa start` read these overrides at startup. [Programmatic servers](/docs/reference/core/#startserver) use `src/routa.ts` and its defaults directly.
 
 | Variable | Overrides | Default     |
 | -------- | --------- | ----------- |

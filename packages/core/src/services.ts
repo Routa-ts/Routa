@@ -35,7 +35,7 @@ export type CleanupScope = {
 	release(): Promise<void>;
 };
 
-export function createCleanupScope(): CleanupScope {
+export function createCleanupScope(onFailure?: () => void): CleanupScope {
 	const callbacks: Array<() => unknown> = [];
 	let released: Promise<void> | undefined;
 
@@ -56,11 +56,14 @@ export function createCleanupScope(): CleanupScope {
 		// Cleanup starts on a later microtask, so a callback that registers more cleanup is refused
 		// instead of silently missing the snapshot.
 		release: () =>
-			(released ??= Promise.resolve().then(() => runCleanup([...callbacks].reverse()))),
+			(released ??= Promise.resolve().then(() => runCleanup([...callbacks].reverse(), onFailure))),
 	};
 }
 
-async function runCleanup(callbacks: ReadonlyArray<() => unknown>): Promise<void> {
+async function runCleanup(
+	callbacks: ReadonlyArray<() => unknown>,
+	onFailure?: () => void,
+): Promise<void> {
 	const failures: unknown[] = [];
 
 	for (const callback of callbacks) {
@@ -68,36 +71,12 @@ async function runCleanup(callbacks: ReadonlyArray<() => unknown>): Promise<void
 			await callback();
 		} catch (error) {
 			failures.push(error);
+			onFailure?.();
 		}
 	}
 
 	if (failures.length > 0) {
 		throw new AggregateError(failures, `${failures.length} service cleanup callback(s) failed.`);
-	}
-}
-
-/**
- * Runs a services factory and checks that it returned exactly the declared services.
- *
- * When the factory or the check fails, the callbacks it already registered run, and the original
- * failure is rethrown. Cleanup failures on that path are logged, never thrown, so they cannot
- * replace the construction error.
- *
- * @param factory - Calls the scope's factory with its context and `onCleanup`
- * @param label - Names the factory in messages, such as `application services factory`
- */
-export async function constructServices(
-	factory: (onCleanup: OnCleanup) => unknown,
-	names: readonly string[],
-	label: string,
-	scope: CleanupScope,
-	logger: RoutaLogger,
-): Promise<ServiceMapping> {
-	try {
-		return exactServices(await factory(scope.onCleanup), names, label);
-	} catch (error) {
-		await scope.release().catch((cleanupError: unknown) => logCleanupFailure(logger, cleanupError));
-		throw error;
 	}
 }
 

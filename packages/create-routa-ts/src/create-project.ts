@@ -93,6 +93,19 @@ export function createProject(
 		files.set(".routa/manifest.json", manifest);
 		files.set(".routa/routes.gen.ts", routesMetadata);
 		files.set(".routa/testing.gen.ts", testingModuleSource());
+		files.set(
+			".routa/app.gen.ts",
+			`${generatedHeader("src/routa.ts and src/routes directory")}import config from "../src/routa.js";
+
+const modules = {
+\t".routa/routes.gen.ts": () => import("./routes.gen.js"),
+\t"src/routa.ts": () => import("../src/routa.js"),
+\t"src/routes/status/route.ts": () => import("../src/routes/status/route.js"),
+};
+
+export const app = { config, modules } as const;
+`,
+		);
 	}
 
 	for (const [path, content] of files) {

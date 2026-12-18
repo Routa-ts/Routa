@@ -156,6 +156,11 @@ cookies, so return the object when an outcome sets one. See
 
 ## Handler Context
 
+Every handler receives a request-scoped `ctx.signal`. Pass it to operations that
+support cancellation, such as `fetch`. When the shutdown deadline expires,
+[`startServer`](/docs/reference/core/#startserver) aborts the signal for pending
+requests. A handler that ignores the signal can keep running.
+
 Every handler receives `ctx.logger`, the request logger of the configured
 [`createLogger`](/docs/reference/core/#createlogger) logger, regardless of configuration. Its
 events carry the request's `requestId`, which Routa generates and sends as `x-request-id`, and

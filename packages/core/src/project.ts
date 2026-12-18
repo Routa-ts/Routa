@@ -101,6 +101,17 @@ export type LoadedProject = {
 	readonly services: ApplicationServicesDeclaration | undefined;
 };
 
+export function projectLogger(config: RoutaConfig) {
+	// Read once, so the logger checked here is the one the application uses. An omitted logger is
+	// the JSON console logger at info; `false` leaves the application's loggers as no-ops without
+	// touching any logger the project shares elsewhere. Any other value, `null` included, goes to
+	// settleOptions as written, which rejects it unless createLogger created it.
+	const configured = config.logger;
+	const logger =
+		configured === false ? undefined : configured === undefined ? createLogger() : configured;
+	return logger;
+}
+
 /**
  * Loads a project's generated metadata, `src/routa.ts`, its route modules, and their middleware,
  * and settles its configuration once, checked against the metadata, before any service is built.
@@ -108,6 +119,7 @@ export type LoadedProject = {
 export async function loadProject(
 	load: ProjectModuleLoader,
 	options: CreateProjectApplicationOptions,
+	definition?: Pick<LoadedProject, "config" | "logger"> & { onInvalidExport(file: string): void },
 ): Promise<LoadedProject> {
 	const metadata = (await load(".routa/routes.gen.ts")) as MetadataModule;
 	const replacements = options.replacements ?? {};
@@ -116,15 +128,11 @@ export async function loadProject(
 	// assertAuthenticationMetadata confirms. Without it, no guard can run, so none is checked.
 	const routes = await loadRoutes(load, metadata.routaRoutes, replacements, {
 		checkFolderGuards: metadata.routaAuthenticationSchemes !== undefined,
+		onInvalidExport: definition?.onInvalidExport,
 	});
-	const config = ((await load("src/routa.ts")) as { default?: RoutaConfig }).default ?? {};
-	// Read once, so the logger checked here is the one the application uses. An omitted logger is
-	// the JSON console logger at info; `false` leaves the application's loggers as no-ops without
-	// touching any logger the project shares elsewhere. Any other value, `null` included, goes to
-	// settleOptions as written, which rejects it unless createLogger created it.
-	const configured = config.logger;
-	const logger =
-		configured === false ? undefined : configured === undefined ? createLogger() : configured;
+	const config =
+		definition?.config ?? ((await load("src/routa.ts")) as { default?: RoutaConfig }).default ?? {};
+	const logger = definition ? definition.logger : projectLogger(config);
 	// Read once, like every option below: only an omitted reporter falls back to the default, so
 	// settleOptions still rejects one that is not a function.
 	const reporter = config.onRequestError;
@@ -367,7 +375,10 @@ async function loadRoutes(
 	load: ProjectModuleLoader,
 	metadata: readonly RouteMetadata[],
 	replacements: ServiceReplacements,
-	options: { readonly checkFolderGuards: boolean },
+	options: {
+		readonly checkFolderGuards: boolean;
+		readonly onInvalidExport: ((file: string) => void) | undefined;
+	},
 ): Promise<HonoRoute[]> {
 	const routes: HonoRoute[] = [];
 
@@ -375,6 +386,7 @@ async function loadRoutes(
 		const routeConfig = ((await load(route.file)) as RouteModule).default;
 
 		if (!routeConfig) {
+			options.onInvalidExport?.(route.file);
 			throw new Error(`Route file ${route.file} does not export a default route config.`);
 		}
 
@@ -391,13 +403,19 @@ async function loadRoutes(
 			const contract = routeConfig[key];
 
 			if (!contract) {
+				options.onInvalidExport?.(route.file);
 				throw new Error(`Route file ${route.file} is missing ${method} contract.`);
 			}
 
 			// Metadata is loaded from a generated file, so guard shapes written
 			// by older generators that omitted middleware fields.
 			const chainMetadata = route.methodMiddleware?.[key] ?? route.middleware ?? [];
-			const fileMiddleware = await loadFileMiddleware(load, route.file, chainMetadata);
+			const fileMiddleware = await loadFileMiddleware(
+				load,
+				route.file,
+				chainMetadata,
+				options.onInvalidExport,
+			);
 			if (options.checkFolderGuards) {
 				await assertFolderGuardsListed(load, route, chainMetadata);
 			}
@@ -487,6 +505,7 @@ async function loadFileMiddleware(
 	load: ProjectModuleLoader,
 	routeFile: string,
 	metadata: readonly MiddlewareReference[],
+	onInvalidExport?: (file: string) => void,
 ): Promise<Middleware[]> {
 	const middleware: Middleware[] = [];
 
@@ -508,6 +527,7 @@ async function loadFileMiddleware(
 			|| Array.isArray(contract)
 			|| typeof (contract as { run?: unknown }).run !== "function"
 		) {
+			onInvalidExport?.(item.file);
 			throw new Error(`Middleware ${item.name} was not exported by ${item.file}.`);
 		}
 

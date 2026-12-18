@@ -381,8 +381,8 @@ locally or imported. Routa would otherwise miss the context the middleware provi
 
 ### `ROUTA_CONTEXT_RESERVED`
 
-A middleware provides `env`, `services`, `requestId`, `correlationId`, or `logger`, or passes one of
-them to `next()`. Routa reserves `ctx.env` for the [application environment](/docs/reference/configuration/#env), `ctx.services` for injected
+A middleware provides `signal`, `env`, `services`, `requestId`, `correlationId`, or `logger`, or passes one of
+them to `next()`. Routa reserves `ctx.signal` for [cooperative shutdown](/docs/reference/core/#startserver), `ctx.env` for the [application environment](/docs/reference/configuration/#env), `ctx.services` for injected
 [services](/docs/concepts/services/), `ctx.requestId` and `ctx.correlationId` for the
 [request identity](/docs/reference/runtime-behavior/#request-identity), and `ctx.logger` for
 the request logger. When `src/routa.ts` configures `authentication`, a middleware that

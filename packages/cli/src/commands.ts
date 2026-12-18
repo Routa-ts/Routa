@@ -111,7 +111,7 @@ export function runProjectGenerate(cwd = process.cwd()): {
 
 	return {
 		code: 0,
-		stdout: `Generated .routa/routes.gen.ts and .routa/testing.gen.ts for ${validation.routes.length} route file(s).\n`,
+		stdout: `Generated .routa/routes.gen.ts, .routa/app.gen.ts, and .routa/testing.gen.ts for ${validation.routes.length} route file(s).\n`,
 	};
 }
 

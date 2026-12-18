@@ -22,6 +22,7 @@ export function middlewareOrderDiagnostics({ routes, authentication }: ProjectMo
 			// gives every middleware the request identity and logger.
 			const provided = new Set<string>([
 				...(authenticated ? ["auth"] : []),
+				"signal",
 				"requestId",
 				"correlationId",
 				"logger",
