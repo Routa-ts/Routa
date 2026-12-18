@@ -135,8 +135,9 @@ failing environment, for example inside the container.
 	The command runs your environment loader and service factories against your real
 	dependencies, so a factory that runs migrations runs them here too. It briefly binds the
 	address. Node prints every error without redaction, so keep the output out of shared logs.
-	Let it finish. Interrupting it with Ctrl+C or a signal ends Node without running the
-	cleanup your factories registered, so release anything they opened yourself.
+	Let it finish. By default, Ctrl+C or a signal ends Node before or partway through the
+	cleanup your factories registered. Confirm the process has stopped, then release whatever
+	is still open yourself.
 </Aside>
 
 ```sh
