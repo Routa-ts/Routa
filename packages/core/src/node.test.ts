@@ -689,7 +689,7 @@ it("does not let a refusal that is still writing hold the drain", async () => {
 		await refused.promise;
 		release.resolve();
 		expect((await admitted).status).toBe(204);
-		expect(await stop).toMatchObject({ outcome: "completed" });
+		expect(await stop).toMatchObject({ outcome: "completed", pending: { transmissions: 0 } });
 	} finally {
 		channel.unsubscribe(stall);
 		release.resolve();

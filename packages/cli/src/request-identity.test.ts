@@ -1051,7 +1051,8 @@ ${body}
 		"run: ({ next }) => { function payload() {} return next(payload); },",
 		"run: ({ next }) => { class payload {} return next(payload); },",
 		"run: function payload({ next }) { return next(payload); },",
-	])("lets a nearer function or class shadow a module payload in %s", (run) => {
+		"run: ({ next }) => { if (Date.now()) { var payload = {}; } return next(payload); },",
+	])("lets a nearer function, class or var shadow a module payload in %s", (run) => {
 		const source = 'const payload = { logger: "outer" };\n' + middleware(run);
 		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
 	});

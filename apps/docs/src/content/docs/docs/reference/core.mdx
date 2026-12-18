@@ -69,8 +69,8 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   `phase` on the rejection. A fatal listener error after startup also starts teardown.
 - `shutdown()` closes admission. Late requests receive a 503 when writable.
   The listener can keep its port while admitted responses drain. Refusals do not
-  extend the drain. A refusal still writing gets a short pause before Routa closes
-  its connection. Await `closed` before
+  extend the drain or appear in pending counts. A refusal still writing gets a short
+  pause before Routa closes its connection. Await `closed` before
   starting a replacement on the same port.
   Every call returns the same promise. Its immutable report has an `outcome` of
   `completed` or `deadlineExceeded`, `elapsedMs`, and `pending` counts for
@@ -141,6 +141,11 @@ active. A client disconnect alone does not abort it.
 
 At shutdown expiry Routa aborts the signal with `new RequestCancellationError()`
 from `@routa-ts/core`. Its readonly `reason` is `"shutdown"`.
+
+Node runs `abort` listeners while Routa aborts the signal. Routa cannot catch what
+they throw. A listener that throws, or an async listener that rejects, becomes an
+uncaught exception that can stop the process and every server in it. Catch failures
+inside the listeners you add.
 
 ```ts title="src/cancellation.ts"
 import { RequestCancellationError } from "@routa-ts/core";

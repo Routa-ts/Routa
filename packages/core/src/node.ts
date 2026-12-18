@@ -70,8 +70,8 @@ export function startServer(app: Definition) {
 	let server: Server | undefined;
 	let timeout = 30000;
 	let unfinishedUploads = 0;
-	// Admitted responses still writing. Refusals are best effort and never extend the drain.
-	let unsentAdmitted = 0;
+	// Refusals still writing. They are best effort: never part of the drain or its report.
+	let unsentRefusals = 0;
 	let expired = false;
 	let loadingEnvironment = false;
 	let began = 0;
@@ -121,7 +121,7 @@ export function startServer(app: Definition) {
 	async function finish() {
 		// Node may classify a response as idle after end() but before its bytes
 		// finish writing. Close admission first, then let close() reap idle sockets.
-		if (unsentAdmitted) await transmitted.promise;
+		if (pending.transmissions) await transmitted.promise;
 		const disconnected = new Promise<void>((resolve) => {
 			const listener = server;
 			if (!listener) return resolve();
@@ -129,7 +129,7 @@ export function startServer(app: Definition) {
 			// may still be writing. Give Node a short chance to close normally, reserving
 			// time for application cleanup. close() stops new connections meanwhile.
 			const remaining = timeout - (performance.now() - began);
-			const grace = unfinishedUploads || pending.transmissions ? Math.min(100, remaining / 4) : 0;
+			const grace = unfinishedUploads || unsentRefusals ? Math.min(100, remaining / 4) : 0;
 			let reap: ReturnType<typeof setTimeout> | undefined;
 			listener.close(() => {
 				clearTimeout(reap);
@@ -212,8 +212,8 @@ export function startServer(app: Definition) {
 					active.delete(controller);
 					if (state === "stopping" && !active.size) drained.resolve();
 				}
-				pending.transmissions++;
-				if (admitted) unsentAdmitted++;
+				if (admitted) pending.transmissions++;
+				else unsentRefusals++;
 				const socket = incoming.socket;
 				let queue = transmissions.get(socket);
 				if (!queue) {
@@ -234,10 +234,10 @@ export function startServer(app: Definition) {
 							unfinishedUploads--;
 						});
 					}
-					pending.transmissions--;
-					if (admitted) unsentAdmitted--;
+					if (admitted) pending.transmissions--;
+					else unsentRefusals--;
 					settleHalf();
-					if (state === "stopping" && !unsentAdmitted) transmitted.resolve();
+					if (state === "stopping" && !pending.transmissions) transmitted.resolve();
 				};
 				queue.add(sent);
 				outgoing.once("finish", sent);

@@ -273,14 +273,12 @@ function payloadObject(
 	// The `const` the call can see: the one declared in the nearest enclosing block or module,
 	// so a same-named `const` in another block never stands in for the payload.
 	for (let scope: ts.Node | undefined = payload.parent; scope; scope = scope.parent) {
-		// An enclosing function that binds the name as a parameter shadows any
-		// outer `const`; what that parameter holds is not statically known.
+		// An enclosing function that binds the name as a parameter, or as a `var` anywhere in its
+		// body, shadows any outer `const`; what that binding holds is not statically known.
 		if (
-			(ts.isArrowFunction(scope)
-				|| ts.isFunctionExpression(scope)
-				|| ts.isFunctionDeclaration(scope)
-				|| ts.isMethodDeclaration(scope))
-			&& scope.parameters.some((parameter) => bindsName(parameter.name, payload.text))
+			isFunctionNode(scope)
+			&& (scope.parameters.some((parameter) => bindsName(parameter.name, payload.text))
+				|| hoistsVar(scope, payload.text))
 		) {
 			return;
 		}
@@ -322,6 +320,20 @@ function payloadObject(
 	}
 
 	return;
+}
+
+/** Whether a `var` in a function, outside the functions and classes nested in it, declares `name`. */
+function hoistsVar(fn: FunctionNode, name: string): boolean {
+	const visit = (node: ts.Node): boolean =>
+		!isFunctionNode(node)
+		&& !ts.isClassDeclaration(node)
+		&& !ts.isClassExpression(node)
+		&& ((ts.isVariableDeclarationList(node)
+			&& (node.flags & ts.NodeFlags.BlockScoped) === 0
+			&& node.declarations.some((declaration) => bindsName(declaration.name, name)))
+			|| ts.forEachChild(node, visit) === true);
+
+	return fn.body !== undefined && visit(fn.body);
 }
 
 /** Whether a parameter's binding, destructured or not, declares `name`. */
