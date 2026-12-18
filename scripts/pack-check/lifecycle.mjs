@@ -1,4 +1,4 @@
-import { writeFileSync, unlinkSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:net";
@@ -373,9 +373,18 @@ function killGroup(pid) {
 function alive(pid) {
 	try {
 		process.kill(pid, 0);
-		return true;
 	} catch (error) {
 		if (error.code !== "ESRCH") throw error;
+		return false;
+	}
+	// Linux keeps an exited process as a zombie until its new parent reaps it, and signal 0
+	// still reaches a zombie. Where /proc exists, read the state instead.
+	if (!existsSync("/proc/self/stat")) return true;
+	try {
+		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+		return stat[stat.lastIndexOf(")") + 2] !== "Z";
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
 		return false;
 	}
 }

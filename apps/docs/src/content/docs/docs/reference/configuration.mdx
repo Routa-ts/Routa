@@ -171,9 +171,10 @@ export default createRouta({
 });
 ```
 
-Routa accepts no other logger object. Loading a `src/routa.ts` whose `logger` is an adapter
-or any object `createLogger` did not create fails with a `TypeError` that names the
-migration. To keep a backend such as Pino, move the adapter into a
+Routa accepts no other logger object. When `logger` is an adapter or any object
+`createLogger` did not create, `routa dev` and test applications fail with a `TypeError`
+that names the migration. `routa start` and `startServer` report `invalidLogger` without
+the error text. To keep a backend such as Pino, move the adapter into a
 [sink](/docs/reference/core/#sinks):
 
 ```ts title="src/logger.ts"
