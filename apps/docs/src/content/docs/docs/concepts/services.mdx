@@ -481,9 +481,9 @@ startup failure. How you observe each failure depends on the host.
   After successful startup, `dispose()` waits for accepted requests and runs the
   callbacks. It rejects with an `AggregateError` if any fail. It has no deadline,
   so an unsettled request or callback can keep disposal pending.
-- With `routa start`, a listener failure such as an occupied port logs
-  `api.start_failed`. The CLI releases the services and exits with code `1`.
-  It reports cleanup failures through `services.cleanup_failed`.
+- `routa start` uses the same shutdown budget and events as `startServer`.
+  Startup, listener or final cleanup failure and deadline expiry produce a
+  terminal diagnostic and exit code `1`, even when logging is off.
 
 ### Request Cleanup
 
@@ -582,9 +582,8 @@ contracts never appear in OpenAPI, and adopting services does not change any HTT
 <Aside type="caution" title="Programmatic shutdown">
 	Application, route-file, and method services, middleware service requirements, their
 	cleanup, the generated test application with scope replacement, and the reserved
-	`ctx.services` are implemented. Use [startServer](/docs/reference/core/#startserver) for graceful shutdown. `routa dev` and
-	`routa start` do not yet run application cleanup when the process receives `SIGINT` or
-	`SIGTERM`.
+	`ctx.services` are implemented. Use [startServer](/docs/reference/core/#startserver) for graceful shutdown. `routa start` initiates shutdown on `SIGINT` or `SIGTERM`.
+	The development supervisor does not provide this guarantee.
 </Aside>
 
 ## Next Steps

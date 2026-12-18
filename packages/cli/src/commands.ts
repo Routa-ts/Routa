@@ -1,5 +1,6 @@
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { Socket } from "node:net";
+import { type ChildProcess, type SpawnOptions, spawn, spawnSync } from "node:child_process";
+import { writeSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { constants as osConstants } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -266,56 +267,238 @@ function runProjectServer(
 	return { code: server.status ?? 1 };
 }
 
-/**
- * Starts the production runtime and stays attached to it.
- *
- * Prepares the start runtime, writes any preparation output on failure or when printing the
- * runtime command, and otherwise runs the runtime as a child that stops when the CLI is signalled.
- *
- * @param argv - Command-line arguments to pass to server preparation
- * @param cwd - Project root directory
- */
-export function runProjectStartProcess(argv: readonly string[] = [], cwd = process.cwd()): void {
-	const result = prepareProjectServer("start", argv, cwd);
-
-	if (result.code !== 0 || result.print) {
-		writeCommandResult(result);
-		process.exitCode = result.code;
-		return;
-	}
-
-	const runtime = spawn(
-		process.execPath,
-		runtimeArgs(result.runtimeFile, cwd, result.runtimeRoot, result.useTsx, "start"),
-		{ cwd, env: runtimeEnv("start"), stdio: "inherit" },
-	);
-	runtime.once("error", (error) => {
-		process.stderr.write(`${error.message}\n`);
-		process.exit(1);
-	});
-	relayRuntimeExit(runtime);
+function safeSource(file?: string) {
+	return file
+		&& file.length <= 240
+		&& /^(?:src\/[a-zA-Z0-9_.$()/-]+|\.routa\/[a-z]+\.gen)\.ts$/.test(file)
+		&& !file.includes("..")
+		? file
+		: undefined;
 }
 
-/** The part of `process` that {@link relayRuntimeExit} signals through. */
+/** Run only in the isolated validator. The native parser can write directly to stderr,
+ * so send Routa's result over a private channel and let the CLI own terminal output. */
+function validateStart(cwd: string): void {
+	let result: ReturnType<typeof runProjectStart>;
+	try {
+		result = runProjectStart(["--print"], cwd);
+	} catch (error) {
+		const cause = error instanceof Error ? (error as NodeJS.ErrnoException) : undefined;
+		const file = cause?.path && relative(cwd, cause.path);
+		const source = safeSource(file);
+		const reason = systemCode(cause);
+		const hint =
+			reason === "EPIPE"
+				? "Check that the native TypeScript package is installed and executable."
+				: cause?.message.startsWith("Unable to resolve @typescript/typescript-")
+					? "Install the native TypeScript package for the deployment platform."
+					: "Check project file permissions and run routa check on this host.";
+		result = {
+			code: 1,
+			stderr:
+				JSON.stringify({
+					code: "projectValidationFailed",
+					reason,
+					file: source,
+					hint,
+				}) + "\n",
+		};
+	}
+	process.send?.({ validation: result }, () => process.exit(result.code));
+}
+
+function deliveryWarning() {
+	// Failed delivery leaves a running child. Keep the relay alive for a retry.
+	let warned = false;
+	return function deliveryFailed(error?: NodeJS.ErrnoException) {
+		if (warned) return;
+		warned = true;
+		try {
+			writeSync(
+				2,
+				JSON.stringify({
+					code: "signalDeliveryFailed",
+					reason: systemCode(error),
+					hint: "Check signal permissions and retry. Waiting for the child process to exit.",
+				}) + "\n",
+			);
+		} catch {
+			/* A closed stderr must not orphan the runtime. */
+		}
+	};
+}
+
+/** Validation runs in its own process group. No application modules have loaded,
+ * so interruption can stop the parser group even during synchronous RPC.
+ * The next validation can regenerate interrupted metadata writes. */
+function discardValidation(child: ChildProcess, warn?: (error?: NodeJS.ErrnoException) => void) {
+	if (!child.pid) return false;
+	try {
+		return process.platform === "win32"
+			? child.kill("SIGKILL")
+			: process.kill(-child.pid, "SIGKILL");
+	} catch (error) {
+		// After exit, best-effort cleanup must not replace the validation diagnostic.
+		const cause = error instanceof Error ? error : undefined;
+		if (systemCode(cause) !== "ESRCH") warn?.(cause);
+		return false;
+	}
+}
+
+/** Validate first, then transfer signal ownership to the production runtime relay. */
+export function runProjectStartProcess(argv: readonly string[] = [], cwd = process.cwd()): void {
+	if (process.send && process.env.ROUTA_START_VALIDATOR === "1") {
+		validateStart(cwd);
+		return;
+	}
+	let interrupted = false;
+	let validationResult: ReturnType<typeof runProjectStart> | undefined;
+	let delivered = false;
+	const deliveryFailed = deliveryWarning();
+	const stop = () => {
+		// Keep the stop decision even when delivery fails. A later signal retries.
+		interrupted = true;
+		// After sending its result the validator exits on its own.
+		if (!validationResult) delivered ||= discardValidation(validation, deliveryFailed);
+	};
+	process.on("SIGTERM", stop);
+	process.on("SIGINT", stop);
+	const validation = spawnProduction([fileURLToPath(import.meta.url), "start", "--print"], {
+		cwd,
+		detached: true,
+		env: { ...process.env, ROUTA_START_VALIDATOR: "1" },
+		stdio: ["ignore", "ignore", "ignore", "ipc"],
+	});
+
+	validation.on(
+		"message",
+		(message: { validation?: ReturnType<typeof runProjectStart> } | null) => {
+			if (message?.validation) validationResult = message.validation;
+		},
+	);
+	validation.on("error", (error: NodeJS.ErrnoException) => {
+		if (validation.pid === undefined) launchFailed(error);
+		deliveryFailed(error);
+	});
+	validation.once("close", (code, signal) => {
+		const result = validationResult;
+		// A validator that exits without its expected status may leave its parser behind.
+		const unexpected = !result || code !== result.code;
+		if (unexpected && !delivered) discardValidation(validation);
+		// A supervisor can stop the validator directly before the CLI sees the signal.
+		if ((delivered && signal === "SIGKILL") || signal === "SIGTERM" || signal === "SIGINT") {
+			if (result?.code === 1 && result.stderr) writeSync(2, result.stderr);
+			process.exit(result?.code ?? 0);
+		}
+		if (unexpected) {
+			writeSync(
+				2,
+				JSON.stringify({
+					code: "projectValidationFailed",
+					signal,
+					hint: "Check TypeScript installation and available memory.",
+				}) + "\n",
+			);
+			process.exit(1);
+		}
+		if (interrupted && result.code === 0) process.exit(0);
+		if (result.code !== 0 || argv.includes("--print")) {
+			const stream = result.code === 0 ? process.stdout : process.stderr;
+			stream.write(result.stderr ?? result.stdout ?? "", () => process.exit(code));
+			return;
+		}
+		const runtimeFile = join(dirname(fileURLToPath(import.meta.url)), "runtime.js");
+		relayRuntimeExit(
+			spawnProduction(
+				[...runtimeArgs(runtimeFile, cwd, join(cwd, "dist"), false, "start"), "--notify-ready"],
+				{ cwd, env: runtimeEnv("start"), stdio: ["inherit", "inherit", "inherit", "pipe"] },
+			),
+		);
+		process.off("SIGTERM", stop);
+		process.off("SIGINT", stop);
+	});
+}
+
+function systemCode(error?: NodeJS.ErrnoException) {
+	try {
+		const code = error?.code;
+		return typeof code === "string" && /^E[A-Z0-9_]{1,40}$/.test(code) ? code : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+function spawnProduction(args: string[], options: SpawnOptions): ChildProcess {
+	try {
+		return spawn(process.execPath, args, options);
+	} catch (error) {
+		// Node permission failures can throw before a child emits an error.
+		return launchFailed(error instanceof Error ? error : new Error());
+	}
+}
+
+function launchFailed(error: NodeJS.ErrnoException): never {
+	writeSync(
+		2,
+		JSON.stringify({
+			code: "runtimeLaunchFailed",
+			reason: systemCode(error),
+			hint: "Check child process permissions, the Node executable, working directory and process limits.",
+		}) + "\n",
+	);
+	process.exit(1);
+}
+
 type RuntimeHost = Pick<NodeJS.EventEmitter, "on" | "off"> & { exit(code: number): void };
 
-/**
- * Forwards SIGTERM and SIGINT from the CLI to the runtime child and exits the CLI as the child
- * exits: with its exit code, or 128 plus the signal number when a signal ended it. A signal sent
- * only to the CLI's pid, as `docker stop`, systemd, and `kill` do, then stops the server too.
- *
- * @param runtime - The runtime child process
- * @param host - The CLI process
- */
+/** Allow application imports only after the runtime installs its signal handlers.
+ * Clean bootstrap interruption exits 0. Otherwise preserve the runtime status
+ * or map an unexpected signal to 128 plus its number. */
 export function relayRuntimeExit(runtime: ChildProcess, host: RuntimeHost = process): void {
+	const channel = runtime.stdio?.[3];
+	let ready = !channel;
+	let bootstrapStop: "requested" | "delivered" | undefined;
 	const forward = (signal: NodeJS.Signals) => {
-		runtime.kill(signal);
+		// A preload can observe and swallow signals, or never settle. Before
+		// permission to start, there are no application resources to drain.
+		try {
+			if (ready) {
+				runtime.kill(signal);
+				return;
+			}
+			if (bootstrapStop === "delivered") return;
+			bootstrapStop = "requested";
+			if (runtime.kill("SIGKILL")) bootstrapStop = "delivered";
+		} catch (error) {
+			deliveryFailed(error instanceof Error ? error : undefined);
+		}
 	};
 	host.on("SIGTERM", forward);
 	host.on("SIGINT", forward);
+	if (channel instanceof Socket) {
+		// A group signal can close the pipe before the acknowledgement.
+		channel.once("error", () => channel.destroy());
+		channel.once("data", () => {
+			if (bootstrapStop) {
+				channel.end("stop");
+				return;
+			}
+			ready = true;
+			channel.end("start");
+		});
+	}
+	const deliveryFailed = deliveryWarning();
+	runtime.on("error", (error: NodeJS.ErrnoException) => {
+		if (runtime.pid === undefined) launchFailed(error);
+		deliveryFailed(error);
+	});
 	runtime.once("exit", (code, signal) => {
 		host.off("SIGTERM", forward);
 		host.off("SIGINT", forward);
+		// Signals can end Node during a preload. The generated app has not started
+		// and Routa has no registered resources to release.
+		if (bootstrapStop === "delivered" && signal === "SIGKILL") return host.exit(0);
+		if (!ready && (signal === "SIGTERM" || signal === "SIGINT")) return host.exit(0);
 		host.exit(signal ? 128 + osConstants.signals[signal] : (code ?? 1));
 	});
 }
@@ -356,7 +539,16 @@ function prepareProjectServer(
 	if (validation.diagnostics.length > 0) {
 		return {
 			code: 1,
-			stderr: formatDiagnostics(validation.diagnostics),
+			stderr:
+				mode === "start"
+					? JSON.stringify({
+							code: "projectValidationFailed",
+							reason: validation.diagnostics[0]?.code,
+							file: safeSource(validation.diagnostics[0]?.file),
+							count: validation.diagnostics.length,
+							hint: "Run routa check for detailed source diagnostics, then rebuild.",
+						}) + "\n"
+					: formatDiagnostics(validation.diagnostics),
 			runtimeFile: "",
 			runtimeRoot: "",
 			useTsx: false,
@@ -408,7 +600,7 @@ function validateRuntimeOutput(
 	runtimeRoot: string,
 	routes: readonly RouteMetadata[],
 ): string | undefined {
-	const runtimeFiles = new Set(["src/routa.ts", ".routa/routes.gen.ts"]);
+	const runtimeFiles = new Set(["src/routa.ts", ".routa/routes.gen.ts", ".routa/app.gen.ts"]);
 
 	for (const route of routes) {
 		runtimeFiles.add(route.file);
@@ -434,11 +626,11 @@ function validateRuntimeOutput(
 		const outputFile = join(runtimeRoot, file.replace(/\.ts$/, ".js"));
 
 		if (!existsSync(outputFile)) {
-			return `Missing compiled runtime output for ${file}. Run routa build first.`;
+			return `Missing compiled runtime output for ${safeSource(file) ?? "a project module"}. Run routa build first.`;
 		}
 
 		if (statSync(outputFile).mtimeMs < statSync(sourceFile).mtimeMs) {
-			return `Compiled runtime output for ${file} is stale. Run routa build first.`;
+			return `Compiled runtime output for ${safeSource(file) ?? "a project module"} is stale. Run routa build first.`;
 		}
 	}
 

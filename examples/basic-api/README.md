@@ -40,3 +40,9 @@ src/routes/users/$userId/posts/schemas.ts
 ```
 
 Routa owns generated project metadata in `.routa/`. Commit those files so OpenAPI drift and regeneration safety work across machines.
+
+## Production shutdown
+
+Run `pnpm build`, then run `./node_modules/.bin/routa start` and press Ctrl+C.
+The CLI drains requests and releases application services. To own the signal and
+exit policy yourself, run `node dist/src/server.js` instead. See `src/server.ts`.

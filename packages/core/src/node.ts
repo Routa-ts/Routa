@@ -19,7 +19,7 @@ type Phase =
 	| "listener"
 	| "requestCleanup"
 	| "applicationCleanup";
-type Failure = Readonly<{ code: string; phase: Phase; file?: string }>;
+type Failure = Readonly<{ code: string; phase: Phase; file?: string; reason?: string }>;
 type Pending = {
 	initialization: number;
 	requestExecution: number;
@@ -167,7 +167,7 @@ export function startServer(app: Definition) {
 		}
 		return bounded.promise;
 	}
-	function fail(code: string, phase: Phase, file?: string) {
+	function fail(code: string, phase: Phase, file?: string, reason?: "EACCES" | "EADDRNOTAVAIL") {
 		if (state === "stopped") return;
 		pending.initialization = 0;
 		// Only report bounded, project-relative generated keys. Never expose import errors or URLs.
@@ -180,7 +180,12 @@ export function startServer(app: Definition) {
 			&& !file.includes("..")
 				? file
 				: undefined;
-		const failure = Object.freeze({ code, phase, ...(source && { file: source }) });
+		const failure = Object.freeze({
+			code,
+			phase,
+			...(source && { file: source }),
+			...(reason && { reason }),
+		});
 		primaryFailure ??= failure;
 		record(failure);
 		void shutdown();
@@ -367,13 +372,24 @@ export function startServer(app: Definition) {
 			server = listener;
 			const ready = Promise.withResolvers<void>();
 			listener.on("error", (error: NodeJS.ErrnoException) => {
+				let code: string | undefined;
+				try {
+					code = error.code;
+				} catch {
+					// A throwing accessor must not prevent shutdown.
+				}
 				const reason =
-					error.code === "EADDRINUSE"
+					code === "EADDRINUSE"
 						? "addressInUse"
-						: error.code === "ENOTFOUND"
+						: code === "ENOTFOUND"
 							? "hostNotFound"
 							: "listenerFailed";
-				fail(reason, "listener");
+				fail(
+					reason,
+					"listener",
+					undefined,
+					code === "EACCES" || code === "EADDRNOTAVAIL" ? code : undefined,
+				);
 				ready.resolve();
 			});
 			listener.once("close", () => ready.resolve());
@@ -406,6 +422,7 @@ export function startServer(app: Definition) {
 	return Object.freeze({
 		started: started.promise,
 		closed: closed.promise,
+		shutdownReport: bounded.promise,
 		shutdown,
 		get state(): State {
 			return state;

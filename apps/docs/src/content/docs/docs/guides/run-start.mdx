@@ -46,7 +46,7 @@ so a broken contract never reaches the server.
 The default logger writes one JSON line per event and reports a successful start:
 
 ```txt
-{"timestamp":"2026-01-01T00:00:00.000Z","level":"info","event":"api.started","message":"Routa API started.","data":{"host":"127.0.0.1","port":3000,"routes":4}}
+{"timestamp":"2026-01-01T00:00:00.000Z","level":"info","event":"api.started","message":"Routa API started.","data":{"port":3000,"routes":4}}
 ```
 
 Each prepared response is logged at `info`, so a `curl` should produce a second line. Its
@@ -74,14 +74,61 @@ path it stubbed.
 Stubbed src/routes/reports/route.ts
 ```
 
+## Shutdown
+
+After building, send a signal directly to the production CLI in a POSIX shell.
+This example assumes a status route at the default address.
+
+```sh
+./node_modules/.bin/routa start &
+pid=$!
+curl --retry 5 --retry-connrefused http://127.0.0.1:3000/status
+kill -TERM "$pid"
+wait "$pid"
+```
+
+A clean stop exits 0. [Configure the budget](/docs/reference/configuration/#lifecycle)
+below your supervisor's grace period. At expiry, pending requests receive
+cancellation through `ctx.signal` and the CLI exits 1. Pending counts describe
+that instant. Work and cleanup may still be unfinished. A blocked JavaScript
+event loop delays the deadline callback, so use your supervisor for a hard
+wall-clock limit.
+
+For a custom executable, install handlers in your entry point and choose your
+own exit policy. The Node API itself never exits or installs signal handlers.
+
+```ts title="src/server.ts"
+import { startServer } from "@routa-ts/core/node";
+import { app } from "../.routa/app.gen.js";
+
+const server = startServer(app);
+const stop = () => {
+	void server.shutdown();
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+
+// Pending promises alone cannot keep Node alive to receive signals during startup.
+setInterval(() => {}, 2_147_483_647);
+// A fatal listener failure also starts shutdown. This executable owns exit policy.
+const report = await server.shutdownReport;
+if (report.outcome === "deadlineExceeded" || report.failureCount > 0) {
+	console.error(report);
+	process.exit(1);
+}
+process.exit(0);
+```
+
 ## Troubleshooting
 
-| Problem                                                                                 | Fix                                                                                                                                                                                                                 |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                                                                                                                          |
-| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                           |
-| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                 |
-| `Port 3000 on 127.0.0.1 is already in use.`                                             | Another process holds the port. Stop it, or set `PORT`. Routa also logs `api.start_failed` with the host and port. `routa start` exits `1`; `routa dev` keeps watching and restarts the server when a file changes. |
+| Problem                                                                                 | Fix                                                                                                                     |
+| --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                              |
+| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                               |
+| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.     |
+| `projectValidationFailed`                                                               | Check the reported system code and source path. Install TypeScript for the target platform and run `routa check` there. |
+| `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                               |
+| `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1. The dev supervisor keeps watching for changes.               |
 
 <Aside type="caution" title="v0 status">
 	Development supervision and the built `start` runtime are implemented in v0. `routa

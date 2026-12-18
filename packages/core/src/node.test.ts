@@ -1,7 +1,7 @@
 /// <reference lib="es2024.promise" />
 import { setTimeout as delay } from "node:timers/promises";
 import { createLogger } from "./logger.js";
-import { createMiddleware, createRoute } from "./index.js";
+import { createMiddleware, createRoute, requireAuth } from "./index.js";
 import { z } from "zod";
 import { connect, type Socket, type Server } from "node:net";
 import { once } from "node:events";
@@ -286,7 +286,9 @@ it("treats a running listener error as fatal without exposing its text", async (
 	const socket = connect(port, "127.0.0.1");
 	try {
 		socket.end();
-		const report = await server.closed;
+		const report = await server.shutdownReport;
+		expect(server.shutdown()).toBe(server.shutdownReport);
+		expect(await server.closed).toBe(report);
 		expect(report.failureCount).toBe(2);
 		expect(report.primaryFailure).toEqual({
 			code: "listenerFailed",
@@ -886,20 +888,27 @@ it.each([{}, { default: {} }])("identifies an invalid route export %j", async (m
 	expect((await server.closed).primaryFailure?.file).toBe(file);
 });
 
-it("identifies a missing middleware export", async () => {
+it.each(["missing export", "unlisted guard"])("identifies a middleware %s", async (problem) => {
 	const file = "src/routes/middleware.ts";
 	const server = startServer({
 		...project(),
 		modules: {
 			".routa/routes.gen.ts": async () => ({
+				routaAuthenticationSchemes: ["userToken"],
 				routaRoutes: [
-					{ file: "route.ts", path: "/", methods: ["GET"], middleware: [{ file, name: "audit" }] },
+					{
+						file: "route.ts",
+						path: "/",
+						methods: ["GET"],
+						middlewareFiles: [file],
+						middleware: problem === "missing export" ? [{ file, name: "audit" }] : [],
+					},
 				],
 			}),
 			"route.ts": async () => ({
 				default: { get: { responses: { ok: { status: 204 } }, run: () => ({ type: "ok" }) } },
 			}),
-			[file]: async () => ({}),
+			[file]: async () => (problem === "missing export" ? {} : { signedIn: requireAuth() }),
 		},
 	});
 	await expect(server.started).rejects.toEqual({
