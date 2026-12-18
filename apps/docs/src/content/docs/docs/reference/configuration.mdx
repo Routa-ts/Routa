@@ -200,7 +200,7 @@ the request logger, so their data starts with `requestId`, then `correlationId` 
 | Event                    | Level   | Data                                                                                                |
 | ------------------------ | ------- | --------------------------------------------------------------------------------------------------- |
 | `api.started`            | `info`  | `port`, `routes`, plus `host` in development                                                        |
-| `api.failed`             | `error` | `startServer` failure code and phase                                                                |
+| `api.failed`             | `error` | `startServer` failure `code` and `phase`, and a `file` or `reason` when one is safe to show         |
 | `api.deadline_exceeded`  | `error` | The shutdown budget expired                                                                         |
 | `api.stopped`            | `info`  | Tracked work and cleanup settled                                                                    |
 | `api.start_failed`       | `error` | Development only. `error`, `host`, `port`                                                           |
@@ -232,15 +232,34 @@ or middleware context validation fails, `issueCount` is the number of issues Rou
 an issue's path, which can hold request data such as a record key, or the rejected response
 or context values.
 
-For request cleanup, development server application cleanup and in-memory startup rollback, Routa logs
-`services.cleanup_failed` at `error` level when a cleanup callback throws or rejects. Its
-`failureCount` is how many callbacks failed. Like the request events, it holds no error's
-message, name, or stack. For a request's services it goes through the request logger, so it
-starts with `requestId`, then `correlationId` when present. In-memory `dispose()`
-rejects with an `AggregateError` of the original errors. For application cleanup,
-`routa start` uses the same reporting as the Node API.
-[`startServer`](/docs/reference/core/#startserver) logs `api.failed` and includes
-each failure in the final count. No logged event includes the thrown error text.
+For request cleanup, and for startup rollback in `routa dev` and the in-memory helpers,
+Routa logs `services.cleanup_failed` at `error` level once a scope's callbacks settle,
+with `failureCount` set to how many failed. Like the request events, it holds no error's
+message, name, or stack. For a request's services it goes through the request logger, so
+it starts with `requestId`, then `correlationId` when present. In-memory `dispose()`
+rejects with an `AggregateError` of the original errors. `routa dev` does not run
+application cleanup when it restarts or stops.
+
+### Production Lifecycle Events
+
+[`startServer`](/docs/reference/core/#startserver) and `routa start` report lifecycle
+failures differently from development:
+
+- `api.failed` replaces `api.start_failed`. It has a `code` and `phase`, and a `file` or
+  `reason` when one is safe to show, instead of `error`, `host` and `port`.
+- `api.started` omits `host` and logs the bound port, so `port: 0` shows the port the
+  system assigned.
+- A failed application cleanup logs one `api.failed` event per callback, with code
+  `cleanupFailed` and phase `applicationCleanup`, instead of one `services.cleanup_failed`
+  event. Count those events for an application cleanup alert.
+- Request cleanup failures still log `services.cleanup_failed`, so keep request cleanup
+  alerts on that event. During shutdown each failed request callback also logs `api.failed`
+  with phase `requestCleanup`.
+- The shutdown report's `failureCounts` and the terminal diagnostic's `failureCount` count
+  lifecycle failures only. They include request cleanup failures during shutdown, not
+  earlier ones.
+
+No logged event includes the thrown error text.
 
 ## `correlation`
 

@@ -363,7 +363,7 @@ export default createRouteRoot("/invalid")({
 		}
 	}
 }
-function killGroup(pid) {
+export function killGroup(pid) {
 	try {
 		process.kill(-pid, "SIGKILL");
 	} catch (error) {

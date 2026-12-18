@@ -91,8 +91,13 @@ Generated .routa/routes.gen.ts, .routa/app.gen.ts, and .routa/testing.gen.ts for
 ### `.routa/app.gen.ts`
 
 Exports the reusable `app` definition for [startServer](/docs/reference/core/#startserver).
-Importing it evaluates `src/routa.ts` and its imports without calling the environment
-loader, constructing services or listening. Routa loads route modules when you start an instance.
+`app.config` is the default export of `src/routa.ts`, and `app.modules` maps each project file
+to a loader. `startServer` accepts the whole definition. The
+[startup check](/docs/guides/run-start/#startup-failures) builds a loader for
+[`createProjectApplication`](/docs/reference/core/#createprojectapplication) from
+`app.modules`. Importing `app.gen.ts` evaluates `src/routa.ts` and its imports without calling
+the environment loader, constructing services or listening. Routa loads route modules when you
+start an instance.
 
 ### `.routa/testing.gen.ts`
 

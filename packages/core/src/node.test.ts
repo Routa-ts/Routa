@@ -3,10 +3,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createLogger } from "./logger.js";
 import { createMiddleware, createRoute, requireAuth } from "./index.js";
 import { z } from "zod";
-import { connect, type Socket, type Server } from "node:net";
+import { connect, Server, type Socket } from "node:net";
 import { once } from "node:events";
 import * as diagnostics from "node:diagnostics_channel";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { createApplication } from "./hono.js";
 import { startServer } from "./node.js";
 
@@ -31,7 +31,10 @@ it("starts independent listeners and shares each shutdown", async () => {
 		const stop = first.shutdown();
 		expect(first.state).toBe("stopping");
 		expect(first.shutdown()).toBe(stop);
-		expect(await stop).toBe(await first.closed);
+		const report = await stop;
+		expect(report).toBe(await first.closed);
+		const parts = [report, report.pending, report.failures, report.failureCounts];
+		expect(parts.every((part) => Object.isFrozen(part))).toBe(true);
 		expect(first.state).toBe("stopped");
 		expect(second.state).toBe("running");
 	} finally {
@@ -116,6 +119,30 @@ it("cancels but retains ignored work beyond connection closure", async () => {
 	}
 });
 
+it.each([{}, { lifecycle: {} }])("expires after 30 seconds by default with %j", async (config) => {
+	const loading = Promise.withResolvers<void>();
+	const env = Promise.withResolvers<object>();
+	const loader = () => {
+		loading.resolve();
+		return env.promise;
+	};
+	const server = startServer(project({ ...config, env: loader }));
+	await loading.promise;
+	vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+	try {
+		let outcome: string | undefined;
+		void server.shutdown().then((report) => (outcome = report.outcome));
+		await vi.advanceTimersByTimeAsync(29_999);
+		expect(outcome).toBeUndefined();
+		await vi.advanceTimersByTimeAsync(1);
+		expect(outcome).toBe("deadlineExceeded");
+	} finally {
+		vi.useRealTimers();
+		env.resolve({});
+		await server.closed;
+	}
+});
+
 it.each([-1, 0.1, NaN, Infinity, 2 ** 31, "100", null])(
 	"rejects timeout %s before env",
 	async (shutdownTimeoutMs) => {
@@ -173,6 +200,7 @@ it("reports startup promptly and counts failures even behind stalled sequential 
 		pending: { applicationCleanup: 1, initialization: 0 },
 	});
 	expect(snapshot.failures).toHaveLength(10);
+	expect(snapshot.failures.every((failure) => Object.isFrozen(failure))).toBe(true);
 	expect(JSON.stringify(snapshot)).not.toContain("private");
 	expect(events).toEqual([]);
 	release.resolve();
@@ -181,9 +209,13 @@ it("reports startup promptly and counts failures even behind stalled sequential 
 	expect(snapshot.pending.applicationCleanup).toBe(1);
 });
 
-it("releases resources acquired after interruption once without listening", async () => {
+it("releases resources acquired after interruption once without listening", async ({
+	onTestFinished,
+}) => {
 	const factory = Promise.withResolvers<void>();
 	const release = Promise.withResolvers<void>();
+	const listen = vi.spyOn(Server.prototype, "listen");
+	onTestFinished(() => listen.mockRestore());
 	let count = 0;
 	const server = startServer(
 		servicesProject(async ({ onCleanup }) => {
@@ -199,6 +231,7 @@ it("releases resources acquired after interruption once without listening", asyn
 	release.resolve();
 	expect(await stop).toMatchObject({ outcome: "completed", failureCount: 0 });
 	expect(count).toBe(1);
+	expect(listen).not.toHaveBeenCalled();
 });
 
 it("tears down after an occupied port without stopping the existing listener", async () => {
@@ -356,6 +389,15 @@ it("shares one signal and holds application services through interrupted request
 		},
 	});
 	const { port } = await server.started;
+	const listenerClosed = Promise.withResolvers<void>();
+	const channel = diagnostics.channel("net.server.socket");
+	// Node sets the accepting server on each socket it publishes here. It is not part of the
+	// typed API, so this test reads it only to learn when the listener has closed.
+	const observe = (message: unknown) => {
+		const { socket } = message as { socket: Socket & { server?: Server } };
+		if (socket.localPort === port) socket.server?.once("close", () => listenerClosed.resolve());
+	};
+	channel.subscribe(observe);
 	const request = fetch(`http://127.0.0.1:${port}`).catch(() => undefined);
 	try {
 		await entered.promise;
@@ -368,8 +410,17 @@ it("shares one signal and holds application services through interrupted request
 			requestCleanup: 1,
 			transmissions: 1,
 		});
+		// The connections and the listener have closed. The request still holds the services.
+		// Fail clearly, instead of hanging, if Node stops publishing the accepting server.
+		const closedInTime = await Promise.race([
+			listenerClosed.promise.then(() => true),
+			delay(5000, false, { ref: false }),
+		]);
+		expect(closedInTime).toBe(true);
+		await new Promise((resolve) => setImmediate(resolve));
 		expect(events).toEqual([]);
 	} finally {
+		channel.unsubscribe(observe);
 		release.resolve();
 		await server.shutdown();
 		await request;
@@ -378,7 +429,7 @@ it("shares one signal and holds application services through interrupted request
 		{ code: "cleanupFailed", phase: "requestCleanup" },
 	]);
 	expect(events).toEqual(["request", "app"]);
-});
+}, 15_000);
 
 it("keeps a stalled socket transmission distinct from handler work", async () => {
 	let signal: AbortSignal | undefined;
