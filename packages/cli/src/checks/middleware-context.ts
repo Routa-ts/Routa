@@ -232,6 +232,22 @@ function isFunctionNode(node: ts.Node): node is FunctionNode {
 	);
 }
 
+/** A function, accessor or constructor: each has its own parameters and `var` scope. */
+type VarScope =
+	| FunctionNode
+	| ts.GetAccessorDeclaration
+	| ts.SetAccessorDeclaration
+	| ts.ConstructorDeclaration;
+
+function isVarScope(node: ts.Node): node is VarScope {
+	return (
+		isFunctionNode(node)
+		|| ts.isGetAccessorDeclaration(node)
+		|| ts.isSetAccessorDeclaration(node)
+		|| ts.isConstructorDeclaration(node)
+	);
+}
+
 /** Whether a nested function's own name or parameters shadow the continuation's name. */
 function rebinds(
 	fn: FunctionNode,
@@ -276,7 +292,7 @@ function payloadObject(
 		// An enclosing function that binds the name as a parameter, or as a `var` anywhere in its
 		// body, shadows any outer `const`; what that binding holds is not statically known.
 		if (
-			isFunctionNode(scope)
+			isVarScope(scope)
 			&& (scope.parameters.some((parameter) => bindsName(parameter.name, payload.text))
 				|| hoistsVar(scope, payload.text))
 		) {
@@ -322,12 +338,10 @@ function payloadObject(
 	return;
 }
 
-/** Whether a `var` in a function, outside the functions, accessors and classes nested in it, declares `name`. */
-function hoistsVar(fn: FunctionNode, name: string): boolean {
+/** Whether a `var` in a function, outside the scopes and classes nested in it, declares `name`. */
+function hoistsVar(fn: VarScope, name: string): boolean {
 	const visit = (node: ts.Node): boolean =>
-		!isFunctionNode(node)
-		&& !ts.isGetAccessorDeclaration(node)
-		&& !ts.isSetAccessorDeclaration(node)
+		!isVarScope(node)
 		&& !ts.isClassDeclaration(node)
 		&& !ts.isClassExpression(node)
 		&& ((ts.isVariableDeclarationList(node)
