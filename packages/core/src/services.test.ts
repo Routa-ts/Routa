@@ -177,11 +177,19 @@ describe("application services (runtime)", () => {
 	});
 
 	it("checks the result against the names declared before the factory ran", async () => {
-		const services = declaration(["clock"], () => {
-			(services as { names: readonly string[] }).names = ["other"];
+		const names = ["clock"];
+		const services = declaration(names, () => {
+			names.splice(0, 1, "other");
 			return { other: 1 };
 		});
 		await expect(createApplication([], { services })).rejects.toThrow(
+			'missing "clock"; unexpected "other"',
+		);
+		const replaced = declaration(["clock"], () => {
+			(replaced as { names: readonly string[] }).names = ["other"];
+			return { other: 1 };
+		});
+		await expect(createApplication([], { services: replaced })).rejects.toThrow(
 			'missing "clock"; unexpected "other"',
 		);
 	});

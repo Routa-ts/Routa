@@ -69,7 +69,8 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   `phase` on the rejection. A fatal listener error after startup also starts teardown.
 - `shutdown()` closes admission. Late requests receive a 503 when writable.
   The listener can keep its port while admitted responses drain. Refusals do not
-  extend the drain. Await `closed` before
+  extend the drain. A refusal still writing gets a short pause before Routa closes
+  its connection. Await `closed` before
   starting a replacement on the same port.
   Every call returns the same promise. Its immutable report has an `outcome` of
   `completed` or `deadlineExceeded`, `elapsedMs`, and `pending` counts for
@@ -109,7 +110,8 @@ reject startup with `invalidShutdownTimeoutMs` before environment or service
 initialization. Zero expires immediately, even with no pending requests. Only `startServer` applies this setting in this release. The first stop sets one budget across
 startup, draining and cleanup. Expiry closes connections and requests cancellation.
 It cannot preempt JavaScript. If blocking work delays expiry past the budget,
-`shutdown()` still reports `deadlineExceeded`. Your supervisor enforces wall-clock
+`shutdown()` still reports `deadlineExceeded`. Every pending count is zero when the
+work finished late. Your supervisor enforces wall-clock
 limits if the event loop stalls.
 
 Routa installs no signal handlers and never exits your process through this API.

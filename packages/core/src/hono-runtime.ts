@@ -217,12 +217,11 @@ export async function initializeApplication(
 ) {
 	const env = loadEnv === undefined ? undefined : await initializeEnvironment(loadEnv);
 	checkpoint();
-	// Read the contract before the factory runs, so the factory cannot replace it.
-	const names = declaration?.names;
-	const services =
-		declaration
-		&& names
-		&& exactServices(
+	let services: ServiceMapping | undefined;
+	if (declaration) {
+		// Copied before the factory runs, so the factory cannot change the contract.
+		const names = [...declaration.names];
+		services = exactServices(
 			await declaration.factory({
 				logger: settled.logger,
 				onCleanup: scope.onCleanup,
@@ -231,6 +230,7 @@ export async function initializeApplication(
 			names,
 			"application services factory",
 		);
+	}
 	checkpoint();
 	return honoApp(routes, settled, services, env);
 }
