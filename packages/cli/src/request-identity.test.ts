@@ -1057,6 +1057,17 @@ ${body}
 		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
 	});
 
+	it("reads a module payload past a var that belongs to a nested accessor", () => {
+		const source =
+			"const payload = { signal: undefined };\n"
+			+ middleware(
+				"run: ({ next }) => { const helper = { get value() { var payload = {}; return payload; } }; void helper; return next(payload); },",
+			);
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toContainEqual(
+			expect.objectContaining({ code: "ROUTA_CONTEXT_RESERVED" }),
+		);
+	});
+
 	it.each(["undefined", "null"])("rejects module-level signal payloads containing %s", (value) => {
 		const source =
 			"const payload = { signal: "

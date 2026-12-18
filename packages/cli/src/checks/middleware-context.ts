@@ -322,10 +322,12 @@ function payloadObject(
 	return;
 }
 
-/** Whether a `var` in a function, outside the functions and classes nested in it, declares `name`. */
+/** Whether a `var` in a function, outside the functions, accessors and classes nested in it, declares `name`. */
 function hoistsVar(fn: FunctionNode, name: string): boolean {
 	const visit = (node: ts.Node): boolean =>
 		!isFunctionNode(node)
+		&& !ts.isGetAccessorDeclaration(node)
+		&& !ts.isSetAccessorDeclaration(node)
 		&& !ts.isClassDeclaration(node)
 		&& !ts.isClassExpression(node)
 		&& ((ts.isVariableDeclarationList(node)
