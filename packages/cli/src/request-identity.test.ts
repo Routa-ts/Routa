@@ -1009,6 +1009,8 @@ ${body}
 		"for (const next of stages) next({ signal: ctx.signal });",
 		"switch (1) { case 1: const next = stages[0]; next({ signal: ctx.signal }); }",
 		"try {} catch (next) { if (typeof next === 'function') next({ signal: ctx.signal }); }",
+		"const o = { set v(next: (x: object) => void) { next({ signal: ctx.signal }); } }; void o;",
+		"new (class { constructor(next: (x: object) => void) { next({ signal: ctx.signal }); } })(() => {});",
 	])("distinguishes a local next from the continuation in %s", (statement) => {
 		const source =
 			"const stages = [({signal}: {signal: AbortSignal}) => signal.throwIfAborted()];\n"

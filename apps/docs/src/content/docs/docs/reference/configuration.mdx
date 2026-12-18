@@ -341,6 +341,10 @@ not a function:
 onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.
 ```
 
+When middleware fails after calling `next()`, Routa reports the failure once the
+downstream work settles. A handler that never settles delays the report as well as
+the response, so apply timeouts to the operations it awaits.
+
 `src/tracker.ts` is your own module. This one is a stand-in that keeps what it receives in
 memory; replace the body of `send` with a call to your error tracking client. The
 [full API example](/docs/examples/full-api/)'s `src/error-tracker.ts` is a complete version.

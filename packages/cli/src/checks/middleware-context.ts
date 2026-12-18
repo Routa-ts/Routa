@@ -83,7 +83,7 @@ function nextPayloadKeys(contract: ts.ObjectLiteralExpression): string[] {
 
 	const keys: string[] = [];
 	const visit = (node: ts.Node): void => {
-		if (node !== run && isFunctionNode(node) && rebinds(node, continuation)) {
+		if (node !== run && isVarScope(node) && rebinds(node, continuation)) {
 			return;
 		}
 
@@ -249,10 +249,7 @@ function isVarScope(node: ts.Node): node is VarScope {
 }
 
 /** Whether a nested function's own name or parameters shadow the continuation's name. */
-function rebinds(
-	fn: FunctionNode,
-	continuation: { binding: string } | { member: string },
-): boolean {
+function rebinds(fn: VarScope, continuation: { binding: string } | { member: string }): boolean {
 	const name = "binding" in continuation ? continuation.binding : continuation.member;
 	const bound = (binding: ts.BindingName): boolean =>
 		ts.isIdentifier(binding)
@@ -262,7 +259,8 @@ function rebinds(
 				);
 
 	return (
-		(!ts.isArrowFunction(fn)
+		(isFunctionNode(fn)
+			&& !ts.isArrowFunction(fn)
 			&& fn.name !== undefined
 			&& ts.isIdentifier(fn.name)
 			&& fn.name.text === name)

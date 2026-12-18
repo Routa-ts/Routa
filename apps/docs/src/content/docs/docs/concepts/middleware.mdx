@@ -334,7 +334,7 @@ What changes with the move:
   work before responding or releasing services, even if your middleware throws.
   This applies to Node, Hono and in-memory requests. Racing `next()` against a
   rejecting timer cannot bound the response time. If the handler never settles,
-  the middleware error cannot reach the client. Apply timeouts to the underlying
+  the middleware error cannot reach the client or `onRequestError`. Apply timeouts to the underlying
   operation and forward `ctx.signal` to cancellable work.
 - `next()` may be called at most once per middleware invocation.
 - Middleware must be referenced as a direct identifier of a `createMiddleware` export, or of
