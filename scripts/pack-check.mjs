@@ -252,6 +252,19 @@ const healthy = await runGroup("sh", ["-c", startupCheck], {
 });
 if (healthy.status !== 0 || !/Routa can listen on 127\.0\.0\.1:[1-9]\d*\./.test(healthy.stdout))
 	throw new Error(`The documented startup check failed.\n${healthy.stdout}${healthy.stderr}`);
+// Without HOST and PORT, the check falls back to the configuration (port 0) and the default host.
+const withoutAddress = { ...process.env, PATH: nodeFirstPath };
+delete withoutAddress.HOST;
+delete withoutAddress.PORT;
+const fallback = await runGroup("sh", ["-c", startupCheck], {
+	cwd: compositionDir,
+	env: withoutAddress,
+	ms: 10_000,
+});
+if (fallback.status !== 0 || !/Routa can listen on 127\.0\.0\.1:[1-9]\d*\./.test(fallback.stdout))
+	throw new Error(
+		`The documented startup check ignored the configured address.\n${fallback.stdout}${fallback.stderr}`,
+	);
 process.stdout.write("The documented startup check agrees with routa start.\n");
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
