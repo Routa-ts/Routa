@@ -136,7 +136,7 @@ through the `HOST` environment variable so local development keeps the safer def
 port?: number
 ```
 
-The TCP port to listen on. Defaults to `3000`. When the port is unavailable the CLI logs `api.start_failed` and sets a non-zero exit code. Programmatic `startServer(app)` rejects `started` with `addressInUse` when the port is already in use, or `listenerFailed` for other bind errors. It logs `api.failed` when enabled and leaves exit policy to you.
+The TCP port to listen on. Defaults to `3000`. When the port is unavailable the CLI logs `api.start_failed` and sets a non-zero exit code. Programmatic `startServer(app)` rejects `started` with `addressInUse` when the port is already in use, `hostNotFound` when the host does not resolve, or `listenerFailed` for other bind errors. It logs `api.failed` when enabled and leaves exit policy to you.
 
 **CLI override** — `PORT`. Programmatic servers use the configured port.
 
