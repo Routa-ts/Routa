@@ -695,6 +695,7 @@ it("generates a reusable Node definition without initializing the project", asyn
 	expectPassed(await run(["generate"], { cwd }));
 	const file = join(cwd, ".routa/app.gen.ts");
 	const source = readFileSync(file, "utf8");
+	rmSync(file);
 	expectPassed(await run(["check"], { cwd }));
 	expect(readFileSync(file, "utf8")).toBe(source);
 	const { app } = await import(pathToFileURL(file).href);

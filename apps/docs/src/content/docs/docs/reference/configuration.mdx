@@ -136,7 +136,7 @@ through the `HOST` environment variable so local development keeps the safer def
 port?: number
 ```
 
-The TCP port to listen on. Defaults to `3000`. When the port is unavailable the CLI logs `api.start_failed` and sets a non-zero exit code. Programmatic `startServer(app)` rejects `started` with `addressInUse`, logs `api.failed` when enabled and leaves exit policy to you.
+The TCP port to listen on. Defaults to `3000`. When the port is unavailable the CLI logs `api.start_failed` and sets a non-zero exit code. Programmatic `startServer(app)` rejects `started` with `addressInUse` when another process holds the port, or `listenerFailed` for other bind errors. It logs `api.failed` when enabled and leaves exit policy to you.
 
 **CLI override** — `PORT`. Programmatic servers use the configured port.
 
@@ -431,7 +431,7 @@ The callback runs whether or not logging is on: `logger: false` and a logger lev
 callback, which would put its text in your logs; send it to your tracker instead. Your
 application owns the tracker client, its delivery, and flushing it before the process exits.
 
-When Node cancels work at shutdown, the exact signal reason and native `AbortError` instances carrying it as their cause bypass the observer. Unrelated errors still reach it.
+When Node cancels work at shutdown, the exact signal reason bypasses the observer. So does a native error whose own `name` is `"AbortError"` and whose own `cause` is that reason, as Node's abortable timers produce. Unrelated errors still reach it.
 
 Startup and cleanup failures never reach this callback. A listener failure logs
 `api.start_failed` under `routa start`. With `startServer`, it logs `api.failed`

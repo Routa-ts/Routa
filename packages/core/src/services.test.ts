@@ -176,6 +176,16 @@ describe("application services (runtime)", () => {
 		}
 	});
 
+	it("checks the result against the names declared before the factory ran", async () => {
+		const services = declaration(["clock"], () => {
+			(services as { names: readonly string[] }).names = ["other"];
+			return { other: 1 };
+		});
+		await expect(createApplication([], { services })).rejects.toThrow(
+			'missing "clock"; unexpected "other"',
+		);
+	});
+
 	it("does not validate service members at runtime", async () => {
 		const app = await createApplication(
 			[servicesRoute((ctx) => typeof (ctx.services as { clock: unknown }).clock)],

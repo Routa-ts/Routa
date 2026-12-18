@@ -70,6 +70,10 @@ export function startServer(app: Definition) {
 	let server: Server | undefined;
 	let timeout = 30000;
 	let unfinishedUploads = 0;
+	// Admitted responses still writing. Refusals are best effort and never extend the drain.
+	let unsentAdmitted = 0;
+	let expired = false;
+	let loadingEnvironment = false;
 	let began = 0;
 	let primaryFailure: Failure | undefined;
 	const failures: Failure[] = [];
@@ -108,6 +112,7 @@ export function startServer(app: Definition) {
 		});
 	}
 	function expire() {
+		expired = true;
 		bounded.resolve(snapshot("deadlineExceeded"));
 		server?.closeAllConnections();
 		for (const controller of active) controller.abort(new RequestCancellationError());
@@ -116,14 +121,15 @@ export function startServer(app: Definition) {
 	async function finish() {
 		// Node may classify a response as idle after end() but before its bytes
 		// finish writing. Close admission first, then let close() reap idle sockets.
-		if (pending.transmissions) await transmitted.promise;
+		if (unsentAdmitted) await transmitted.promise;
 		const disconnected = new Promise<void>((resolve) => {
 			const listener = server;
 			if (!listener) return resolve();
-			// A client may still be writing before reading an early response. Give Node
-			// a short chance to close normally, reserving time for application cleanup.
+			// A client may still be writing before reading an early response, and a refusal
+			// may still be writing. Give Node a short chance to close normally, reserving
+			// time for application cleanup. close() stops new connections meanwhile.
 			const remaining = timeout - (performance.now() - began);
-			const grace = unfinishedUploads ? Math.min(100, remaining / 4) : 0;
+			const grace = unfinishedUploads || pending.transmissions ? Math.min(100, remaining / 4) : 0;
 			let reap: ReturnType<typeof setTimeout> | undefined;
 			listener.close(() => {
 				clearTimeout(reap);
@@ -140,6 +146,8 @@ export function startServer(app: Definition) {
 		});
 		pending.applicationCleanup = 0;
 		clearTimeout(timer);
+		// Blocking JavaScript can keep the timer from running after the budget elapses.
+		if (!expired && performance.now() - began >= timeout) expire();
 		state = "stopped";
 		const report = snapshot("completed");
 		bounded.resolve(report);
@@ -205,6 +213,7 @@ export function startServer(app: Definition) {
 					if (state === "stopping" && !active.size) drained.resolve();
 				}
 				pending.transmissions++;
+				if (admitted) unsentAdmitted++;
 				const socket = incoming.socket;
 				let queue = transmissions.get(socket);
 				if (!queue) {
@@ -226,8 +235,9 @@ export function startServer(app: Definition) {
 						});
 					}
 					pending.transmissions--;
+					if (admitted) unsentAdmitted--;
 					settleHalf();
-					if (state === "stopping" && !pending.transmissions) transmitted.resolve();
+					if (state === "stopping" && !unsentAdmitted) transmitted.resolve();
 				};
 				queue.add(sent);
 				outgoing.once("finish", sent);
@@ -328,13 +338,18 @@ export function startServer(app: Definition) {
 			checkpoint();
 			phase = "initialization";
 			code = "startupFailed";
+			loadingEnvironment = true;
 			const hono = await initializeApplication(
 				project.routes,
 				project.settled,
 				project.services,
 				project.config.env,
 				scope,
-				checkpoint,
+				() => {
+					// The first checkpoint follows the environment loader.
+					loadingEnvironment = false;
+					checkpoint();
+				},
 			);
 			checkpoint();
 			phase = "listener";
@@ -379,8 +394,9 @@ export function startServer(app: Definition) {
 			});
 			await ready.promise;
 		} catch (error) {
-			if (error !== interrupted)
-				fail(environmentFailures.get(error as object) ?? code, phase, failedModule);
+			// Only this attempt's loader names an environment code. A factory may rethrow one.
+			const environment = loadingEnvironment ? environmentFailures.get(error as object) : undefined;
+			if (error !== interrupted) fail(environment ?? code, phase, failedModule);
 		} finally {
 			pending.initialization = 0;
 		}

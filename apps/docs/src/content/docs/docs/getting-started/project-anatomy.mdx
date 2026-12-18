@@ -73,8 +73,8 @@ knows the context available at that path.
 ### `.routa/app.gen.ts`
 
 Exports the reusable `app` definition for [startServer](/docs/reference/core/#startserver).
-Importing it loads configuration without calling the environment loader, constructing
-services or listening. Route modules load when you start an instance.
+Importing it evaluates `src/routa.ts` and its imports without calling the environment
+loader, constructing services or listening. Routa loads route modules when you start an instance.
 
 ### `.routa/testing.gen.ts`
 

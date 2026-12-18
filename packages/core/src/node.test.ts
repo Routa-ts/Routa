@@ -7,6 +7,7 @@ import { connect, type Socket, type Server } from "node:net";
 import { once } from "node:events";
 import * as diagnostics from "node:diagnostics_channel";
 import { expect, it } from "vite-plus/test";
+import { createApplication } from "./hono.js";
 import { startServer } from "./node.js";
 
 function project(config: Record<string, unknown> = {}) {
@@ -617,6 +618,86 @@ it.each(["", "GET / HTTP/1.1\r\nHost: loca"])(
 	},
 );
 
+it("reports a factory that rethrows an earlier environment failure as a startup failure", async () => {
+	const saved: unknown = await createApplication([], {
+		env: () => {
+			throw Error("private");
+		},
+	}).catch((error: unknown) => error);
+	const server = startServer(
+		servicesProject(() => {
+			throw saved;
+		}),
+	);
+	await expect(server.started).rejects.toEqual({ code: "startupFailed", phase: "initialization" });
+	expect((await server.closed).primaryFailure).toEqual({
+		code: "startupFailed",
+		phase: "initialization",
+	});
+});
+
+it("reports expiry when cleanup blocks past the budget", async () => {
+	const server = startServer(
+		servicesProject(({ onCleanup }) => {
+			onCleanup(() => {
+				const end = performance.now() + 60;
+				while (performance.now() < end);
+			});
+			return { db: {} };
+		}, 20),
+	);
+	await server.started;
+	expect((await server.shutdown()).outcome).toBe("deadlineExceeded");
+	expect((await server.closed).outcome).toBe("completed");
+});
+
+it("does not let a refusal that is still writing hold the drain", async () => {
+	const entered = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const refused = Promise.withResolvers<void>();
+	const app = routed(async () => {
+		entered.resolve();
+		await release.promise;
+	}, 2000);
+	const server = startServer({
+		...app,
+		config: {
+			...app.config,
+			logger: createLogger({
+				sink: (event) => {
+					if (event.event === "http.response.prepared" && event.data?.status === 503)
+						refused.resolve();
+				},
+			}),
+		},
+	});
+	const { port } = await server.started;
+	const channel = diagnostics.channel("net.server.socket");
+	// Writes that never complete stand in for a client that stopped reading.
+	const stall = (message: unknown) => {
+		const { socket } = message as { socket: Socket & Record<"_write" | "_writev", unknown> };
+		if (socket.localPort === port) socket._write = socket._writev = () => {};
+	};
+	const admitted = fetch("http://127.0.0.1:" + port);
+	let late: Socket | undefined;
+	try {
+		await entered.promise;
+		const stop = server.shutdown();
+		channel.subscribe(stall);
+		late = connect(port, "127.0.0.1").on("error", () => {});
+		late.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+		await refused.promise;
+		release.resolve();
+		expect((await admitted).status).toBe(204);
+		expect(await stop).toMatchObject({ outcome: "completed" });
+	} finally {
+		channel.unsubscribe(stall);
+		release.resolve();
+		late?.destroy();
+		await server.shutdown();
+	}
+});
+
 it("reports a failed loader as settled at immediate expiry", async () => {
 	const server = startServer(
 		project({
@@ -776,8 +857,9 @@ it.each(["complete", "stalled"])("delivers an early rejection during a %s upload
 		);
 		if (!socket.write(mode === "complete" ? body : body.subarray(0, 1)))
 			await once(socket, "drain");
-		const [bytes] = await once(socket, "data");
-		expect(String(bytes)).toMatch(/^HTTP\/1.1 401/);
+		let head = "";
+		while (!head.includes("\r\n")) head += String((await once(socket, "data"))[0]);
+		expect(head).toMatch(/^HTTP\/1.1 401/);
 		expect((await server.shutdown()).outcome).toBe("completed");
 	} finally {
 		socket.destroy();

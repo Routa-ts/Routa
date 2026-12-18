@@ -55,15 +55,18 @@ does not rule out a reserved key on `T`. If TypeScript rejects `next(await load(
 pass the declared fields explicitly. This keeps the application record private
 and gives Routa a concrete payload to check.
 
-```ts
-function requireSession<T extends { tenant: string }>(load: () => Promise<T>) {
+```ts title="src/middleware/session.ts"
+import { createMiddleware } from "@routa-ts/core";
+import { z } from "zod";
+
+export function requireSession<T extends { tenant: string }>(load: () => Promise<T>) {
 	return createMiddleware({
 		provides: { tenant: z.string() },
 		run: async ({ next }) => {
-			const session = await load()
-			return next({ tenant: session.tenant })
+			const session = await load();
+			return next({ tenant: session.tenant });
 		},
-	})
+	});
 }
 ```
 

@@ -217,15 +217,18 @@ export async function initializeApplication(
 ) {
 	const env = loadEnv === undefined ? undefined : await initializeEnvironment(loadEnv);
 	checkpoint();
+	// Read the contract before the factory runs, so the factory cannot replace it.
+	const names = declaration?.names;
 	const services =
 		declaration
+		&& names
 		&& exactServices(
 			await declaration.factory({
 				logger: settled.logger,
 				onCleanup: scope.onCleanup,
 				...(env && { env }),
 			} as Parameters<typeof declaration.factory>[0]),
-			declaration.names,
+			names,
 			"application services factory",
 		);
 	checkpoint();

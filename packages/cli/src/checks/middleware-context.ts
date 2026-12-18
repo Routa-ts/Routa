@@ -287,8 +287,24 @@ function payloadObject(
 
 		if (loopOrCatchBinds(scope, payload.text)) return;
 
+		// A named function or class expression binds its own name inside itself.
+		if (
+			(ts.isFunctionExpression(scope) || ts.isClassExpression(scope))
+			&& scope.name?.text === payload.text
+		) {
+			return;
+		}
+
 		if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isCaseBlock(scope)) {
 			for (const statement of statementsIn(scope)) {
+				// A nearer function or class of that name shadows any outer `const`.
+				if (
+					(ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement))
+					&& statement.name?.text === payload.text
+				) {
+					return;
+				}
+
 				if (ts.isVariableStatement(statement)) {
 					const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
 

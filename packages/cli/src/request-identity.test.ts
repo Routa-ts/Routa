@@ -1039,6 +1039,21 @@ ${body}
 			},
 		`);
 		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
+		const reserved = source
+			.replace('const payload = { tenant: "a" };', "const payload = { signal: undefined };")
+			.replace('{ logger: "outer" }', '{ tenant: "a" }');
+		expect(diagnostics({ "src/routes/middleware.ts": reserved })).toContainEqual(
+			expect.objectContaining({ code: "ROUTA_CONTEXT_RESERVED" }),
+		);
+	});
+
+	it.each([
+		"run: ({ next }) => { function payload() {} return next(payload); },",
+		"run: ({ next }) => { class payload {} return next(payload); },",
+		"run: function payload({ next }) { return next(payload); },",
+	])("lets a nearer function or class shadow a module payload in %s", (run) => {
+		const source = 'const payload = { logger: "outer" };\n' + middleware(run);
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
 	});
 
 	it.each(["undefined", "null"])("rejects module-level signal payloads containing %s", (value) => {

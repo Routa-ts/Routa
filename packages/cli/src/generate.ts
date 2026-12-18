@@ -101,8 +101,10 @@ export function writeGeneratedState(
 			const file = join(cwd, ".routa", name);
 			const previous = existsSync(file) ? readFileSync(file, "utf8") : undefined;
 			if (previous === source) continue;
-			writeGeneratedFile(file, source);
+			mkdirSync(dirname(file), { recursive: true });
+			// Recorded before writing, so a write that fails partway is rolled back too.
 			changed.push({ file, previous });
+			writeFileSync(file, source);
 		}
 	} catch (error) {
 		for (const { file, previous } of changed) {
@@ -111,11 +113,6 @@ export function writeGeneratedState(
 		}
 		throw error;
 	}
-}
-
-function writeGeneratedFile(file: string, source: string): void {
-	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(file, source);
 }
 
 /**

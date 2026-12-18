@@ -68,7 +68,8 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   or listener failure starts teardown automatically. Inspect the safe `code` and
   `phase` on the rejection. A fatal listener error after startup also starts teardown.
 - `shutdown()` closes admission. Late requests receive a 503 when writable.
-  The listener can keep its port while responses drain. Await `closed` before
+  The listener can keep its port while admitted responses drain. Refusals do not
+  extend the drain. Await `closed` before
   starting a replacement on the same port.
   Every call returns the same promise. Its immutable report has an `outcome` of
   `completed` or `deadlineExceeded`, `elapsedMs`, and `pending` counts for
@@ -107,8 +108,9 @@ default 30,000 ms. Supply an integer from 0 through 2,147,483,647. Other values
 reject startup with `invalidShutdownTimeoutMs` before environment or service
 initialization. Zero expires immediately, even with no pending requests. Only `startServer` applies this setting in this release. The first stop sets one budget across
 startup, draining and cleanup. Expiry closes connections and requests cancellation.
-It cannot preempt JavaScript. Your supervisor enforces wall-clock limits if the
-event loop stalls.
+It cannot preempt JavaScript. If blocking work delays expiry past the budget,
+`shutdown()` still reports `deadlineExceeded`. Your supervisor enforces wall-clock
+limits if the event loop stalls.
 
 Routa installs no signal handlers and never exits your process through this API.
 Wait for every instance's `closed` before flushing shared application resources.
@@ -1975,7 +1977,8 @@ export function startHeartbeat(onCleanup: OnCleanup): void {
 when called after cleanup has started. A request cleanup failure logs `services.cleanup_failed` without
 changing the response. For application cleanup failures, `dispose()` rejects with
 an `AggregateError`. [`startServer`](#startserver) logs `api.failed` and records
-`cleanupFailed` in the shutdown report.
+`cleanupFailed` in its reports. A `shutdown()` report includes only failures recorded
+before it settled, so read `closed` for failures after the deadline.
 
 ## `ApplicationServicesContext`
 
@@ -2055,10 +2058,10 @@ type RequestServicesContext<TCtx = Record<string, unknown>> = {
 What a route-file or method services factory receives. When configured, `ctx.env` holds the same environment as the application factory. It carries no request or handler
 input.
 
-| Field       | Type                                                         | Purpose                                                                                                          |
-| ----------- | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
-| `ctx`       | `Readonly<TCtx>`, `RequestIdentityContext`, and `{ logger }` | Context the middleware before the scope provided, earlier services, the request identity, and the request logger |
-| `onCleanup` | `OnCleanup`                                                  | Registers a callback that Routa runs after the response is ready                                                 |
+| Field       | Type                                                                 | Purpose                                                                                                                                   |
+| ----------- | -------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `ctx`       | `Readonly<TCtx>`, `RequestIdentityContext`, and `{ logger, signal }` | Context the middleware before the scope provided, earlier services, the request identity, the request logger, and the cancellation signal |
+| `onCleanup` | `OnCleanup`                                                          | Registers a callback that Routa runs after the response is ready                                                                          |
 
 ```ts
 import type { RequestServicesContext } from "@routa-ts/core";
