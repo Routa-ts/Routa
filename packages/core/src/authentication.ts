@@ -1485,7 +1485,12 @@ async function authenticate(
 		);
 	}
 
-	lockIdentity(parsed.data as object, principal);
+	try {
+		lockIdentity(parsed.data as object, principal);
+	} catch (error) {
+		// A proxy trap on the principal threw; its error may carry application or provider detail.
+		throw new AuthenticatorError(scheme.name, error, "result");
+	}
 
 	return {
 		auth: Object.freeze({ status: "authenticated", scheme: scheme.name, principal: parsed.data }),

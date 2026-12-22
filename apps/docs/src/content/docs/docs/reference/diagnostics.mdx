@@ -377,8 +377,8 @@ In a folder middleware file, Routa also refuses a principal guard exported throu
 `var` or `export default`, and one reached through a binding or property it cannot follow,
 because each could run something other than what Routa reads. Earlier versions left some of
 these exports out of the chain without an error, so they never ran. Export them by name with
-`const`. Guards hidden behind wrapper calls or package imports are refused at startup
-instead. Ordinary middleware exports, including `export let` and aliases such as
+`const`. Guards static analysis cannot recognize, such as ones produced by a package or a
+wrapper call it cannot follow, are refused at startup instead. Ordinary middleware exports, including `export let` and aliases such as
 `export const legacy = audit`, are read as before.
 
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`

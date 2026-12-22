@@ -3035,6 +3035,72 @@ describe("authorization prerequisites", () => {
 		expect(result.routes[0]?.methodMiddleware.get?.[1]?.requiresPrincipal).toBe(true);
 	});
 
+	it("uses the effective middleware member, as the runtime does", () => {
+		const route = (member: string, extra: string) => {
+			const base = routeWith("", imports);
+			return (
+				base.split("\n").slice(0, 2).join("\n")
+				+ `\n${extra}\n`
+				+ base.split("\n").slice(2).join("\n").replace("\t\tmiddleware: [],", `\t\t${member},`)
+			);
+		};
+		const chain = (member: string, extra: string, more: Record<string, string> = {}) =>
+			validateProject(
+				project({ ...files(""), "src/routes/projects/route.ts": route(member, extra), ...more }),
+				{ write: false },
+			).routes[0]?.methodMiddleware.get?.map((m) => m.name);
+		expect(
+			chain("...defaults, middleware: []", "const defaults = { middleware: [requireAuth()] };"),
+		).toEqual([]);
+		expect(
+			chain("middleware: [], ...defaults", "const defaults = { middleware: [requireAuth()] };"),
+		).toEqual(["requireAuth"]);
+		expect(
+			chain("...shared", 'import { shared } from "../../shared/defaults.js";', {
+				"src/shared/policy.ts":
+					'import {createAuthorizationMiddleware} from "@routa-ts/core"; export const canRead = createAuthorizationMiddleware({action: "probe.read", check: () => false});',
+				"src/shared/defaults.ts":
+					'import {requireAuth} from "@routa-ts/core"; import {canRead} from "./policy.js"; export const shared = { middleware: [requireAuth(), canRead] };',
+			}),
+		).toEqual(["requireAuth", "canRead"]);
+		expect(
+			diagnostics({
+				...files(""),
+				"src/routes/projects/route.ts": route(
+					"middleware: [requireAuth()], ...unknown",
+					"declare const unknown: object;",
+				),
+			}).map((d) => d.code),
+		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
+	});
+
+	it("treats a const alias of a spread-flag guard as a guard, and skips ordinary aliases entirely", () => {
+		const strict =
+			'import {createMiddleware, authorizationDenied, requireAuth} from "@routa-ts/core"; export const login = requireAuth(); const flags = { requiresPrincipal: true } as const; const guard = createMiddleware({ ...flags, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result });';
+		const alias = validateProject(
+			project({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts": `${strict} export const protect = guard;`,
+			}),
+			{ write: false },
+		);
+		expect(alias.diagnostics).toEqual([]);
+		expect(alias.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toContain("protect");
+		expect(
+			diagnostics({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts": `${strict} export let protect = guard;`,
+			}).map((d) => d.code),
+		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
+		expect(
+			diagnostics({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts":
+					'import {createMiddleware} from "@routa-ts/core"; export const audit = createMiddleware({ run: ({ next }) => { void { requiresPrincipal: true }; return next(); } }); export const legacy = audit;',
+			}),
+		).toEqual([]);
+	});
+
 	it("keeps renamed ordinary constructors in folder files out of the chain, as before", () => {
 		const result = validateProject(
 			project({

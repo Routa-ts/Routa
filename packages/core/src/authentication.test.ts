@@ -1235,6 +1235,46 @@ it("types the authenticated principal's id and type as read-only", () => {
 	expect(instance).toBeTypeOf("function");
 });
 
+it("keeps principal errors private when locking or rechecking the identity throws", async () => {
+	const secret = () =>
+		new z.ZodError([{ code: "custom", path: ["id"], message: "provider-secret", input: 1 }]);
+	const proxied = z.any().transform(
+		() =>
+			new Proxy(
+				{ type: "user", id: "user_1" },
+				{
+					defineProperty: () => {
+						throw secret();
+					},
+				},
+			),
+	);
+	let reads = 0;
+	const flaky = z.any().transform(() => {
+		const principal = { type: "user" } as { type: string; id: string };
+		Object.defineProperty(principal, "id", {
+			get: () => {
+				reads += 1;
+				if (reads > 1) throw secret();
+				return "user_1";
+			},
+		});
+		return principal;
+	});
+	const guard = createAuthorizationMiddleware({ check: () => true });
+	for (const principal of [proxied, flaky]) {
+		const app = createHonoApp(
+			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+			{ authentication: { principal, schemes: { userToken } } },
+		);
+		const response = await app.request("/whoami", {
+			headers: { authorization: "Bearer valid-user" },
+		});
+		expect(response.status).toBe(500);
+		expect(await response.text()).not.toContain("provider-secret");
+	}
+});
+
 it("keeps the authenticated id and type fixed for every later middleware and policy", async () => {
 	const seen: string[] = [];
 	const tamper = createMiddleware({

@@ -172,8 +172,10 @@ exist and reading it is a type error.
 
 Routa makes the principal's `id` and `type` read-only after authentication, so later
 middleware and policies see who authenticated. A direct assignment to either is a type error,
-except for a class principal with private members, which keeps its declared type, and any
-assignment throws a `TypeError`. Normalize them in the principal schema instead, such as
+except for a class principal with private members, which keeps its declared type, and an
+assignment throws a `TypeError`. A principal Routa cannot redefine, such as a frozen one or one
+with a non-configurable accessor, is only compared before each policy; see the
+[middleware limits](/docs/concepts/middleware/#limits). Normalize them in the principal schema instead, such as
 `id: z.string().trim()`. The principal's other fields stay yours.
 
 ### `requireAuth` and Narrowing

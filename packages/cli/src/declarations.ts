@@ -500,7 +500,7 @@ export function parseTypeScriptFile(file: string, parser: ts.SourceFileParser): 
  * @param exportedOnly - Whether to include only exported variable declarations.
  * @returns The declared names and what `read` read from each.
  */
-export function variableDeclarations<T>(
+function variableDeclarations<T>(
 	file: string,
 	sourceFile: ts.SourceFile,
 	exportedOnly: boolean,

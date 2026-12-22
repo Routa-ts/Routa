@@ -441,14 +441,7 @@ async function runWithMiddleware(
 		}
 		let result: unknown;
 		try {
-			if (
-				item.requiresPrincipal
-				&& (auth?.status !== "authenticated"
-					|| ctx.auth !== auth
-					|| !principalIdentity
-					|| auth.principal.id !== principalIdentity.id
-					|| auth.principal.type !== principalIdentity.type)
-			) {
+			if (item.requiresPrincipal && !sameIdentity(auth, ctx.auth, principalIdentity)) {
 				throw new InvalidHandlerOutputError("Middleware requires an authenticated principal.");
 			}
 			result = Reflect.apply(run, item, [
@@ -752,6 +745,24 @@ function servicesChanged(
 	services: ServiceMapping | undefined,
 ): boolean {
 	return services === undefined ? Object.hasOwn(ctx, "services") : ctx.services !== services;
+}
+
+/**
+ * Whether `ctx.auth` is still the request's authenticated context with the identity
+ * authentication produced. A principal getter that throws counts as a mismatch, so its error,
+ * which may carry provider detail, never reaches the response.
+ */
+function sameIdentity(
+	auth: AuthContext | undefined,
+	current: unknown,
+	identity: Principal | undefined,
+): boolean {
+	if (auth?.status !== "authenticated" || current !== auth || !identity) return false;
+	try {
+		return auth.principal.id === identity.id && auth.principal.type === identity.type;
+	} catch {
+		return false;
+	}
 }
 
 /**
