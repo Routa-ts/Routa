@@ -768,7 +768,7 @@ export default createRouta({
 		const record = observed(key);
 
 		expect((await run(["generate"], { cwd })).code).toBe(0);
-		await expect(startRuntime(cwd, cwd, "dev")).rejects.toThrow("clock unavailable");
+		await expect(startRuntime(cwd, cwd)).rejects.toThrow("clock unavailable");
 		expect(record.events).toEqual(["pool acquired", "pool released"]);
 	});
 
@@ -785,7 +785,7 @@ export default createRouta({
 
 		try {
 			expect((await run(["generate"], { cwd })).code).toBe(0);
-			await startRuntime(cwd, cwd, "start");
+			await startRuntime(cwd, cwd);
 			await expect
 				.poll(() => consoleError.mock.calls.flat(), { timeout: 5_000 })
 				.toContain(
@@ -834,7 +834,7 @@ export default createRouta({
 
 		try {
 			expect((await run(["generate"], { cwd })).code).toBe(0);
-			await startRuntime(cwd, cwd, "start");
+			await startRuntime(cwd, cwd);
 			await expect
 				.poll(() => record.events, { timeout: 5_000 })
 				.toEqual(["api.start_failed", "clock released", "services.cleanup_failed"]);
@@ -875,7 +875,7 @@ export default createRouta({
 		const record = observed(key);
 
 		expect((await run(["generate"], { cwd })).code).toBe(0);
-		await expect(startRuntime(cwd, cwd, "start")).rejects.toMatchObject({
+		await expect(startRuntime(cwd, cwd)).rejects.toMatchObject({
 			code: "ERR_SOCKET_BAD_PORT",
 		});
 		expect(record.events).toEqual(["clock released", "services.cleanup_failed"]);
@@ -910,7 +910,7 @@ export default createRouta({
 		const record = observed(key);
 
 		expect((await run(["generate"], { cwd })).code).toBe(0);
-		await expect(startRuntime(cwd, cwd, "start")).rejects.toMatchObject({
+		await expect(startRuntime(cwd, cwd)).rejects.toMatchObject({
 			code: "ERR_SOCKET_BAD_PORT",
 		});
 		expect(record.events.map((line) => JSON.parse(line).data)).toEqual([{ failureCount: 1 }]);

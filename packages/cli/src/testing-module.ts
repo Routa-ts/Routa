@@ -144,18 +144,20 @@ function projectModules(routes: readonly RouteMetadata[]): string[] {
 	return [...files].sort(compareText);
 }
 
-/** The specifier `.routa/testing.gen.ts` imports a project module through. */
+/** Keep ordinary imports literal for TypeScript. ESM treats %, # and ? as URL syntax. */
 function moduleSpecifier(file: string): string {
 	const emitted = file.replace(/\.ts$/, ".js");
-	return emitted.startsWith(".routa/") ? `./${emitted.slice(".routa/".length)}` : `../${emitted}`;
+	const relative = emitted.startsWith(".routa/")
+		? `./${emitted.slice(".routa/".length)}`
+		: `../${emitted}`;
+	if (!/[%#?]/.test(relative)) return JSON.stringify(relative);
+	const encoded = relative.split("/").map(encodeURIComponent).join("/");
+	return `new URL(${JSON.stringify(encoded)}, import.meta.url).href`;
 }
 
 function loaders(routes: readonly RouteMetadata[]) {
 	return projectModules(routes)
-		.map(
-			(file) =>
-				`\t${JSON.stringify(file)}: () => import(${JSON.stringify(moduleSpecifier(file))}),`,
-		)
+		.map((file) => `\t${JSON.stringify(file)}: () => import(${moduleSpecifier(file)}),`)
 		.join("\n");
 }
 

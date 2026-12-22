@@ -667,6 +667,7 @@ export default createRouteRoot("/status")({
 
 		const dev = await run(["dev", "--print"], { cwd });
 		writeCompiledRuntimeFiles(cwd, [
+			".routa/app.gen.ts",
 			"src/routa.ts",
 			".routa/routes.gen.ts",
 			"src/routes/status/route.ts",
@@ -742,6 +743,7 @@ export default createRouteRoot("/status")({
 
 		const dev = await run(["dev", "--print"], { cwd });
 		writeCompiledRuntimeFiles(cwd, [
+			".routa/app.gen.ts",
 			"src/routa.ts",
 			".routa/routes.gen.ts",
 			"src/routes/status/route.ts",

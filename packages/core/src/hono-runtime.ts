@@ -281,7 +281,7 @@ async function startApplication(
 /**
  * Builds a project's application instance without listening: it loads the generated route
  * metadata, `src/routa.ts`, the route modules, and their middleware, then constructs the
- * application services. `routa start` and generated test applications both build through it.
+ * application services. Generated test applications use this path. Production uses startServer.
  *
  * @param load - Imports a project module by its path from the project root
  * @throws When a replacement names a route, method, or scope that declares no services, when

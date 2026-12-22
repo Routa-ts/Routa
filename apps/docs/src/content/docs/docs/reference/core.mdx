@@ -67,6 +67,9 @@ ready. Shutdown moves through `stopping` to `stopped` and cannot restart the ins
   with code `startupInterrupted` and skips subsequent stages. An initialization
   or listener failure starts teardown automatically. Inspect the safe `code` and
   `phase` on the rejection. A fatal listener error after startup also starts teardown.
+- `shutdownReport` observes the same bounded result as `shutdown()` without
+  triggering it. This lets an executable handle automatic failure and signals
+  through one exit path. See the [custom executable](/docs/guides/run-start/#shutdown).
 - `shutdown()` closes admission. Late requests receive a 503 when writable.
   The listener can keep its port while admitted responses drain. Refusals do not
   extend the drain or appear in pending counts. A refusal still writing gets a short
@@ -93,21 +96,21 @@ Reports count request cleanup failures during shutdown and application cleanup
 failures. Earlier request cleanup failures stay in request logs. `failureCounts`
 gives totals by phase even when the first ten entries fill up.
 
-| Code                                                | What to check                                                        |
-| --------------------------------------------------- | -------------------------------------------------------------------- |
-| `invalidLogger`                                     | Use `createLogger` or disable logging with `false`.                  |
-| `missingModule`, `projectMismatch`                  | Check the project configuration, regenerate and rebuild.             |
-| `moduleLoadFailed`                                  | Check the generated imports and application module initialization.   |
-| `ROUTA_ENV_LOAD_FAILED`, `ROUTA_ENV_INVALID_RESULT` | Check environment inputs and return a non-null, non-array object.    |
-| `startupFailed`                                     | Check service construction and route registration.                   |
-| `addressInUse`, `invalidPort`, `hostNotFound`       | Choose an available port from 0 through 65535 and a resolvable host. |
-| `listenerFailed`                                    | Inspect the host and network configuration.                          |
-| `cleanupFailed`                                     | Check the registered callbacks in the reported phase.                |
+| Code                                                | What to check                                                                            |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `invalidLogger`                                     | Use `createLogger` or disable logging with `false`.                                      |
+| `missingModule`, `projectMismatch`                  | Check the project configuration, regenerate and rebuild.                                 |
+| `moduleLoadFailed`                                  | Check the generated imports and application module initialization.                       |
+| `ROUTA_ENV_LOAD_FAILED`, `ROUTA_ENV_INVALID_RESULT` | Check environment inputs and return a non-null, non-array object.                        |
+| `startupFailed`                                     | Check service construction and route registration.                                       |
+| `addressInUse`, `invalidPort`, `hostNotFound`       | Choose an available port from 0 through 65535 and a resolvable host.                     |
+| `listenerFailed`                                    | Check bind permissions (`reason: EACCES`) or local interfaces (`reason: EADDRNOTAVAIL`). |
+| `cleanupFailed`                                     | Check the registered callbacks in the reported phase.                                    |
 
 Configure `lifecycle: { shutdownTimeoutMs: 5000 }` in `createRouta` to change the
 default 30,000 ms. Supply an integer from 0 through 2,147,483,647. Other values
 reject startup with `invalidShutdownTimeoutMs` before environment or service
-initialization. Zero expires immediately, even with no pending requests. Only `startServer` applies this setting in this release. The first stop sets one budget across
+initialization. Zero expires immediately, even with no pending requests. Both `startServer` and `routa start` apply this setting. The first stop sets one budget across
 startup, draining and cleanup. Expiry closes connections and requests cancellation.
 It cannot preempt JavaScript. If blocking work delays expiry past the budget,
 `shutdown()` still reports `deadlineExceeded`. Every pending count is zero when the
@@ -146,6 +149,10 @@ Node runs `abort` listeners while Routa aborts the signal. Routa cannot catch wh
 they throw. A listener that throws, or an async listener that rejects, becomes an
 uncaught exception that can stop the process and every server in it. Catch failures
 inside the listeners you add.
+
+Use `ctx.signal.aborted` to detect cancellation even when the CLI and the application
+load separate copies of core. The `instanceof` check below requires both to use
+the same copy because each installation defines its own error class.
 
 ```ts title="src/cancellation.ts"
 import { RequestCancellationError } from "@routa-ts/core";
@@ -1249,8 +1256,7 @@ function createApplication<const R extends readonly HonoRoute<unknown>[]>(
 ```
 
 Creates one application instance. It awaits the optional [environment loader](/docs/reference/configuration/#env) once before it runs the services factory once, checks the returned
-names, and registers the routes with the services exposed as `ctx.services`. `routa dev` and
-`routa start` call it for you.
+names, and registers the routes with the services exposed as `ctx.services`. The production CLI uses [startServer](#startserver).
 
 | Option             | Type                              | Purpose                                                          |
 | ------------------ | --------------------------------- | ---------------------------------------------------------------- |
@@ -1330,7 +1336,7 @@ function createProjectApplication(
 ```
 
 Builds a project's application instance from its generated metadata without listening.
-`routa dev`, `routa start`, and the generated `createTestApp` all build through it, so a
+`routa dev` and the generated `createTestApp` build through it, so a
 test application runs the same routes, middleware chains, and services as the server.
 
 | Parameter                       | Type                                 | Purpose                                                                                                                   |
@@ -1632,8 +1638,9 @@ event or the error:
 TypeError: createLogger does not accept "transport". It accepts enabled, level, sink, redact, and now; send events to another backend from a sink.
 ```
 
-Loading `src/routa.ts`, in `routa dev`, `routa start`, or a test application, throws a
-`TypeError` when its `logger` is an object `createLogger` did not create:
+When `src/routa.ts` supplies a logger that `createLogger` did not create,
+`routa start` reports `invalidLogger`. Loading the same configuration in
+`routa dev` or a test application throws a `TypeError`:
 
 ```txt
 TypeError: src/routa.ts configures a logger that createLogger did not create. Routa accepts only loggers from createLogger, so redaction runs before any output. Forward events to your backend from a sink instead: logger: createLogger({ sink: (event) => backend.write(event) }). Set logger: false to turn logging off.
