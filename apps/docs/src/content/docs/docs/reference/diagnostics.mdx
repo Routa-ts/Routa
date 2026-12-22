@@ -373,6 +373,12 @@ Suggestion: Declare the createMiddleware contract in this project, such as in sr
 Declare the contract in the project and call the package from its `run`, as the
 [monorepo guide](/docs/guides/monorepos/) shows.
 
+Middleware exported through `let` or `var`, or through an alias of such a binding, is also
+refused, because it can be reassigned after Routa reads it. Earlier versions left some of
+these folder exports out of the chain without an error, so they never ran. Export them with
+`const`. A plain `export let` of a `createMiddleware({ ... })` call without
+`requiresPrincipal` is still read as before.
+
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`
 
 A middleware `provides` is something `routa check` cannot read, such as a function call, a
@@ -400,6 +406,37 @@ as an application service instead. Remove the request-ID handling from a middlew
 generated or copied a request ID, and keep anything else it does, such as authorization:
 every middleware, route-file and method services factory, and handler already reads
 `ctx.requestId`, and `correlation` accepts a caller's ID as `ctx.correlationId`.
+
+## Authorization
+
+### `ROUTA_PRINCIPAL_REQUIRED`
+
+A middleware with `requiresPrincipal: true`, or a `createAuthorizationMiddleware` guard,
+runs where no earlier `requireAuth()` has established an authenticated principal.
+
+**Fix:** place `requireAuth()` before it, in the same chain or an inherited folder. A later
+`requireAuth()` or `requires: ["auth"]` does not satisfy it. Configure `authentication` in
+`createRouta` first.
+
+### `ROUTA_PRINCIPAL_UNRESOLVED`
+
+`requiresPrincipal` is not the literal `true`.
+
+**Fix:** write `requiresPrincipal: true` or leave it out.
+
+### `ROUTA_AUTHORIZATION_UNRESOLVED`
+
+Routa cannot read a `createAuthorizationMiddleware` declaration, for example because its
+options are not an object literal, it is built by a factory, or it is exported through `let`.
+
+**Fix:** pass an object literal directly to `createAuthorizationMiddleware` and export the
+guard, or a `const` alias of it, with `const`.
+
+### `ROUTA_AUTHORIZATION_ACTION`
+
+An authorization `action` is blank or not a string literal Routa can read.
+
+**Fix:** write a nonblank string literal, or a `const` naming one, or omit `action`.
 
 ## Environment
 

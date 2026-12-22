@@ -2987,6 +2987,18 @@ describe("authorization prerequisites", () => {
 				'import {createAuthorizationMiddleware} from "@routa-ts/core"; export let block = createAuthorizationMiddleware({check:()=>false});',
 				"ROUTA_AUTHORIZATION_UNRESOLVED",
 			],
+			...[
+				"let a = strict; let b = a; export { b as block };",
+				"let b = strict; export const block = b;",
+				"const guards = { strict }; export let block = guards.strict;",
+				"const guards = { strict }; export const block = guards.strict;",
+			].map(
+				(tail) =>
+					[
+						`import {createMiddleware, authorizationDenied} from "@routa-ts/core"; const strict = createMiddleware({requiresPrincipal: true, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result}); ${tail}`,
+						"ROUTA_MIDDLEWARE_UNRESOLVED",
+					] as const,
+			),
 		] as const) {
 			expect(
 				diagnostics({ ...files("requireAuth()"), "src/routes/middleware.ts": source }).map(

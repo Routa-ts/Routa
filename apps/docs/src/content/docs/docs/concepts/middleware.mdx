@@ -431,8 +431,9 @@ The principal is your application's object. After authentication, Routa redefine
 middleware cannot change who a policy sees. With `z.any()`, `z.custom()` or
 `z.instanceof()` that is the object your authenticator returned. Assigning to either field
 then throws a `TypeError`, and Routa fails the request with a server error if they no
-longer match before a policy runs. A frozen principal, or one whose `id` or `type` is a
-non-configurable accessor, cannot be redefined; Routa only compares it before each policy.
+longer match before a policy runs. Routa cannot redefine the fields of a frozen, sealed or
+non-extensible principal, or a non-configurable accessor; for those it only compares `id`
+and `type` before each policy, so a change made while an async policy runs reaches it.
 Routa does not freeze the principal's other fields, so earlier middleware you write can
 still change values such as roles. The default denials are frozen, but their Zod schemas keep their
 methods; replacing one breaks every denial with a server error when response validation

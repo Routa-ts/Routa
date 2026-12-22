@@ -1187,11 +1187,18 @@ export function referencesGuard(
 	file: string,
 	node: ts.Node,
 	parser: ts.SourceFileParser,
-	constructor: "requireAuth" | "createAuthorizationMiddleware" = "requireAuth",
+	constructor:
+		| "requireAuth"
+		| "createAuthorizationMiddleware"
+		| "requiresPrincipal" = "requireAuth",
 	seen = new Set<string>(),
 ): boolean {
 	const visit = (child: ts.Node): boolean => {
-		if (coreExportName(child) === constructor) {
+		if (
+			constructor === "requiresPrincipal"
+				? ts.isPropertyAssignment(child) && propertyName(child.name) === constructor
+				: coreExportName(child) === constructor
+		) {
 			return true;
 		}
 

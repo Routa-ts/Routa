@@ -120,6 +120,23 @@ export function parseMiddlewareFile(
 			});
 			continue;
 		}
+
+		// A principal guard Routa cannot follow would be missing from the graph and refused at startup.
+		if (
+			value
+			&& !ts.isArrowFunction(value)
+			&& !ts.isFunctionExpression(value)
+			&& referencesGuard(cwd, exported.file, value, parser, "requiresPrincipal")
+		) {
+			diagnostics.push({
+				code: "ROUTA_MIDDLEWARE_UNRESOLVED",
+				severity: "error",
+				file,
+				message: `Cannot read the principal guard contract for ${exported.exportedName}.`,
+				suggestion: `Export ${exported.exportedName} with const, set to a createMiddleware call or a const alias of one.`,
+			});
+			continue;
+		}
 		const guard = folderGuard(cwd, file, exported, parser, authentication, readsMiddleware);
 		middleware.push(...(guard.metadata ? [guard.metadata] : []));
 		diagnostics.push(...guard.diagnostics);
