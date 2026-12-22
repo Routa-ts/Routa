@@ -2985,6 +2985,29 @@ describe("authorization prerequisites", () => {
 			}).map((d) => d.code),
 		).toContain("ROUTA_AUTHORIZATION_UNRESOLVED");
 	});
+	it("follows a const alias of requireAuth() in a route file", async () => {
+		const cwd = project({
+			...files("login, " + helper),
+			"src/routes/projects/route.ts":
+				"const login = requireAuth();\n" + routeWith("login, " + helper, imports).replace(/^/, ""),
+		});
+		const source = readFileSync(join(cwd, "src/routes/projects/route.ts"), "utf8");
+		const [first, ...rest] = source.split("\n");
+		writeFileSync(
+			join(cwd, "src/routes/projects/route.ts"),
+			[...rest.slice(0, 2), first, ...rest.slice(2)].join("\n"),
+		);
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(result.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toEqual([
+			"requireAuth",
+			"allow",
+		]);
+		expectPassed(await run(["generate"], { cwd }));
+		const { application } = await createProjectApplication(cwd, cwd, "dev");
+		expect((await application.fetch(new Request("http://localhost/projects"))).status).toBe(401);
+		await application.dispose();
+	});
 	it("follows const aliases to their declaration in folder and method middleware", () => {
 		const cwd = project({
 			"src/policy.ts":

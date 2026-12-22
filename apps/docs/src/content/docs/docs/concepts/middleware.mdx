@@ -396,8 +396,9 @@ boolean checks in hand-written middleware. Keep the default denial off explicit
   the middleware error cannot reach the client or `onRequestError`. Apply timeouts to the underlying
   operation and forward `ctx.signal` to cancellable work.
 - `next()` may be called at most once per middleware invocation.
-- Middleware must be referenced as a direct identifier of a `createMiddleware` export, or of
-  a typed helper's, such as `defineRateLimitMiddleware({ ... })`. Spreading an array or
+- Middleware must be referenced as an identifier of a `createMiddleware` declaration, or of
+  a typed helper's, such as `defineRateLimitMiddleware({ ... })`, directly or through `const`
+  aliases. Spreading an array or
   computing the value at runtime produces `ROUTA_MIDDLEWARE_UNRESOLVED`, because Routa could
   not check the contract.
 - A middleware that requires services must run where each service exists with a compatible
@@ -424,6 +425,11 @@ custom credentials, calls one authenticator, and enforces
 [`requireAuth`](/docs/reference/core/#requireauth) inline and in folders; see
 [Authentication](/docs/concepts/authentication/). Your application still owns
 credential verification, authorization rules, policy correctness, and secrets.
+
+The principal is your application's object. Before a policy runs, Routa checks that its
+`id` and `type` still match what authentication produced and fails the request with a
+server error if they changed. Routa does not freeze the principal's other fields, so
+earlier middleware you write can still change values such as roles.
 
 <Aside type="caution" title="v0 status">
 	The typed middleware surface described here is implemented in v0. Built-in auth provider

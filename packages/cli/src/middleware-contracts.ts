@@ -165,15 +165,17 @@ export function parseRouteFileMiddleware(
 	const methods: Record<string, MiddlewareMetadata[]> = {};
 	const unresolved: string[] = [];
 	const metadataForMiddleware = (expression: ts.Expression): MiddlewareMetadata | undefined => {
-		const guard = requireAuthMiddleware(expression, routeFile, authentication);
+		const resolved = resolveConstant(cwd, routeFile, expression, parser);
+		const guard =
+			requireAuthMiddleware(expression, routeFile, authentication)
+			?? (resolved && requireAuthMiddleware(resolved.expression, resolved.file, authentication));
 
 		if (guard) {
 			diagnostics.push(...guard.diagnostics);
 			return guard.metadata;
 		}
 
-		const resolved = resolveConstant(cwd, routeFile, expression, parser);
-		if (!resolved || coreCall(resolved.expression, "requireAuth")) return;
+		if (!resolved) return;
 		const declaration = read(resolved.expression, resolved.file);
 		if (!declaration) return;
 		const node = unwrapExpression(expression);
