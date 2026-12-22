@@ -417,9 +417,10 @@ The rejection is an ordinary middleware outcome. Its body, headers, and cookies 
 the same validation as any other reject, and an invalid result or a throwing `result`
 function follows the server-error path. Write the denial in place or as a `const` that
 `routa check` can read. Write a `result` function in place, where it receives the
-policy's argument types, and declare that guard as a `const` as in the example. Written
-directly inside a route's `middleware` array, the function's `type` widens to `string`
-unless you add `as const`. A shared `const` denial uses a fixed result.
+policy's argument types, and declare that guard as a `const`. TypeScript widens string
+literals a function returns, so write its result as `{ ... } as const` when `type` or a
+`z.literal` field would otherwise become `string`, and always when the guard sits directly
+inside a route's `middleware` array. A shared `const` denial uses a fixed result.
 
 Guards that name the same denial `const` share one outcome, and ordinary middleware can
 share it too with `rejects: hiddenReport.rejects` and `return hiddenReport.result`. Two
