@@ -682,6 +682,7 @@ function middlewareMetadata(
 						denial?.file ?? declarationFile,
 						denial?.record ?? contract,
 						parser,
+						typeof denial === "object" ? denial.name : undefined,
 					),
 		security: middlewareSecurity(contract),
 		permissions: declaration.authorization
@@ -706,9 +707,34 @@ function middlewareMetadata(
 export type Denial =
 	| "authorizationDenied"
 	| "authorizationDeniedHead"
-	| { file: string; record: ts.ObjectLiteralExpression };
+	| { file: string; record: ts.ObjectLiteralExpression; name?: string | undefined };
 
-/** `authorizationDenied.rejects` or `authorizationDeniedHead.rejects` in ordinary middleware. */
+/**
+ * `X.rejects` where X is a core default denial, or a `const` object, possibly imported or
+ * aliased, whose `rejects` is written in place, such as a custom denial an ordinary middleware
+ * shares with a guard.
+ */
+function sharedRejects(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+): Denial | undefined {
+	const found = resolveConstant(cwd, file, value, parser);
+	const reference = found?.expression;
+	if (!reference || !ts.isPropertyAccessExpression(reference) || reference.name.text !== "rejects")
+		return;
+	const core = coreExportName(reference.expression);
+	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
+	const owner = resolveConstant(cwd, found.file, reference.expression, parser);
+	const record = objectLiteral(owner?.expression);
+	const rejects = record && objectProperty(record, "rejects");
+	return owner && record && rejects && objectLiteral(rejects.initializer)
+		? { file: owner.file, record, name: owner.name }
+		: undefined;
+}
+
+/** The denial an ordinary middleware's `rejects` shares, when it names one. */
 function ordinaryDenial(
 	cwd: string,
 	file: string,
@@ -716,13 +742,7 @@ function ordinaryDenial(
 	parser: ts.SourceFileParser,
 ): Denial | undefined {
 	const rejects = propertyValue(contract, "rejects");
-	const reference = rejects && resolveConstant(cwd, file, rejects, parser)?.expression;
-	const core =
-		reference
-		&& ts.isPropertyAccessExpression(reference)
-		&& reference.name.text === "rejects"
-		&& coreExportName(reference.expression);
-	return core === "authorizationDenied" || core === "authorizationDeniedHead" ? core : undefined;
+	return rejects && sharedRejects(cwd, file, rejects, parser);
 }
 
 /**
@@ -743,15 +763,25 @@ function authorizationDenial(
 	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
 	const record = objectLiteral(found?.expression);
 	const rejects = record && objectProperty(record, "rejects");
-	const entries = rejects && objectLiteral(rejects.initializer)?.properties;
+	const shared =
+		found && rejects && !objectLiteral(rejects.initializer)
+			? sharedRejects(cwd, found.file, rejects.initializer, parser)
+			: undefined;
+	const owner =
+		typeof shared === "object"
+			? shared
+			: found && record && !shared
+				? { file: found.file, record, name: found.name }
+				: undefined;
+	const entries =
+		owner && objectLiteral(objectProperty(owner.record, "rejects")?.initializer)?.properties;
 	if (
-		found
-		&& record
-		&& !record.properties.some(ts.isSpreadAssignment)
+		owner
+		&& !record!.properties.some(ts.isSpreadAssignment)
 		&& entries?.length === 1
 		&& !ts.isSpreadAssignment(entries[0]!)
 	)
-		return { file: found.file, record };
+		return owner;
 	report(
 		"ROUTA_AUTHORIZATION_DENIAL",
 		"Authorization denial must be authorizationDenied, authorizationDeniedHead, or an object whose rejects declares exactly one rejection in place.",
@@ -806,6 +836,8 @@ function middlewareRejects(
 	file: string,
 	contract: ts.ObjectLiteralExpression,
 	parser: ts.SourceFileParser,
+	/** The `const` that declares `contract`, which identifies rejects written in place in it. */
+	owner?: string,
 ): MiddlewareRejectMetadata[] {
 	const item = objectProperty(contract, "rejects");
 	const rejects = item ? objectLiteral(item.initializer) : undefined;
@@ -834,7 +866,9 @@ function middlewareRejects(
 			return [
 				{
 					type,
-					...(declaration && { source: declaration }),
+					...((declaration ?? owner) && {
+						source: declaration ?? `${file}#${owner}.rejects.${type}`,
+					}),
 					status,
 					...(description && ts.isStringLiteralLike(description)
 						? { description: description.text }

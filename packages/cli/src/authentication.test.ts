@@ -3660,6 +3660,53 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 		expect(generated).not.toMatch(/must not run|denial must not run/);
 	});
 
+	it("shares a custom denial const between the helper and ordinary middleware", () => {
+		const cwd = project(
+			files({
+				get: [
+					"requireAuth()",
+					"createAuthorizationMiddleware({ denial: hidden, check: () => false })",
+					"createAuthorizationMiddleware({ denial: { rejects: hidden.rejects, result: { type: 'projectNotFound', data: { message: 'Not found' } } }, check: () => false })",
+					"createMiddleware({ requiresPrincipal: true, rejects: hidden.rejects, run: ({ next }) => next() })",
+				].join(", "),
+			}),
+		);
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(
+			result.routes[0]!.methodMiddleware.get!.slice(1).map((m) => m.rejects[0]?.source),
+		).toEqual(Array(3).fill("src/denials.ts#hidden.rejects.projectNotFound"));
+		expect(Object.keys(generateOpenApi(cwd).paths?.["/projects"]?.get?.responses ?? {})).toEqual(
+			expect.arrayContaining(["404"]),
+		);
+	});
+
+	it("explains how to reuse the default denial when ordinary middleware mixes it with others", () => {
+		const own = "own: { status: 409 }";
+		for (const rejects of [
+			`{ ...authorizationDenied.rejects, ${own} }`,
+			`{ authorizationDenied: authorizationDenied.rejects.authorizationDenied, ${own} }`,
+		]) {
+			const found = detailed(
+				files({
+					get: `requireAuth(), createMiddleware({ requiresPrincipal: true, rejects: ${rejects}, run: ({ next }) => next() })`,
+				}),
+			);
+			expect(found.map((d) => `${d.code} ${d.suggestion}`).join("\n")).toContain(
+				"authorizationDenied.rejects",
+			);
+		}
+	});
+
+	it("names the matching default when a chain mixes authorizationDenied and authorizationDeniedHead", () => {
+		const found = detailed(
+			files({
+				get: "requireAuth(), createAuthorizationMiddleware({ check: () => false }), createAuthorizationMiddleware({ denial: authorizationDeniedHead, check: () => false })",
+			}),
+		).find((d) => d.code === "ROUTA_OUTCOME_NAME_COLLISION");
+		expect(found?.suggestion).toContain("Select the same default denial");
+	});
+
 	it("accepts bodyless denials on explicit HEAD from the helper and ordinary middleware", () => {
 		const cwd = project(
 			files({
@@ -3705,7 +3752,6 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 			"{ rejects: {}, result: { type: 'x' } }",
 			"{ rejects: { a: { status: 404 }, b: { status: 410 } }, result: { type: 'a' } }",
 			"{ ...hidden }",
-			"{ rejects: hidden.rejects, result: hidden.result }",
 		]) {
 			expect(
 				codes(

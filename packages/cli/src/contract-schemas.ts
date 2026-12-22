@@ -8,6 +8,7 @@ import {
 	reservedResponseHeaders,
 } from "@routa-ts/contract-rules";
 import {
+	coreExportName,
 	objectLiteral,
 	propertyName,
 	propertyValue,
@@ -198,6 +199,18 @@ export function projectContractSchemas(
 		diagnostics: projector.diagnostics.filter((item) => item.severity === "error"),
 		warnings: projector.diagnostics.filter((item) => item.severity === "warning"),
 	};
+}
+
+const defaultDenialReuse =
+	"Use a core default denial whole, as rejects: authorizationDenied.rejects or rejects: authorizationDeniedHead.rejects, and declare other rejects on a separate middleware.";
+
+/** Whether a node refers to authorizationDenied or authorizationDeniedHead from core. */
+function mentionsDefaultDenial(node: ts.Node): boolean {
+	if (ts.isIdentifier(node)) {
+		const name = coreExportName(node);
+		return name === "authorizationDenied" || name === "authorizationDeniedHead";
+	}
+	return ts.forEachChild(node, (child) => mentionsDefaultDenial(child) || undefined) ?? false;
 }
 
 function projectedAuthorizationDenial(
@@ -685,6 +698,7 @@ class SchemaProjector {
 					spread,
 					{ source, io: "output" },
 					"middleware contracts need a static rejects property; a spread can hide or replace rejects",
+					mentionsDefaultDenial(spread) ? defaultDenialReuse : undefined,
 				);
 				continue;
 			}
@@ -780,11 +794,15 @@ class SchemaProjector {
 					continue;
 				}
 
+				const defaults = [previous, outcome].every((item) =>
+					item.rejectionSource?.startsWith("@routa-ts/core#authorizationDenied"),
+				);
 				this.operationProblem(site, {
 					code: "ROUTA_OUTCOME_NAME_COLLISION",
 					message: `Outcome "${taken}" is declared by ${previous.producer} and by ${outcome.producer}`,
-					suggestion:
-						"Every outcome that can end an operation needs its own name, because the handler result names its outcome. Rename one of them.",
+					suggestion: defaults
+						? "authorizationDenied and authorizationDeniedHead are different declarations of one outcome. Select the same default denial for every guard in the chain, such as authorizationDeniedHead for a chain an explicit HEAD reaches."
+						: "Every outcome that can end an operation needs its own name, because the handler result names its outcome. Rename one of them.",
 				});
 				continue;
 			}
@@ -1183,7 +1201,9 @@ class SchemaProjector {
 		const file = context.source.file;
 		const status = outcome && numericLiteral(propertyValue(outcome, "status"));
 		const label = kind === "route" ? "route outcome" : "middleware reject";
-		const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
+		const suggestion = mentionsDefaultDenial(response)
+			? defaultDenialReuse
+			: `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
 
 		if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
 			const problem = this.unreadableReference(entry.name, entry.reference, file, label);
