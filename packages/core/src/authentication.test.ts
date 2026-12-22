@@ -1172,15 +1172,17 @@ it("requires an earlier authentication guard and rechecks the principal before o
 	const request = { headers: { authorization: "Bearer valid-user" } };
 	const app = createHonoApp([route(requireAuth(), policy)], { authentication });
 	expect((await app.request("/whoami")).status).toBe(401);
-	const corrupt = createMiddleware({
-		requiresPrincipal: true,
-		run: ({ ctx, next }) => {
-			Reflect.deleteProperty(ctx.auth.principal, "id");
-			return next();
-		},
-	});
-	const broken = createHonoApp([route(requireAuth(), corrupt, policy)], { authentication });
-	expect((await broken.request("/whoami", request)).status).toBe(500);
+	for (const id of [undefined, "root"]) {
+		const corrupt = createMiddleware({
+			requiresPrincipal: true,
+			run: ({ ctx, next }) => {
+				Reflect.set(ctx.auth.principal, "id", id);
+				return next();
+			},
+		});
+		const broken = createHonoApp([route(requireAuth(), corrupt, policy)], { authentication });
+		expect((await broken.request("/whoami", request)).status).toBe(500);
+	}
 	expect(calls).toBe(0);
 	expect((await app.request("/whoami", request)).status).toBe(200);
 	expect(calls).toBe(1);
@@ -1245,3 +1247,11 @@ it.each([undefined, null, "yes", {}, 1])(
 		expect(response.status).toBe(500);
 	},
 );
+
+it("protects the shared denial's public field definitions and fixed result", () => {
+	const denial = authorizationDenied.rejects.authorizationDenied;
+	expect(Reflect.set(denial.schema.shape, "code", z.string())).toBe(false);
+	expect(Reflect.deleteProperty(denial.headers.shape, "cache-control")).toBe(false);
+	expect(Reflect.set(authorizationDenied.result.headers, "cache-control", "public")).toBe(false);
+	expect(denial.schema.safeParse(authorizationDenied.result.data).success).toBe(true);
+});

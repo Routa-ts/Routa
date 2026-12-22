@@ -1185,6 +1185,13 @@ export class RequestCancellationError extends Error {
 	}
 }
 
+// Zod installs parsing methods lazily. Lock the public shape without freezing the parser.
+function fixedObject<const T extends z.ZodRawShape>(fields: T) {
+	const schema = z.object(fields);
+	Object.freeze(schema.shape);
+	return schema;
+}
+
 const noStore = Object.freeze({ "cache-control": "no-store" } as const);
 
 /** Shared rejection for policies that disclose no details about a denial. */
@@ -1192,13 +1199,13 @@ export const authorizationDenied = Object.freeze({
 	rejects: Object.freeze({
 		authorizationDenied: Object.freeze({
 			status: 403,
-			schema: z.object({
+			schema: fixedObject({
 				type: z.literal(forbidden.type),
 				title: z.literal(forbidden.title),
 				status: z.literal(forbidden.status),
 				code: z.literal(forbidden.code),
 			}),
-			headers: z.object({ "cache-control": z.literal("no-store") }),
+			headers: fixedObject({ "cache-control": z.literal("no-store") }),
 		} as const),
 	}),
 	result: Object.freeze({

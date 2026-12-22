@@ -4,7 +4,7 @@ import { ZodError, type z } from "zod";
 import {
 	type AuthContext,
 	authenticationFailure,
-	isPrincipal,
+	type Principal,
 	resolveAuthentication,
 	type RouteAuthentication,
 } from "./authentication.js";
@@ -128,6 +128,7 @@ type Stage = {
 	readonly services: ServiceMapping | undefined;
 	/** The request's `ctx.auth`, the same in every stage; absent without authentication. */
 	readonly auth?: AuthContext | undefined;
+	readonly principalIdentity: Principal | undefined;
 	readonly signal: AbortSignal;
 	/** The request's identity, the same in every stage. */
 	readonly identity: RequestIdentity;
@@ -213,6 +214,7 @@ export function createRequestExecutor(
 			ctx: middlewareContext(ctx, options.env),
 			services: options.services,
 			auth: resolved?.auth,
+			principalIdentity: resolved?.identity,
 			signal: requestLifetimes.get(request)?.signal ?? new AbortController().signal,
 			identity: identityOf(state),
 			logger: state.logger,
@@ -416,13 +418,7 @@ async function runWithMiddleware(
 		run: NonNullable<RuntimeMiddlewareContract["run"]>,
 		stages: readonly Stage[],
 	): Promise<Response> {
-		const { ctx, services, auth } = stages.at(-1) as Stage;
-		if (
-			item.requiresPrincipal
-			&& (auth?.status !== "authenticated" || ctx.auth !== auth || !isPrincipal(auth.principal))
-		) {
-			throw new InvalidHandlerOutputError("Middleware requires an authenticated principal.");
-		}
+		const { ctx, services, auth, principalIdentity } = stages.at(-1) as Stage;
 		assertMiddlewareRequires(item.requires, ctx);
 		assertMiddlewareServices(item.requiresServices, services, label(index));
 
@@ -445,6 +441,16 @@ async function runWithMiddleware(
 		}
 		let result: unknown;
 		try {
+			if (
+				item.requiresPrincipal
+				&& (auth?.status !== "authenticated"
+					|| ctx.auth !== auth
+					|| !principalIdentity
+					|| auth.principal.id !== principalIdentity.id
+					|| auth.principal.type !== principalIdentity.type)
+			) {
+				throw new InvalidHandlerOutputError("Middleware requires an authenticated principal.");
+			}
 			result = Reflect.apply(run, item, [
 				{
 					input,

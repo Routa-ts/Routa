@@ -1281,7 +1281,7 @@ function challengeAll(schemes: readonly RuntimeScheme[]): string {
 
 /** The result of credential orchestration for one request. */
 export type ResolvedAuthentication =
-	| { readonly auth: AuthContext }
+	| { readonly auth: AuthContext; readonly identity?: Principal }
 	| { readonly failed: { readonly challenge: string } }
 	| { readonly ambiguous: true };
 
@@ -1452,10 +1452,10 @@ async function authenticate(
 	}
 
 	// A schema typed through `any`, such as z.any(), can output a value without the base fields.
-	let principal: boolean;
+	let principal: Principal | undefined;
 
 	try {
-		principal = isPrincipal(parsed.data);
+		principal = principalIdentity(parsed.data);
 	} catch (error) {
 		// A getter on the parsed value threw; its error may carry application or provider detail.
 		throw new AuthenticatorError(scheme.name, error, "result");
@@ -1469,16 +1469,17 @@ async function authenticate(
 
 	return {
 		auth: Object.freeze({ status: "authenticated", scheme: scheme.name, principal: parsed.data }),
+		identity: principal,
 	};
 }
 
-/** Whether a value carries the string `id` and `type` every principal has. */
-export function isPrincipal(value: unknown): boolean {
+/** Capture the validated identity separately from the application-owned principal object. */
+function principalIdentity(value: unknown): Principal | undefined {
 	const { id, type } = (typeof value === "object" && value !== null ? value : {}) as {
 		id?: unknown;
 		type?: unknown;
 	};
-	return typeof id === "string" && typeof type === "string";
+	return typeof id === "string" && typeof type === "string" ? { id, type } : undefined;
 }
 
 /**
