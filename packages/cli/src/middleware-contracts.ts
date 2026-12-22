@@ -729,7 +729,12 @@ function sharedRejects(
 	const owner = resolveConstant(cwd, found.file, reference.expression, parser);
 	const record = objectLiteral(owner?.expression);
 	const rejects = record && objectProperty(record, "rejects");
-	return owner && record && rejects && objectLiteral(rejects.initializer)
+	// A spread anywhere in the const can replace the `rejects` Routa reads.
+	return owner
+		&& record
+		&& rejects
+		&& objectLiteral(rejects.initializer)
+		&& !record.properties.some(ts.isSpreadAssignment)
 		? { file: owner.file, record, name: owner.name }
 		: undefined;
 }
@@ -785,7 +790,7 @@ function authorizationDenial(
 	report(
 		"ROUTA_AUTHORIZATION_DENIAL",
 		"Authorization denial must be authorizationDenied, authorizationDeniedHead, or an object whose rejects declares exactly one rejection in place.",
-		"Write the denial as an object literal, or a const naming one, with rejects: { name: { status, ... } } and result.",
+		"Pass authorizationDenied or authorizationDeniedHead itself, or write the denial as an object literal, or a const naming one, with rejects: { name: { status, ... } } or the rejects of such a const, and result.",
 	);
 	return undefined;
 }

@@ -3676,6 +3676,17 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 		expect(
 			result.routes[0]!.methodMiddleware.get!.slice(1).map((m) => m.rejects[0]?.source),
 		).toEqual(Array(3).fill("src/denials.ts#hidden.rejects.projectNotFound"));
+		const spread = project({
+			...files(
+				{
+					get: "requireAuth(), createMiddleware({ requiresPrincipal: true, rejects: replaced.rejects, run: ({ next }) => next() })",
+				},
+				"declare const other: object;\nconst replaced = { rejects: { gone: { status: 410 } }, ...other } as const;",
+			),
+		});
+		expect(validateProject(spread, { write: false }).diagnostics.map((d) => d.code)).toContain(
+			"ROUTA_SCHEMA_UNSUPPORTED",
+		);
 		expect(Object.keys(generateOpenApi(cwd).paths?.["/projects"]?.get?.responses ?? {})).toEqual(
 			expect.arrayContaining(["404"]),
 		);
