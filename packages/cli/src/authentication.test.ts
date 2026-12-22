@@ -3099,6 +3099,58 @@ describe("authorization prerequisites", () => {
 					'import {createMiddleware} from "@routa-ts/core"; export const audit = createMiddleware({ run: ({ next }) => { void { requiresPrincipal: true }; return next(); } }); export const legacy = audit;',
 			}),
 		).toEqual([]);
+		const nested = validateProject(
+			project({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts":
+					'import {createMiddleware, authorizationDenied, requireAuth} from "@routa-ts/core"; export const login = requireAuth(); const flags = { requiresPrincipal: true } as const; const inherited = { ...flags }; const guard = createMiddleware({ ...inherited, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result }); export const protect = guard;',
+			}),
+			{ write: false },
+		);
+		expect(nested.diagnostics).toEqual([]);
+		expect(nested.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toContain("protect");
+	});
+
+	it("follows spreads the way the runtime applies them", () => {
+		const route = (member: string, extra: string) => {
+			const base = routeWith("", imports);
+			return (
+				base.split("\n").slice(0, 2).join("\n")
+				+ `\n${extra}\n`
+				+ base.split("\n").slice(2).join("\n").replace("\t\tmiddleware: [],", `\t\t${member},`)
+			);
+		};
+		const check = (member: string, extra: string) =>
+			validateProject(
+				project({ ...files(""), "src/routes/projects/route.ts": route(member, extra) }),
+				{ write: false },
+			);
+		const defaults = "const defaults = { middleware: [requireAuth()] };";
+		const repeated = check("...defaults, ...defaults", defaults);
+		expect(repeated.diagnostics).toEqual([]);
+		expect(repeated.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toEqual(["requireAuth"]);
+		expect(
+			check(
+				"middleware: [requireAuth()], ...nested",
+				"declare function options(): object; const nested = { ...options() };",
+			).diagnostics.map((d) => d.code),
+		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
+		const guard = (contract: string, extra: string) =>
+			check(`middleware: [requireAuth(), createMiddleware(${contract})]`, extra).routes[0]
+				?.methodMiddleware.get?.[1]?.requiresPrincipal;
+		const run = "rejects: denied.rejects, run: () => denied.result";
+		expect(
+			guard(
+				`{ requiresPrincipal: false, ...strict, ${run} }`,
+				"const strict = { requiresPrincipal: true } as const;",
+			),
+		).toBe(true);
+		expect(
+			guard(
+				`{ ...inherited, ${run} }`,
+				"const flags = { requiresPrincipal: true } as const; const inherited = { ...flags };",
+			),
+		).toBe(true);
 	});
 
 	it("keeps renamed ordinary constructors in folder files out of the chain, as before", () => {

@@ -188,20 +188,30 @@ function principalValue(
 	file: string,
 	contract: ts.ObjectLiteralExpression,
 	parser: ts.SourceFileParser,
+	path = new Set<ts.Node>(),
 ): ts.Expression | undefined {
-	return (
-		propertyValue(contract, "requiresPrincipal")
-		?? contract.properties
-			.filter(ts.isSpreadAssignment)
-			.map((spread) => {
-				const spreadObject = objectLiteral(
-					resolveConstant(cwd, file, spread.expression, parser)?.expression,
-				);
-				return spreadObject && propertyValue(spreadObject, "requiresPrincipal");
-			})
-			.filter((value) => value !== undefined)
-			.at(-1)
-	);
+	// Entries apply in source order, as at runtime: the last one that sets the flag wins.
+	let value: ts.Expression | undefined;
+	for (const property of contract.properties) {
+		if (ts.isSpreadAssignment(property)) {
+			const spread = resolveConstant(cwd, file, property.expression, parser);
+			const inner = spread && objectLiteral(spread.expression);
+			if (inner && !path.has(inner)) {
+				path.add(inner);
+				value = principalValue(cwd, spread.file, inner, parser, path) ?? value;
+				path.delete(inner);
+			}
+			continue;
+		}
+		if (ts.isPropertyAssignment(property) && propertyName(property.name) === "requiresPrincipal")
+			value = property.initializer;
+		else if (
+			ts.isShorthandPropertyAssignment(property)
+			&& propertyName(property.name) === "requiresPrincipal"
+		)
+			value = property.name as ts.Identifier;
+	}
+	return value;
 }
 
 /**
@@ -333,21 +343,34 @@ export function parseRouteFileMiddleware(
 	// that sets it. A getter, or a spread Routa cannot follow after a known list, could change
 	// the chain, so it is reported instead.
 	type MiddlewareList = { list: ts.Expression; from: string };
+	// "unknown": a spread Routa cannot read may set the list; "unreadable": it may replace a
+	// known list, so the effective chain cannot be read.
+	type Effective = MiddlewareList | "unknown" | "unreadable" | undefined;
 	const effectiveList = (
 		object: ts.ObjectLiteralExpression,
 		from: string,
-		seen: Set<ts.Node>,
-	): MiddlewareList | "unreadable" | undefined => {
-		let effective: MiddlewareList | "unreadable" | undefined;
+		path: Set<ts.Node>,
+	): Effective => {
+		let effective: Effective;
+		const after = (contributed: Effective): Effective => {
+			if (contributed === undefined) return effective;
+			if (contributed === "unknown")
+				return typeof effective === "object" || effective === "unreadable"
+					? "unreadable"
+					: "unknown";
+			return contributed;
+		};
 		for (const property of object.properties) {
 			if (ts.isSpreadAssignment(property)) {
 				const spread = resolveConstant(cwd, from, property.expression, parser);
 				const inner = spread && objectLiteral(spread.expression);
-				if (inner && !seen.has(inner)) {
-					seen.add(inner);
-					effective = effectiveList(inner, spread.file, seen) ?? effective;
-				} else if (effective !== undefined) {
-					effective = "unreadable";
+				if (inner && !path.has(inner)) {
+					// Only the active path counts as a cycle; a repeated spread is read again.
+					path.add(inner);
+					effective = after(effectiveList(inner, spread.file, path));
+					path.delete(inner);
+				} else if (!inner) {
+					effective = after("unknown");
 				}
 				continue;
 			}
@@ -378,7 +401,8 @@ export function parseRouteFileMiddleware(
 			unresolved.push("middleware");
 			return [];
 		}
-		return effective ? [effective] : [];
+		// A spread Routa cannot read with no known list keeps its earlier meaning: no list.
+		return typeof effective === "object" ? [effective] : [];
 	};
 
 	for (const { list, from } of middlewareLists(parsed.root)) {
