@@ -971,6 +971,8 @@ function createAuthorizationMiddleware<TRequires, TInput, TRejects>(options: {
 	denial?: AuthorizationDenial<TRejects, { input; ctx }>
 	check: (args: { input; ctx }) => boolean | Promise<boolean>
 }): MiddlewareContract<TRequires, {}, TRejects, TInput, undefined, true>
+
+function createAuthorizationMiddleware<Requirements>(): AuthorizationHelper<Requirements>
 ```
 
 A middleware guard that runs an application policy for an authenticated principal. Place it after
@@ -997,6 +999,30 @@ export const signedIn = requireAuth();
 export const mayExport = createAuthorizationMiddleware({
 	action: "exports.read",
 	check: ({ ctx }) => ctx.auth.principal.type === "user",
+});
+```
+
+Called with only a type argument, `createAuthorizationMiddleware<Requirements>()` returns an
+`AuthorizationHelper`. The helper takes the same options, typed as `AuthorizationOptions`, plus
+`requiresServices`, which must list each of the interface's names exactly once. The policy and a
+denial's result function then see `Requirements` as `ctx.services`. The rules match
+[`createMiddleware<Requirements>()`](#createmiddleware), and the direct form rejects
+`requiresServices`.
+
+```ts title="src/routes/orders/middleware.ts"
+import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";
+
+export interface OrderAccess {
+	orderAccess: { mayRead(actorId: string): Promise<boolean> };
+}
+
+const defineOrderAuthorization = createAuthorizationMiddleware<OrderAccess>();
+
+export const signedIn = requireAuth();
+export const mayRead = defineOrderAuthorization({
+	action: "orders.read",
+	requiresServices: ["orderAccess"],
+	check: ({ ctx }) => ctx.services.orderAccess.mayRead(ctx.auth.principal.id),
 });
 ```
 
@@ -2425,7 +2451,7 @@ export function findItem(id: string): ItemResult {
 `AnyMiddlewareContract`, `MiddlewareRun`,
 `MiddlewareRunArgs`, `MiddlewareNext`, `MiddlewareContinuation`, `MiddlewareProvidesSpec`, `MiddlewareProvidesKeys`,
 `MiddlewareProvidedCtx`, `MiddlewareProvides`, `MiddlewareRejectsSpec`,
-`MiddlewareRejectResult`, `AuthorizationDenial`, `MiddlewareOpenApi`, `InferMiddlewareCtx`, `CookieConfig`,
+`MiddlewareRejectResult`, `AuthorizationDenial`, `AuthorizationOptions`, `AuthorizationHelper`, `MiddlewareOpenApi`, `InferMiddlewareCtx`, `CookieConfig`,
 `CookieHandle`, `CookieEffect`, `CookieSameSite`, `RequiredCookie`, `AnyCookie`,
 `AuthenticationConfig`, `AuthenticationResult`, `Authenticator`, `AuthenticatorContext`,
 `CredentialChallenge`, `BearerOptions`, `BearerScheme`, `ApiKeyOptions`, `ApiKeyScheme`,

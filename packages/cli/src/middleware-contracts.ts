@@ -398,7 +398,13 @@ export function parseRouteFileMiddleware(
 		)
 			return;
 		const node = unwrapExpression(expression);
-		const name = ts.isIdentifier(node) ? node.text : (callName(node) ?? "createMiddleware");
+		const helper =
+			ts.isCallExpression(node) && ts.isCallExpression(unwrapExpression(node.expression))
+				? callName(unwrapExpression(node.expression) as ts.CallExpression)
+				: undefined;
+		const name = ts.isIdentifier(node)
+			? node.text
+			: (callName(node) ?? (declaration.authorization ? helper : undefined) ?? "createMiddleware");
 		return middlewareMetadata(cwd, parser, routeFile, name, declaration, target.file);
 	};
 
@@ -1104,7 +1110,13 @@ function middlewareReader(
 		if (!requirement && callName(unwrapped) === "createMiddleware") {
 			return { contract };
 		}
-		return requirement && { contract, requirement };
+		return (
+			requirement && {
+				contract,
+				requirement,
+				...(requirement.authorization && { authorization: true }),
+			}
+		);
 	};
 }
 

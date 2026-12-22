@@ -609,7 +609,10 @@ export function middlewareRequirement(
 	file: string,
 	callee: ts.Expression,
 	parser: ts.SourceFileParser,
-): { file: string; type: ts.TypeNode } | undefined {
+): { file: string; type: ts.TypeNode; authorization?: true } | undefined {
+	// The core export's identity wins over a local name, so an aliased import resolves correctly.
+	const guard = helperContract(cwd, file, callee, parser, 0, "createAuthorizationMiddleware");
+	if (guard) return { ...guard, authorization: true };
 	return helperContract(cwd, file, callee, parser, 0, "createMiddleware");
 }
 
@@ -623,7 +626,7 @@ function helperContract(
 	expression: ts.Expression,
 	parser: ts.SourceFileParser,
 	depth: number,
-	factory: "defineServices" | "createMiddleware",
+	factory: "defineServices" | "createMiddleware" | "createAuthorizationMiddleware",
 ): { file: string; type: ts.TypeNode } | undefined {
 	const node = unwrapExpression(expression);
 
@@ -638,7 +641,9 @@ function helperContract(
 
 	if (
 		!ts.isCallExpression(node)
-		|| callName(node) !== factory
+		|| (factory === "createAuthorizationMiddleware"
+			? !coreCall(node, factory)
+			: callName(node) !== factory && !coreCall(node, factory))
 		|| node.arguments.length > 0
 		|| node.typeArguments?.length !== 1
 	) {

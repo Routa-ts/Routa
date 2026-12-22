@@ -2,13 +2,22 @@ import {
 	createAuthorizationMiddleware,
 	createRoute,
 	createRouteRoot,
+	defineServices,
 	requireAuth,
 } from "@routa-ts/core";
 import { z } from "zod";
 
+// The application owns this policy service; the guard depends only on its interface.
+export interface ReportAccess {
+	reportAccess: { mayRead(actorId: string): Promise<boolean> };
+}
+
+const defineReportAuthorization = createAuthorizationMiddleware<ReportAccess>();
+
 // Hide reports from principals that may not read them.
-const mayRead = createAuthorizationMiddleware({
+const mayRead = defineReportAuthorization({
 	action: "reports.read",
+	requiresServices: ["reportAccess"],
 	denial: {
 		rejects: {
 			reportNotFound: {
@@ -23,12 +32,15 @@ const mayRead = createAuthorizationMiddleware({
 			headers: { "cache-control": "no-store" },
 		}),
 	},
-	check: async ({ ctx }) => ctx.auth.principal.type === "user",
+	check: ({ ctx }) => ctx.services.reportAccess.mayRead(ctx.auth.principal.id),
 });
 
 export default createRouteRoot("/reports")({
+	services: defineServices<ReportAccess>()(() => ({
+		reportAccess: { mayRead: async (actorId) => actorId === "usr_1" },
+	})),
+	middleware: [requireAuth(), mayRead],
 	get: createRoute({
-		middleware: [requireAuth(), mayRead],
 		responses: { ready: { status: 204 } },
 		run: () => ({ type: "ready" }),
 	}),

@@ -645,6 +645,12 @@ async function checkAuthentication({ port, signal, output }) {
 			{ status: 403, challenge: null, body: "" },
 			["serviceKey"],
 		],
+		"allowed report through a policy service": [
+			"/reports",
+			bearer("smoke-token"),
+			{ status: 204, challenge: null, body: "" },
+			["userToken"],
+		],
 		"custom hidden report": [
 			"/reports",
 			key,
