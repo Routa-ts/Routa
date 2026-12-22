@@ -214,11 +214,21 @@ export type AuthenticationConfig = {
 /** `ctx.auth` for a request that presented no credential. */
 export type AnonymousAuthContext = { readonly status: "anonymous" };
 
+/**
+ * A principal whose `id` and `type` are read-only, as Routa makes them after authentication.
+ * Its other fields stay the application's.
+ */
+export type AuthenticatedPrincipal<TPrincipal> = TPrincipal extends object
+	? Omit<TPrincipal, "id" | "type"> & {
+			readonly [K in Extract<keyof TPrincipal, "id" | "type">]: TPrincipal[K];
+		}
+	: TPrincipal;
+
 /** `ctx.auth` for a request whose credential the scheme's authenticator accepted. */
 export type AuthenticatedAuthContext<TScheme extends string = string, TPrincipal = Principal> = {
 	readonly status: "authenticated";
 	readonly scheme: TScheme;
-	readonly principal: TPrincipal;
+	readonly principal: AuthenticatedPrincipal<TPrincipal>;
 };
 
 /** `ctx.auth`: anonymous, or authenticated through one scheme with a parsed principal. */

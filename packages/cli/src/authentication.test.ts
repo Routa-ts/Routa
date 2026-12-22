@@ -3023,6 +3023,61 @@ describe("authorization prerequisites", () => {
 			).not.toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
 		}
 	});
+	it("starts an app whose folder module exports settings shaped like a flag", async () => {
+		const cwd = project({
+			...files("requireAuth()"),
+			"src/routes/middleware.ts": "export const settings = { requiresPrincipal: true };",
+		});
+		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
+		expectPassed(await run(["generate"], { cwd }));
+		const { application } = await createProjectApplication(cwd, cwd, "dev");
+		expect((await application.fetch(new Request("http://localhost/projects"))).status).toBe(401);
+		await application.dispose();
+	});
+
+	it("keeps V0 route-local let middleware and literal computed keys working", () => {
+		const local = files("audit");
+		local["src/routes/projects/route.ts"] =
+			routeWith("audit", imports).split("\n").slice(0, 2).join("\n")
+			+ "\nlet audit = createMiddleware({ run: ({ next }) => next() });\n"
+			+ routeWith("audit", imports).split("\n").slice(2).join("\n");
+		expect(diagnostics(local)).toEqual([]);
+		expect(
+			diagnostics(files('createMiddleware({ ["run"]: ({ next }) => next() })')).map((d) => d.code),
+		).not.toContain("ROUTA_PRINCIPAL_UNRESOLVED");
+	});
+
+	it("reads guard requirements written as const and refuses ones it cannot read", () => {
+		const load =
+			'createMiddleware({ provides: { order: z.string() }, run: ({ next }) => next({ order: "one" }) })';
+		const guard = (requires: string) =>
+			`allow({ requires: ${requires}, check: ({ ctx }) => ctx.order === "one" })`;
+		expect(
+			diagnostics(files(`requireAuth(), ${guard('["order"] as const')}, ${load}`)).map(
+				(d) => d.code,
+			),
+		).toContain("ROUTA_MIDDLEWARE_ORDER");
+		expect(diagnostics(files(`requireAuth(), ${load}, ${guard('["order"] as const')}`))).toEqual(
+			[],
+		);
+		expect(
+			diagnostics(files(`requireAuth(), ${load}, ${guard("needs")}`)).map((d) => d.code),
+		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
+	});
+
+	it("reads a route's middleware given by a const array or shorthand", async () => {
+		const route = routeWith("", imports).replace("\t\tmiddleware: [],", "\t\tmiddleware,");
+		const source =
+			route.split("\n").slice(0, 2).join("\n")
+			+ `\nconst middleware = [requireAuth(), ${helper}];\n`
+			+ route.split("\n").slice(2).join("\n");
+		const cwd = project({ ...files(""), "src/routes/projects/route.ts": source });
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(result.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toHaveLength(2);
+		expect(generateOpenApi(cwd).paths?.["/projects"]?.get?.responses).toHaveProperty("403");
+	});
+
 	it("refuses a folder policy exported through a let alias", () => {
 		expect(
 			diagnostics({

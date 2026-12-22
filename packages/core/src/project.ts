@@ -486,7 +486,10 @@ async function assertFolderGuardsListed(
 				typeof value === "object"
 				&& value !== null
 				&& (isAuthenticationGuard(value)
-					|| ("requiresPrincipal" in value && value.requiresPrincipal === true))
+					|| ("requiresPrincipal" in value
+						&& value.requiresPrincipal === true
+						&& "run" in value
+						&& typeof value.run === "function"))
 				&& !chain.some((item) => item.file === file && item.name === name)
 			) {
 				onInvalidExport?.(file);

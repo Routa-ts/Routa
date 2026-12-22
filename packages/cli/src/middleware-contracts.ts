@@ -229,27 +229,47 @@ export function parseRouteFileMiddleware(
 			return guard.metadata;
 		}
 
-		if (!resolved) return;
-		const declaration = read(resolved.expression, resolved.file);
+		const target = resolved ?? mutableLocalMiddleware(sourceFile, routeFile, expression);
+		if (!target) return;
+		const declaration = read(target.expression, target.file);
 		if (!declaration) return;
+		if (
+			!resolved
+			&& (declaration.authorization || propertyValue(declaration.contract, "requiresPrincipal"))
+		)
+			return;
 		const node = unwrapExpression(expression);
 		const name = ts.isIdentifier(node) ? node.text : (callName(node) ?? "createMiddleware");
-		return middlewareMetadata(cwd, parser, routeFile, name, declaration, resolved.file);
+		return middlewareMetadata(cwd, parser, routeFile, name, declaration, target.file);
 	};
 
-	for (const property of objectProperties(parsed.root)) {
-		if (propertyName(property.name) === "middleware") {
-			const expressions = middlewareExpressions(property.initializer);
-			unresolved.push(...expressions.unresolved);
+	// `middleware: list` or `{ middleware }` naming a const array reads that array.
+	const middlewareLists = (object: ts.ObjectLiteralExpression): ts.Expression[] =>
+		object.properties.flatMap((property): ts.Expression[] => {
+			let value: ts.Expression | undefined;
+			if (ts.isPropertyAssignment(property) && propertyName(property.name) === "middleware")
+				value = property.initializer;
+			else if (
+				ts.isShorthandPropertyAssignment(property)
+				&& propertyName(property.name) === "middleware"
+			)
+				value = property.name as ts.Identifier;
+			if (!value) return [];
+			const list = resolveConstant(cwd, routeFile, value, parser)?.expression;
+			return [list && ts.isArrayLiteralExpression(list) ? list : value];
+		});
 
-			for (const expression of expressions.resolved) {
-				const metadata = metadataForMiddleware(expression);
+	for (const list of middlewareLists(parsed.root)) {
+		const expressions = middlewareExpressions(list);
+		unresolved.push(...expressions.unresolved);
 
-				if (metadata) {
-					route.push(metadata);
-				} else {
-					unresolved.push(expression.getText());
-				}
+		for (const expression of expressions.resolved) {
+			const metadata = metadataForMiddleware(expression);
+
+			if (metadata) {
+				route.push(metadata);
+			} else {
+				unresolved.push(expression.getText());
 			}
 		}
 	}
@@ -257,12 +277,8 @@ export function parseRouteFileMiddleware(
 	for (const [method, routeContract] of parsed.contracts) {
 		const entries: MiddlewareMetadata[] = [];
 
-		for (const routeProperty of objectProperties(routeContract)) {
-			if (propertyName(routeProperty.name) !== "middleware") {
-				continue;
-			}
-
-			const expressions = middlewareExpressions(routeProperty.initializer);
+		for (const list of middlewareLists(routeContract)) {
+			const expressions = middlewareExpressions(list);
 			unresolved.push(...expressions.unresolved);
 
 			for (const expression of expressions.resolved) {
@@ -291,15 +307,42 @@ export function parseRouteFileMiddleware(
  */
 function stringArrayProperty(source: ts.ObjectLiteralExpression, property: string): string[] {
 	const item = objectProperty(source, property);
+	const list = item && unwrapExpression(item.initializer);
 
-	if (!item || !ts.isArrayLiteralExpression(item.initializer)) {
+	if (!list || !ts.isArrayLiteralExpression(list)) {
 		return [];
 	}
 
-	return item.initializer.elements.flatMap((element) => {
+	return list.elements.flatMap((element) => {
 		const expression = unwrapExpression(element);
 		return ts.isStringLiteralLike(expression) ? [expression.text] : [];
 	});
+}
+
+/**
+ * A route file's own `let` or `var` binding written directly as a middleware call, which V0 reads
+ * as ordinary middleware. Principal guards and aliases still need `const`.
+ */
+function mutableLocalMiddleware(
+	sourceFile: ts.SourceFile,
+	file: string,
+	expression: ts.Expression,
+): { file: string; expression: ts.Expression } | undefined {
+	const node = unwrapExpression(expression);
+	if (!ts.isIdentifier(node)) return;
+	for (const statement of sourceFile.statements) {
+		if (!ts.isVariableStatement(statement)) continue;
+		for (const declaration of statement.declarationList.declarations) {
+			if (
+				ts.isIdentifier(declaration.name)
+				&& declaration.name.text === node.text
+				&& declaration.initializer
+				&& ts.isCallExpression(unwrapExpression(declaration.initializer))
+			)
+				return { file, expression: declaration.initializer };
+		}
+	}
+	return;
 }
 
 /**
@@ -328,9 +371,12 @@ function middlewareMetadata(
 	const diagnostics: Diagnostic[] = [...requirement.diagnostics];
 	const report = (code: string, message: string, suggestion: string) =>
 		diagnostics.push({ code, message, suggestion, file: declarationFile, severity: "error" });
-	const computed = contract.properties.some(
-		(p) => !ts.isSpreadAssignment(p) && ts.isComputedPropertyName(p.name),
-	);
+	// A computed key Routa cannot read might be requiresPrincipal; a literal other key is not.
+	const computed = contract.properties.some((p) => {
+		if (ts.isSpreadAssignment(p) || !ts.isComputedPropertyName(p.name)) return false;
+		const key = unwrapExpression(p.name.expression);
+		return !ts.isStringLiteralLike(key) || key.text === "requiresPrincipal";
+	});
 	if (
 		computed
 		|| (principal && unwrapExpression(principal).kind !== ts.SyntaxKind.TrueKeyword)
@@ -345,6 +391,21 @@ function middlewareMetadata(
 			"Write requiresPrincipal: true or omit it.",
 		);
 	}
+	const requiresValue = propertyValue(contract, "requires");
+	const requiresList = requiresValue && unwrapExpression(requiresValue);
+	if (
+		(principal || declaration.authorization)
+		&& requiresList
+		&& (!ts.isArrayLiteralExpression(requiresList)
+			|| requiresList.elements.some(
+				(element) => !ts.isStringLiteralLike(unwrapExpression(element)),
+			))
+	)
+		report(
+			"ROUTA_MIDDLEWARE_UNRESOLVED",
+			"A principal guard's requires must be an array of string literals.",
+			'Write requires: ["order"] in place, optionally with as const.',
+		);
 	const action = declaration.authorization && propertyValue(contract, "action");
 	const literal = action
 		? resolveConstant(cwd, declarationFile, action, parser)?.expression

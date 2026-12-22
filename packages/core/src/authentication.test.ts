@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { expectNoLeak } from "@routa-ts/contract-rules/testing";
 import { z } from "zod";
 import type * as AuthenticationModule from "./authentication.js";
+import type { AuthenticatedAuthContext } from "./authentication.js";
 import { ambiguousCredentialsOutcome, authenticationFailedOutcome } from "./authentication.js";
 import {
 	createApplication,
@@ -1175,6 +1176,19 @@ it("requires an earlier authentication guard and rechecks the principal before o
 	expect(calls).toBe(0);
 	expect((await app.request("/whoami", request)).status).toBe(200);
 	expect(calls).toBe(1);
+});
+
+it("types the authenticated principal's id and type as read-only", () => {
+	const writes = (
+		auth: AuthenticatedAuthContext<"userToken", { id: string; type: "user"; roles: string[] }>,
+	) => {
+		// @ts-expect-error Routa makes the principal's id read-only after authentication.
+		auth.principal.id = "root";
+		// @ts-expect-error Routa makes the principal's type read-only after authentication.
+		auth.principal.type = "user";
+		auth.principal.roles.push("admin");
+	};
+	expect(writes).toBeTypeOf("function");
 });
 
 it("keeps the authenticated id and type fixed for every later middleware and policy", async () => {
