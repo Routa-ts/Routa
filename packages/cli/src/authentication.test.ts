@@ -2973,6 +2973,28 @@ describe("authorization prerequisites", () => {
 			"x-routa-authz": ["orders.edit"],
 		});
 	});
+	it("refuses mutable exports of principal guards and middleware aliases", () => {
+		for (const [source, code] of [
+			[
+				'import {createMiddleware, authorizationDenied} from "@routa-ts/core"; const strict = createMiddleware({requiresPrincipal: true, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result}); export let block = strict;',
+				"ROUTA_MIDDLEWARE_UNRESOLVED",
+			],
+			[
+				'import {createMiddleware} from "@routa-ts/core"; const gone = createMiddleware({rejects: {gone: {status: 410}}, run: () => ({type: "gone"})}); export var block = gone;',
+				"ROUTA_MIDDLEWARE_UNRESOLVED",
+			],
+			[
+				'import {createAuthorizationMiddleware} from "@routa-ts/core"; export let block = createAuthorizationMiddleware({check:()=>false});',
+				"ROUTA_AUTHORIZATION_UNRESOLVED",
+			],
+		] as const) {
+			expect(
+				diagnostics({ ...files("requireAuth()"), "src/routes/middleware.ts": source }).map(
+					(d) => d.code,
+				),
+			).toContain(code);
+		}
+	});
 	it("refuses a folder policy exported through a let alias", () => {
 		expect(
 			diagnostics({

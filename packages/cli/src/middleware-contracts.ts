@@ -63,16 +63,33 @@ export function parseMiddlewareFile(
 	for (const exported of moduleExports(cwd, file, sourceFile, parser)) {
 		// The core requireAuth is a guard even when imported under the name createMiddleware.
 		const value = exported.value && ts.isExpression(exported.value) ? exported.value : undefined;
-		// An alias exported through `let` can be reassigned after Routa reads it.
-		const mutableAlias =
+		// A `let` or `var` export can be reassigned after Routa reads it.
+		const mutable =
 			value
-			&& ts.isIdentifier(unwrapExpression(value))
 			&& ts.isVariableDeclaration(value.parent)
 			&& !(value.parent.parent.flags & ts.NodeFlags.Const);
-		const resolved =
-			value && !mutableAlias ? resolveConstant(cwd, exported.file, value, parser) : undefined;
+		const resolved = value ? resolveConstant(cwd, exported.file, value, parser) : undefined;
 		if (resolved && !coreCall(resolved.expression, "requireAuth")) {
 			const declaration = read(resolved.expression, resolved.file);
+			// A mutable alias, or a mutable guard, could run something other than what Routa reads.
+			if (
+				declaration
+				&& mutable
+				&& (ts.isIdentifier(unwrapExpression(value))
+					|| declaration.authorization
+					|| propertyValue(declaration.contract, "requiresPrincipal"))
+			) {
+				diagnostics.push({
+					code: declaration.authorization
+						? "ROUTA_AUTHORIZATION_UNRESOLVED"
+						: "ROUTA_MIDDLEWARE_UNRESOLVED",
+					severity: "error",
+					file,
+					message: `Middleware ${exported.exportedName} is exported through let or var, so it can be reassigned after Routa reads it.`,
+					suggestion: `Export ${exported.exportedName} with const.`,
+				});
+				continue;
+			}
 			if (declaration) {
 				middleware.push(
 					middlewareMetadata(cwd, parser, file, exported.exportedName, declaration, resolved.file),
