@@ -1148,13 +1148,13 @@ function folderValue(
 			}
 
 			return !readsMiddleware(node, binding.file)
-				&& buildsRequireAuth(cwd, binding.file, node, parser)
+				&& referencesGuard(cwd, binding.file, node, parser)
 				? "builds"
 				: "other";
 		}
 
 		if (!fixed || coreExportName(node) !== undefined || depth === maxAliasDepth) {
-			return buildsRequireAuth(cwd, binding.file, node, parser) ? "builds" : "other";
+			return referencesGuard(cwd, binding.file, node, parser) ? "builds" : "other";
 		}
 
 		binding = localBinding(cwd, binding.file, node.getSourceFile(), node.text, parser);
@@ -1162,7 +1162,7 @@ function folderValue(
 
 	return binding !== "none"
 		&& binding.from
-		&& buildsRequireAuth(cwd, binding.file, binding.from, parser)
+		&& referencesGuard(cwd, binding.file, binding.from, parser)
 		? "builds"
 		: "other";
 }
@@ -1175,22 +1175,23 @@ function reassignable(value: ts.Node): boolean {
 }
 
 /**
- * Whether a node builds a `requireAuth` guard: it names the core `requireAuth`, or names project
+ * Whether a node names a core guard constructor directly, or names project
  * code that does, followed through `const` bindings, functions, imports, and re-exports at any
  * depth. Package code is not followed.
  *
  * @param file - The module the node is written in, relative to the project root
  * @param seen - The bindings already followed, as `file\0name`
  */
-function buildsRequireAuth(
+export function referencesGuard(
 	cwd: string,
 	file: string,
 	node: ts.Node,
 	parser: ts.SourceFileParser,
+	constructor: "requireAuth" | "createAuthorizationMiddleware" = "requireAuth",
 	seen = new Set<string>(),
 ): boolean {
 	const visit = (child: ts.Node): boolean => {
-		if (coreExportName(child) === "requireAuth") {
+		if (coreExportName(child) === constructor) {
 			return true;
 		}
 
@@ -1207,7 +1208,10 @@ function buildsRequireAuth(
 
 			seen.add(`${binding.file}\0${binding.name}`);
 			const target = binding.value ?? binding.from;
-			return target !== undefined && buildsRequireAuth(cwd, binding.file, target, parser, seen);
+			return (
+				target !== undefined
+				&& referencesGuard(cwd, binding.file, target, parser, constructor, seen)
+			);
 		}
 
 		return ts.forEachChild(child, visit) === true;

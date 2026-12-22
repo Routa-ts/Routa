@@ -2973,4 +2973,35 @@ describe("authorization prerequisites", () => {
 			"x-routa-authz": ["orders.edit"],
 		});
 	});
+	it("reports an unreadable folder policy instead of omitting it from the chain", () => {
+		expect(
+			diagnostics({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts": `
+			import {createAuthorizationMiddleware as policy} from "@routa-ts/core";
+			const makeGuard = () => policy({check:()=>false});
+			export const block = makeGuard();
+		`,
+			}).map((d) => d.code),
+		).toContain("ROUTA_AUTHORIZATION_UNRESOLVED");
+	});
+	it("follows const aliases to their declaration in folder and method middleware", () => {
+		const cwd = project({
+			"src/policy.ts":
+				'import {createAuthorizationMiddleware} from "@routa-ts/core"; export const edit = createAuthorizationMiddleware({action:"orders.edit", check:()=>true});',
+			"src/routes/middleware.ts":
+				'import {requireAuth} from "@routa-ts/core"; import {edit} from "../policy.js"; export const login = requireAuth(); export const protect = edit;',
+			...files("again"),
+			"src/routes/projects/route.ts":
+				'import {edit} from "../../policy.js"; const again = edit;\n' + routeWith("again", imports),
+		});
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(
+			result.routes[0]?.methodMiddleware.get?.slice(1).map((m) => [m.name, m.declarationFile]),
+		).toEqual([
+			["protect", "src/policy.ts"],
+			["again", "src/policy.ts"],
+		]);
+	});
 });

@@ -1,6 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { objectLiteral, propertyName, resolveImportFile, unwrapExpression } from "./ast.js";
+import {
+	coreExportName,
+	objectLiteral,
+	propertyName,
+	resolveImportFile,
+	unwrapExpression,
+} from "./ast.js";
 import * as ts from "./typescript.js";
 
 /**
@@ -537,6 +543,36 @@ function hasModifier(
 	return statement.modifiers?.some((modifier) => modifier.kind === kind) ?? false;
 }
 
+/** Follow immutable project bindings without evaluating a declaration or its callbacks. */
+export function resolveConstant(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+) {
+	let name: string | undefined;
+	let expression = unwrapExpression(value);
+	const seen = new Set<string>();
+	while (ts.isIdentifier(expression) && !coreExportName(expression)) {
+		const key = `${file}#${expression.text}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		const binding = localBinding(cwd, file, expression.getSourceFile(), expression.text, parser);
+		if (
+			binding === "none"
+			|| !binding.value
+			|| !ts.isExpression(binding.value)
+			|| !ts.isVariableDeclaration(binding.value.parent)
+			|| !(binding.value.parent.parent.flags & ts.NodeFlags.Const)
+		)
+			return;
+		name = binding.name;
+		file = binding.file;
+		expression = unwrapExpression(binding.value);
+	}
+	return { file, expression, name };
+}
+
 /** One named entry of a `responses` or `rejects` object. */
 export type OutcomeEntry = {
 	/** Missing for a spread or a computed key. */
@@ -571,22 +607,16 @@ export function outcomeEntries(
 	const named = (
 		name: string,
 		property: ts.ObjectLiteralElementLike,
-		reference: string,
+		target: ts.Identifier,
 	): OutcomeEntry => {
-		// Only a const binding keeps the object Routa read; let and var can be reassigned.
-		const found = boundDeclaration(cwd, file, reference, parser, (expression) =>
-			ts.isVariableDeclaration(expression.parent)
-			&& (expression.parent.parent.flags & ts.NodeFlags.Const) !== 0
-				? objectLiteral(expression)
-				: undefined,
-		);
+		const found = resolveConstant(cwd, file, target, parser);
 		return {
 			name,
 			property,
-			outcome: found?.contract,
+			outcome: objectLiteral(found?.expression),
 			file: found?.file ?? file,
-			reference,
-			...(found && { declaration: `${found.file}#${found.name}` }),
+			reference: target.text,
+			...(found?.name && { declaration: `${found.file}#${found.name}` }),
 		};
 	};
 
@@ -594,9 +624,9 @@ export function outcomeEntries(
 		if (ts.isShorthandPropertyAssignment(property)) {
 			const shorthand = propertyName(property.name);
 			return [
-				shorthand === undefined
+				shorthand === undefined || !ts.isIdentifier(property.name)
 					? { name: undefined, property, outcome: undefined, file }
-					: named(shorthand, property, shorthand),
+					: named(shorthand, property, property.name),
 			];
 		}
 
@@ -619,7 +649,7 @@ export function outcomeEntries(
 		const target = unwrapExpression(property.initializer);
 		return [
 			ts.isIdentifier(target)
-				? named(name, property, target.text)
+				? named(name, property, target)
 				: { name, property, outcome: undefined, file },
 		];
 	});

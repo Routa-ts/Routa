@@ -936,6 +936,7 @@ import { denied } from "../errors";
 export const first = createMiddleware({ rejects: { denied } });`,
 			"src/routes/projects/middleware.ts": `import { createMiddleware } from "@routa-ts/core";
 import { denied as shared } from "../../errors";
+const alias = shared;
 export const second = createMiddleware({ rejects: { denied: ${second}${extra} } });`,
 			"src/routes/projects/route.ts": route("ok: { status: 200 }"),
 		});
@@ -944,6 +945,7 @@ export const second = createMiddleware({ rejects: { denied: ${second}${extra} } 
 		{ code: "ROUTA_OUTCOME_NAME_COLLISION" },
 	]);
 	const cwd = fixture("shared");
+	expect(errorsOf(fixture("alias"))).toEqual([]);
 	expect(errorsOf(cwd)).toEqual([]);
 	expect(responseOf(generateOpenApi(cwd), 403).description).toBe("Denied");
 	expect(errorsOf(fixture("shared", ", other: { status: 403 }"))).toMatchObject([

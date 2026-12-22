@@ -13,18 +13,16 @@ import {
 import {
 	type AuthenticationMetadata,
 	folderGuard,
+	referencesGuard,
 	requireAuthMiddleware,
 } from "./authentication.js";
 import {
 	boundDeclaration,
 	type DeclarationReader,
-	exportedDeclaration,
 	moduleExports,
-	localBinding,
-	namedImportMap,
+	resolveConstant,
 	outcomeEntries,
 	parseTypeScriptFile,
-	variableDeclarations,
 } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata, MiddlewareRejectMetadata } from "./project.js";
 import { numericValue } from "./route-contracts.js";
@@ -64,22 +62,32 @@ export function parseMiddlewareFile(
 
 	for (const exported of moduleExports(cwd, file, sourceFile, parser)) {
 		// The core requireAuth is a guard even when imported under the name createMiddleware.
-		const declaration =
-			exported.value && ts.isExpression(exported.value) && !coreCall(exported.value, "requireAuth")
-				? read(exported.value, exported.file)
+		const resolved =
+			exported.value && ts.isExpression(exported.value)
+				? resolveConstant(cwd, exported.file, exported.value, parser)
 				: undefined;
-
-		if (declaration) {
-			middleware.push(
-				middlewareMetadata(cwd, parser, file, exported.exportedName, declaration, exported.file),
-			);
-			continue;
+		if (resolved && !coreCall(resolved.expression, "requireAuth")) {
+			const declaration = read(resolved.expression, resolved.file);
+			if (declaration) {
+				middleware.push(
+					middlewareMetadata(cwd, parser, file, exported.exportedName, declaration, resolved.file),
+				);
+				continue;
+			}
 		}
 
 		if (
 			exported.value
 			&& ts.isExpression(exported.value)
-			&& coreCall(exported.value, "createAuthorizationMiddleware")
+			&& !ts.isArrowFunction(exported.value)
+			&& !ts.isFunctionExpression(exported.value)
+			&& referencesGuard(
+				cwd,
+				exported.file,
+				exported.value,
+				parser,
+				"createAuthorizationMiddleware",
+			)
 		) {
 			diagnostics.push({
 				code: "ROUTA_AUTHORIZATION_UNRESOLVED",
@@ -153,9 +161,6 @@ export function parseRouteFileMiddleware(
 	}
 
 	const read = middlewareReader(cwd, parser);
-	const middleware = variableDeclarations(routeFile, sourceFile, false, read);
-	const middlewareByName = new Map(middleware.map((item) => [item.name, item.contract]));
-	const imports = namedImportMap(cwd, routeFile, sourceFile);
 	const route: MiddlewareMetadata[] = [];
 	const methods: Record<string, MiddlewareMetadata[]> = {};
 	const unresolved: string[] = [];
@@ -167,40 +172,13 @@ export function parseRouteFileMiddleware(
 			return guard.metadata;
 		}
 
-		const metadata = middlewareExpressionMetadata(expression, routeFile, middlewareByName, read);
-
-		if (metadata) {
-			return middlewareMetadata(
-				cwd,
-				parser,
-				routeFile,
-				metadata.name,
-				metadata.contract,
-				routeFile,
-			);
-		}
-
-		const unwrapped = unwrapExpression(expression);
-
-		if (!ts.isIdentifier(unwrapped)) {
-			return;
-		}
-
-		const source = imports.get(unwrapped.text);
-		const declaration = source && exportedDeclaration(cwd, source, parser, read);
-
-		if (!declaration) {
-			return;
-		}
-
-		return middlewareMetadata(
-			cwd,
-			parser,
-			routeFile,
-			unwrapped.text,
-			declaration.contract,
-			declaration.file,
-		);
+		const resolved = resolveConstant(cwd, routeFile, expression, parser);
+		if (!resolved || coreCall(resolved.expression, "requireAuth")) return;
+		const declaration = read(resolved.expression, resolved.file);
+		if (!declaration) return;
+		const node = unwrapExpression(expression);
+		const name = ts.isIdentifier(node) ? node.text : (callName(node) ?? "createMiddleware");
+		return middlewareMetadata(cwd, parser, routeFile, name, declaration, resolved.file);
 	};
 
 	for (const property of objectProperties(parsed.root)) {
@@ -266,34 +244,6 @@ function stringArrayProperty(source: ts.ObjectLiteralExpression, property: strin
 		const expression = unwrapExpression(element);
 		return ts.isStringLiteralLike(expression) ? [expression.text] : [];
 	});
-}
-
-/** Follow immutable project bindings without evaluating a declaration or its callbacks. */
-function resolveConstant(
-	cwd: string,
-	file: string,
-	value: ts.Expression,
-	parser: ts.SourceFileParser,
-) {
-	let expression = unwrapExpression(value);
-	const seen = new Set<string>();
-	while (ts.isIdentifier(expression) && !coreExportName(expression)) {
-		const key = `${file}#${expression.text}`;
-		if (seen.has(key)) return;
-		seen.add(key);
-		const binding = localBinding(cwd, file, expression.getSourceFile(), expression.text, parser);
-		if (
-			binding === "none"
-			|| !binding.value
-			|| !ts.isExpression(binding.value)
-			|| !ts.isVariableDeclaration(binding.value.parent)
-			|| !(binding.value.parent.parent.flags & ts.NodeFlags.Const)
-		)
-			return;
-		file = binding.file;
-		expression = unwrapExpression(binding.value);
-	}
-	return { file, expression };
 }
 
 /**
@@ -671,37 +621,6 @@ function middlewareReader(
 		const requirement = middlewareRequirement(cwd, file, unwrapped.expression, parser);
 		return requirement && { contract, requirement };
 	};
-}
-
-/**
- * Resolves a middleware expression to its declaration contract.
- *
- * @param expression - The middleware expression to inspect.
- * @param file - The module containing `expression`, relative to the project root.
- * @param middlewareByName - A lookup of locally declared middleware contracts by name.
- * @returns The middleware name and declaration when the expression resolves, or `undefined` otherwise.
- */
-function middlewareExpressionMetadata(
-	expression: ts.Expression,
-	file: string,
-	middlewareByName: Map<string, MiddlewareDeclaration>,
-	read: DeclarationReader<MiddlewareDeclaration>,
-): { name: string; contract: MiddlewareDeclaration } | undefined {
-	const unwrapped = unwrapExpression(expression);
-
-	if (ts.isIdentifier(unwrapped)) {
-		const contract = middlewareByName.get(unwrapped.text);
-
-		if (contract) {
-			return { name: unwrapped.text, contract };
-		}
-	}
-
-	const inline = read(unwrapped, file);
-
-	if (inline) {
-		return { name: callName(unwrapped) ?? "createMiddleware", contract: inline };
-	}
 }
 
 /**
