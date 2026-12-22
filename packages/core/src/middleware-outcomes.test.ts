@@ -459,3 +459,38 @@ describe("response validation policy across route outcomes and middleware reject
 		}
 	}
 });
+
+it("runs both middleware sharing a named rejection and rejects independent copies", async () => {
+	const denied = { status: 403 } as const;
+	const calls: string[] = [];
+	const first = createMiddleware({
+		rejects: { denied },
+		run: ({ next }) => {
+			calls.push("first");
+			return next();
+		},
+	});
+	const app = (second: typeof denied) =>
+		serve({
+			method: "get",
+			path: "/orders",
+			contract: createRoute({
+				middleware: [
+					first,
+					createMiddleware({
+						rejects: { denied: second },
+						run: () => {
+							calls.push("second");
+							return { type: "denied" } as const;
+						},
+					}),
+				],
+				responses: { ok: { status: 200 } },
+				run: () => ({ type: "ok" }),
+			}),
+		});
+
+	expect(() => app({ ...denied })).toThrow(/Outcome "denied"/);
+	expect((await app(denied).request("/orders")).status).toBe(403);
+	expect(calls).toEqual(["first", "second"]);
+});

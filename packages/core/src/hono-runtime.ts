@@ -928,6 +928,7 @@ function assertUniqueOutcomeNames(
 		seen.set(type, "Routa authentication");
 	}
 
+	const rejections = new Map<string, unknown>();
 	for (const [index, item] of (contract.middleware ?? []).entries()) {
 		const label = `middleware[${index}]`;
 
@@ -935,7 +936,11 @@ function assertUniqueOutcomeNames(
 			continue;
 		}
 
-		for (const type of Object.keys(item.rejects ?? {})) {
+		for (const [type, declaration] of Object.entries(item.rejects ?? {})) {
+			if (declaration && rejections.get(type) === declaration) {
+				continue;
+			}
+			rejections.set(type, declaration);
 			const previous = seen.get(type);
 
 			if (previous) {
