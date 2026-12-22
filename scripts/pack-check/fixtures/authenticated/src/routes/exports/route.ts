@@ -1,5 +1,6 @@
 import {
 	authorizationDenied,
+	authorizationDeniedHead,
 	createAuthorizationMiddleware,
 	createMiddleware,
 	createRoute,
@@ -24,6 +25,17 @@ const activeUser = createMiddleware({
 export default createRouteRoot("/exports")({
 	get: createRoute({
 		middleware: [requireAuth(), mayExport, activeUser],
+		responses: { ready: { status: 204 } },
+		run: () => ({ type: "ready" }),
+	}),
+	head: createRoute({
+		middleware: [
+			requireAuth(),
+			createAuthorizationMiddleware({
+				denial: authorizationDeniedHead,
+				check: ({ ctx }) => ctx.auth.principal.type === "user",
+			}),
+		],
 		responses: { ready: { status: 204 } },
 		run: () => ({ type: "ready" }),
 	}),

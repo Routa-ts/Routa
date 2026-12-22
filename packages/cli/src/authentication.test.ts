@@ -3590,3 +3590,133 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 		]);
 	});
 });
+
+describe("custom and bodyless authorization denials", () => {
+	const core =
+		"createRoute, createRouteRoot, requireAuth, createMiddleware, createAuthorizationMiddleware, authorizationDenied, authorizationDeniedHead";
+	const route = (
+		methods: Record<string, string>,
+		extra = "",
+	) => `import { ${core} } from "@routa-ts/core";
+import { z } from "zod";
+${extra}
+export default createRouteRoot("/projects")({
+${Object.entries(methods)
+	.map(
+		([method, chain]) => `\t${method}: createRoute({
+\t\tmiddleware: [${chain}],
+\t\tresponses: { ok: { status: 200${method === "head" ? "" : ", schema: z.object({ ok: z.boolean() })"} } },
+\t\trun: () => ({ type: "ok"${method === "head" ? "" : ", data: { ok: true }"} }),
+\t}),`,
+	)
+	.join("\n")}
+});
+`;
+	const denials = `import { z } from "zod";
+export const hidden = {
+	rejects: { projectNotFound: { status: 404, schema: z.object({ message: z.literal("Not found") }) } },
+	result: () => { throw new Error("denial must not run"); },
+} as const;
+export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, result: { type: "projectNotFound" } } as const;
+`;
+	const files = (methods: Record<string, string>, extra = "") => ({
+		"src/routa.ts": routaConfig,
+		"src/denials.ts": denials,
+		"src/routes/projects/route.ts": route(
+			methods,
+			'import { hidden, hiddenHead } from "../../denials.js";\n' + extra,
+		),
+	});
+	const codes = (input: Record<string, string>) => diagnostics(input).map((d) => d.code);
+	const detailed = (input: Record<string, string>) =>
+		validateProject(project(input), { write: false }).diagnostics;
+
+	it("projects a shared custom denial once for every guard that selects it", async () => {
+		const guard = (denial: string) =>
+			`createAuthorizationMiddleware({ denial: ${denial}, check: () => { throw Error("must not run"); } })`;
+		const cwd = project(
+			files(
+				{ get: `requireAuth(), ${guard("hidden")}, ${guard("shared")}` },
+				"const shared = hidden;",
+			),
+		);
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		const chain = result.routes[0]!.methodMiddleware.get!;
+		expect(chain.slice(1).map((m) => m.rejects.map((r) => [r.type, r.status]))).toEqual([
+			[["projectNotFound", 404]],
+			[["projectNotFound", 404]],
+		]);
+		expect(generateOpenApi(cwd).paths?.["/projects"]?.get?.responses).toMatchObject({
+			"404": {
+				content: {
+					"application/json": { schema: { properties: { message: { const: "Not found" } } } },
+				},
+			},
+		});
+		expect(generateOpenApi(cwd).paths?.["/projects"]?.get?.responses).not.toHaveProperty("403");
+		expectPassed(await run(["generate"], { cwd }));
+		const generated = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
+		expect(generated).not.toMatch(/must not run|denial must not run/);
+	});
+
+	it("accepts bodyless denials on explicit HEAD from the helper and ordinary middleware", () => {
+		const cwd = project(
+			files({
+				head: [
+					"requireAuth()",
+					"createAuthorizationMiddleware({ denial: authorizationDeniedHead, check: () => false })",
+					"createMiddleware({ requiresPrincipal: true, rejects: authorizationDeniedHead.rejects, run: () => authorizationDeniedHead.result })",
+					"createAuthorizationMiddleware({ denial: hiddenHead, check: () => false })",
+				].join(", "),
+			}),
+		);
+		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
+		const head = generateOpenApi(cwd).paths?.["/projects"]?.head?.responses;
+		expect(head?.["403"]).toMatchObject({
+			headers: { "cache-control": { required: true, schema: { const: "no-store" } } },
+		});
+		expect(head?.["403"]).not.toHaveProperty("content");
+		expect(head?.["404"]).not.toHaveProperty("content");
+	});
+
+	it("names the bodyless denial when an explicit HEAD reaches a bodyful guard", () => {
+		for (const guard of [
+			"createAuthorizationMiddleware({ check: () => false })",
+			"createAuthorizationMiddleware({ denial: hidden, check: () => false })",
+			"createMiddleware({ requiresPrincipal: true, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result })",
+		]) {
+			const found = detailed(files({ head: `requireAuth(), ${guard}` })).find(
+				(d) => d.code === "ROUTA_RESPONSE_BODYLESS_SCHEMA",
+			);
+			expect(found?.suggestion).toContain("bodyless");
+		}
+		const inherited = detailed({
+			...files({ head: "" }),
+			"src/routes/middleware.ts":
+				'import {requireAuth, createAuthorizationMiddleware} from "@routa-ts/core"; export const login = requireAuth(); export const protect = createAuthorizationMiddleware({check:()=>false});',
+		}).find((d) => d.code === "ROUTA_RESPONSE_BODYLESS_SCHEMA");
+		expect(inherited?.suggestion).toContain("authorizationDeniedHead");
+	});
+
+	it("refuses denials it cannot read or that declare other than one rejection", () => {
+		for (const denial of [
+			"makeDenial()",
+			"{ rejects: {}, result: { type: 'x' } }",
+			"{ rejects: { a: { status: 404 }, b: { status: 410 } }, result: { type: 'a' } }",
+			"{ ...hidden }",
+			"{ rejects: hidden.rejects, result: hidden.result }",
+		]) {
+			expect(
+				codes(
+					files(
+						{
+							get: `requireAuth(), createAuthorizationMiddleware({ denial: ${denial}, check: () => false })`,
+						},
+						"declare const makeDenial: () => typeof hidden;",
+					),
+				),
+			).toContain("ROUTA_AUTHORIZATION_DENIAL");
+		}
+	});
+});

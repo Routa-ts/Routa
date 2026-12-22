@@ -200,16 +200,23 @@ export function projectContractSchemas(
 	};
 }
 
-function projectedAuthorizationDenial(middleware: string): ProjectedOutcome {
+function projectedAuthorizationDenial(
+	middleware: string,
+	denial: "authorizationDenied" | "authorizationDeniedHead",
+): ProjectedOutcome {
 	const name = authorizationProblem.code;
-	return {
+	const outcome = {
 		name,
 		status: authorizationProblem.status,
 		description: authorizationProblem.title,
-		rejectionSource: "@routa-ts/core#authorizationDenied",
+		rejectionSource: `@routa-ts/core#${denial}`,
 		producer: `middleware ${middleware}`,
 		label: `"${name}" (a reject of middleware ${middleware})`,
 		headers: { "cache-control": { required: true, schema: { type: "string", const: "no-store" } } },
+	} satisfies ProjectedOutcome;
+	if (denial === "authorizationDeniedHead") return outcome;
+	return {
+		...outcome,
 		schema: {
 			type: "object",
 			required: Object.keys(authorizationProblem),
@@ -682,21 +689,31 @@ class SchemaProjector {
 				continue;
 			}
 
-			const value = propertyValue(contract, "rejects");
-
+			const { denial } = declaration;
+			const value =
+				typeof denial === "object"
+					? propertyValue(denial.record, "rejects")
+					: propertyValue(contract, "rejects");
 			const outcomes =
-				item.rejects[0]?.source === "@routa-ts/core#authorizationDenied"
-					? [projectedAuthorizationDenial(item.name)]
+				typeof denial === "string"
+					? [projectedAuthorizationDenial(item.name, denial)]
 					: value
-						? this.outcomes(value, source, lifecycle, item.name)
+						? this.outcomes(
+								value,
+								typeof denial === "object" ? this.source(denial.file) : source,
+								lifecycle,
+								item.name,
+							)
 						: [];
+			const guard = declaration.authorization || denial !== undefined;
 			for (const reject of outcomes) {
 				if (site.method === "head" && reject.schema) {
 					this.operationProblem(site, {
 						code: "ROUTA_RESPONSE_BODYLESS_SCHEMA",
 						message: `${reject.producer} reject "${reject.name}" declares a schema, but HEAD responses have no body`,
-						suggestion:
-							"Remove the reject's schema, or keep the middleware off the HEAD route. A reject reachable from a HEAD route cannot have a body.",
+						suggestion: guard
+							? "Select a bodyless denial for every authorization guard an explicit HEAD reaches: authorizationDeniedHead, or a custom denial without a schema. Inherited guards apply too; a chain shared with GET may use the bodyless denial for both."
+							: "Remove the reject's schema, or keep the middleware off the HEAD route. A reject reachable from a HEAD route cannot have a body.",
 					});
 				}
 

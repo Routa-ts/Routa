@@ -592,8 +592,9 @@ async function checkResponseContract({ port, signal, output }) {
  * disallowed credentials, with exact challenges.
  */
 async function checkAuthentication({ port, signal, output }) {
-	const observe = async (path, headers = {}) => {
-		const response = await fetch(`http://127.0.0.1:${port}${path}`, { headers, signal });
+	const observe = async (target, headers = {}) => {
+		const [method, path] = target.includes(" ") ? target.split(" ") : ["GET", target];
+		const response = await fetch(`http://127.0.0.1:${port}${path}`, { method, headers, signal });
 		return {
 			status: response.status,
 			challenge: response.headers.get("www-authenticate"),
@@ -630,6 +631,24 @@ async function checkAuthentication({ port, signal, output }) {
 				challenge: null,
 				body: '{"type":"https://routa-ts.dev/problems/authorization-denied","title":"Forbidden","status":403,"code":"authorizationDenied"}',
 			},
+			["serviceKey"],
+		],
+		"allowed explicit HEAD export": [
+			"HEAD /exports",
+			bearer("smoke-token"),
+			{ status: 204, challenge: null, body: "" },
+			["userToken"],
+		],
+		"bodyless denied explicit HEAD export": [
+			"HEAD /exports",
+			key,
+			{ status: 403, challenge: null, body: "" },
+			["serviceKey"],
+		],
+		"custom hidden report": [
+			"/reports",
+			key,
+			{ status: 404, challenge: null, body: '{"owner":"svc_1","message":"Not found"}' },
 			["serviceKey"],
 		],
 		"anonymous public": ["/whoami", {}, ok('{"status":"anonymous"}'), []],

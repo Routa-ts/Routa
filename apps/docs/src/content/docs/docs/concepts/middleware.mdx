@@ -385,8 +385,78 @@ export const mayExport = createMiddleware({
 An inherited `requireAuth()` satisfies either declaration. A later guard or
 `requires: ["auth"]` alone leaves the prerequisite unmet and `routa check` reports
 `ROUTA_PRINCIPAL_REQUIRED`. Your application owns the policy, including strict
-boolean checks in hand-written middleware. Keep the default denial off explicit
-`HEAD` operations because it declares a body.
+boolean checks in hand-written middleware.
+
+### Choose a Custom Denial
+
+Pass `denial` to return your own rejection instead of the default 403. A denial
+declares exactly one rejection in `rejects` and a `result`. The result is a fixed
+outcome or a function that receives the policy's `{ input, ctx }` and returns one.
+Routa calls it once, only after the policy returns `false`. This example answers 404
+so a caller cannot tell a hidden report from a missing one.
+
+```ts title="src/routes/reports/middleware.ts"
+import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";
+import { z } from "zod";
+
+const hiddenReport = {
+	rejects: {
+		reportNotFound: { status: 404, schema: z.object({ message: z.literal("Not found") }) },
+	},
+	result: { type: "reportNotFound", data: { message: "Not found" } },
+} as const;
+
+export const signedIn = requireAuth();
+export const mayRead = createAuthorizationMiddleware({
+	denial: hiddenReport,
+	check: ({ ctx }) => ctx.auth.principal.type === "user",
+});
+```
+
+The rejection is an ordinary middleware outcome. Its body, headers, and cookies follow
+the same validation as any other reject, and an invalid result or a throwing `result`
+function follows the server-error path. Write the denial in place or as a `const` that
+`routa check` can read. Write a `result` function in place, where it receives the
+policy's argument types; a shared `const` denial uses a fixed result. Guards that name the same denial `const` share one outcome.
+Two denials declared separately need distinct names.
+
+### Guard an Explicit HEAD Operation
+
+A `HEAD` response has no body, so every guard an explicit `head` method reaches must
+select a bodyless denial. That includes guards inherited from folder middleware. Use
+`authorizationDeniedHead`, the default 403 with `Cache-Control: no-store` and no body,
+or a custom denial without a `schema`. Ordinary middleware can use
+`authorizationDeniedHead.rejects` and `authorizationDeniedHead.result` the same way.
+
+```ts title="src/routes/exports/route.ts"
+import {
+	authorizationDeniedHead,
+	createAuthorizationMiddleware,
+	createRoute,
+	createRouteRoot,
+	requireAuth,
+} from "@routa-ts/core";
+
+export default createRouteRoot("/exports")({
+	head: createRoute({
+		middleware: [
+			requireAuth(),
+			createAuthorizationMiddleware({
+				denial: authorizationDeniedHead,
+				check: ({ ctx }) => ctx.auth.principal.type === "user",
+			}),
+		],
+		responses: { ready: { status: 204 } },
+		run: () => ({ type: "ready" }),
+	}),
+});
+```
+
+A bodyful denial on an explicit `HEAD` fails `routa check` with
+`ROUTA_RESPONSE_BODYLESS_SCHEMA`. If folder middleware also serves `GET`, give it the
+bodyless denial for both. A route without an explicit `head` answers `HEAD` by running
+its `GET` chain, guards and denials included, and sends no body. Generated `OPTIONS`
+responses run no application middleware.
 
 ## Rules
 
