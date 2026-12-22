@@ -7,12 +7,19 @@ export type ReservedContextKey = {
 
 /**
  * The context keys Routa reserves, which no middleware can provide or pass to `next()`. A
- * low-level route's `createContext` fails the request only when it returns `services` or `env`; Routa
+ * low-level route's `createContext` fails the request when it returns `signal`, `services` or `env`; Routa
  * replaces the other keys it returns with its own.
  */
 export const reservedContext: Readonly<
-	Record<"env" | "services" | "requestId" | "correlationId" | "logger", ReservedContextKey>
+	Record<
+		"signal" | "env" | "services" | "requestId" | "correlationId" | "logger",
+		ReservedContextKey
+	>
 > = {
+	signal: {
+		reason: "cooperative cancellation",
+		advice: "Rename the context key. Forward ctx.signal to cancellable work.",
+	},
 	env: {
 		reason: "the application environment",
 		advice: "Rename the context key. Configure env in createRouta.",

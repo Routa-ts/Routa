@@ -1,11 +1,11 @@
 import type {
 	requestErrorCodes,
 	requestErrorStages,
-	reservedContext,
 	reservedResponseHeaders,
 } from "@routa-ts/contract-rules";
 import type { z } from "zod";
 import type { AuthenticationChecks, AuthenticationConfig } from "./authentication.js";
+import type { ReservedContextChecks, ReservedContextKeys } from "./context-checks.js";
 import type { RoutaLogger } from "./logger.js";
 import { defineCookie } from "./response-cookies.js";
 
@@ -484,72 +484,28 @@ declare class SelectedOutcome {
 export type MiddlewareContinuation = SelectedOutcome;
 
 /**
- * The compiler message for each context key Routa reserves. The keys come from the shared reserved
- * context map, so a key added there fails this type until it has a message.
- */
-type ReservedContextMessages = ForEachReservedKey<{
-	env: "ctx.env is reserved for the application environment. Rename this context key.";
-	services: "ctx.services is reserved for injected services. Rename this context key.";
-	requestId: "ctx.requestId is reserved for the request identity Routa generates. Rename this context key.";
-	correlationId: "ctx.correlationId is reserved for the correlation ID Routa accepts. Rename this context key.";
-	logger: "ctx.logger is reserved for the request logger. Rename this context key.";
-}>;
-
-type ForEachReservedKey<T extends Record<keyof typeof reservedContext, string>> = T;
-
-/**
- * The context keys Routa reserves, each typed so the property name carries the message; see
- * {@link ForbiddenData}.
- */
-type ReservedContextKeys = {
-	readonly [K in keyof typeof reservedContext]: {
-		readonly [M in ReservedContextMessages[K]]: never;
-	};
-};
-
-/**
- * Fails a `provides` declaration or `next()` payload that names a key Routa reserves; adds nothing
- * otherwise. A widened record names no key, so Routa rejects it at runtime instead, unless it also
- * declares a reserved key, as `ctx` itself does where no context keys are registered.
- */
-type ReservedContextChecks<TCtx> = string extends keyof TCtx
-	? [DeclaredReservedKeys<TCtx>] extends [never]
-		? unknown
-		: { readonly [K in DeclaredReservedKeys<TCtx>]: ReservedContextKeys[K] }
-	: [SuppliedReservedKeys<TCtx>] extends [never]
-		? unknown
-		: { readonly [K in SuppliedReservedKeys<TCtx>]: ReservedContextKeys[K] };
-
-/**
- * The reserved keys a type can supply. A key typed `never` or `undefined`, such as
- * `requestId?: never`, promises the key is absent, so it is no claim.
- */
-type SuppliedReservedKeys<TCtx> = {
-	[K in keyof TCtx & keyof ReservedContextKeys]: [NonNullable<TCtx[K]>] extends [never] ? never : K;
-}[keyof TCtx & keyof ReservedContextKeys];
-
-/**
- * The reserved keys a type declares as required properties, which an index signature cannot. An
- * optional reserved key next to an index signature cannot be told apart from the signature, so
- * Routa rejects it at runtime instead.
- */
-type DeclaredReservedKeys<TCtx> = {
-	[K in keyof ReservedContextKeys]: TCtx extends { readonly [P in K]: unknown } ? K : never;
-}[keyof ReservedContextKeys];
-
-/**
  * Continues the chain. Middleware without `provides` may pass any object, which Routa ignores,
  * except one claiming a key Routa reserves.
  */
 export type MiddlewareNext<TProvides extends MiddlewareProvidesSpec> = keyof TProvides extends never
-	? <TCtx extends object = {}>(
-			ctx?: TCtx & ReservedContextChecks<TCtx>,
+	? <TCtx extends object>(
+			...args: [ctx?: TCtx | undefined] & [ctx?: ReservedContextChecks<TCtx> | undefined]
 		) => Promise<MiddlewareContinuation>
-	: (
-			ctx: MiddlewareProvidedCtx<TProvides> & {
-				readonly [K in keyof ReservedContextKeys]?: ReservedContextKeys[K];
-			},
+	: <Args extends [object]>(
+			...args: [
+				ctx: MiddlewareProvidedCtx<TProvides>
+					& Partial<ReservedContextKeys>
+					& ReservedContextChecks<Args[0]>,
+			]
+				& ContextualPayload<Args, MiddlewareProvidedCtx<TProvides>>
 		) => Promise<MiddlewareContinuation>;
+
+// Infer the whole argument before checking reserved keys, including keys present in
+// just one union member. Contextually type valid literals by the schema so TypeScript
+// still checks excess properties without rejecting named objects or spreads.
+type ContextualPayload<Args extends [object], Shape> = {
+	[K in keyof Args]: Args[K] extends Shape ? Shape : Args[K];
+};
 
 /**
  * The request's identity, which middleware, services factories, and handlers all receive.
@@ -564,6 +520,8 @@ export type RequestIdentityContext = {
 	readonly correlationId?: string | undefined;
 };
 
+type RequestContext = RequestIdentityContext & { readonly signal: AbortSignal };
+
 export type MiddlewareRunArgs<
 	TRequires extends readonly RegisteredCtxKey[],
 	TProvides extends MiddlewareProvidesSpec,
@@ -574,7 +532,7 @@ export type MiddlewareRunArgs<
 	ctx: RequiredMiddlewareCtx<TRequires>
 		& EnvironmentContext
 		& MiddlewareServicesCtx<TServices>
-		& RequestIdentityContext & { readonly logger: RoutaLogger };
+		& RequestContext & { readonly logger: RoutaLogger };
 	next: MiddlewareNext<TProvides>;
 };
 
@@ -635,6 +593,7 @@ type RegisteredCtxByKey = Register extends {
 
 /** Context Routa gives every middleware, which `requires` may name without a provider. */
 type FrameworkCtxByKey = {
+	readonly signal: AbortSignal;
 	readonly requestId: string;
 	readonly correlationId: string | undefined;
 	readonly logger: RoutaLogger;
@@ -643,7 +602,7 @@ type FrameworkCtxByKey = {
 type RegisteredCtxKey = keyof RegisteredCtxByKey | keyof FrameworkCtxByKey;
 
 type RequiredMiddlewareCtx<TRequires extends readonly string[]> = {
-	[K in TRequires[number]]: K extends keyof FrameworkCtxByKey
+	[K in Exclude<TRequires[number], "signal">]: K extends keyof FrameworkCtxByKey
 		? FrameworkCtxByKey[K]
 		: K extends keyof RegisteredCtxByKey
 			? RegisteredCtxByKey[K]
@@ -694,7 +653,7 @@ type EnvironmentContext = Register extends { environment: infer E }
 	? { readonly env: Readonly<E> }
 	: unknown;
 export type RoutaRouteContext = EnvironmentContext
-	& RequestIdentityContext
+	& RequestContext
 	& (Register extends { applicationServices: infer TServices }
 		? { readonly logger: RoutaLogger; readonly services: Readonly<TServices> }
 		: { readonly logger: RoutaLogger });
@@ -706,7 +665,10 @@ export type RoutaRouteContext = EnvironmentContext
  */
 type HandlerFrameworkContext<TCtx> = TCtx extends { readonly services: infer TServices }
 	? EnvironmentContext
-			& RequestIdentityContext & { readonly logger: RoutaLogger; readonly services: TServices }
+			& RequestContext & {
+				readonly logger: RoutaLogger;
+				readonly services: TServices;
+			}
 	: RoutaRouteContext;
 
 export type RouteHandlerArgs<
@@ -866,8 +828,8 @@ export type ApplicationServicesFactory<TServices extends object = object> = (
  */
 export type RequestServicesContext<TCtx = Record<string, unknown>> = {
 	readonly ctx: EnvironmentContext
-		& Readonly<Omit<TCtx, "logger" | keyof RequestIdentityContext>>
-		& RequestIdentityContext & { readonly logger: RoutaLogger };
+		& Readonly<Omit<TCtx, "logger" | keyof RequestContext>>
+		& RequestContext & { readonly logger: RoutaLogger };
 	readonly onCleanup: OnCleanup;
 };
 
@@ -951,6 +913,7 @@ export type RequestErrorReporter = (
 ) => void | Promise<void>;
 
 export type RoutaConfig = {
+	readonly lifecycle?: { readonly shutdownTimeoutMs?: number };
 	env?: () => MaybePromise<object>;
 	host?: string;
 	port?: number;
@@ -1196,3 +1159,12 @@ type RepeatedNames<TNames extends readonly unknown[], TSeen = never> = TNames ex
 ]
 	? (THead extends TSeen ? THead : never) | RepeatedNames<TRest, TSeen | THead>
 	: never;
+
+/** The reason supplied to cooperative work when the shutdown budget expires. */
+export class RequestCancellationError extends Error {
+	readonly reason = "shutdown";
+	constructor() {
+		super("Shutdown deadline exceeded.");
+		this.name = "RequestCancellationError";
+	}
+}

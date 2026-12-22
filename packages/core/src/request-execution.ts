@@ -1,3 +1,4 @@
+import { requestLifetimes } from "./request-lifecycle.js";
 import { reservedContext } from "@routa-ts/contract-rules";
 import { ZodError, type z } from "zod";
 import {
@@ -126,6 +127,7 @@ type Stage = {
 	readonly services: ServiceMapping | undefined;
 	/** The request's `ctx.auth`, the same in every stage; absent without authentication. */
 	readonly auth?: AuthContext | undefined;
+	readonly signal: AbortSignal;
 	/** The request's identity, the same in every stage. */
 	readonly identity: RequestIdentity;
 	/** The request logger, bound to the identity, the same in every stage. */
@@ -199,6 +201,7 @@ export function createRequestExecutor(
 		const ctx = await failures.at("context", async () => {
 			const value = toRecord(options.createContext ? await options.createContext() : {});
 			assertNotReserved(value, "createContext() returned", "env");
+			assertNotReserved(value, "createContext() returned", "signal");
 			assertNoServices(value, "createContext() returned");
 			// A copy, so `ctx.services` can be defined even when createContext returns a frozen
 			// object. Copying reads its getters, so a getter that throws fails this stage.
@@ -209,6 +212,7 @@ export function createRequestExecutor(
 			ctx: middlewareContext(ctx, options.env),
 			services: options.services,
 			auth: resolved?.auth,
+			signal: requestLifetimes.get(request)?.signal ?? new AbortController().signal,
 			identity: identityOf(state),
 			logger: state.logger,
 		};
@@ -221,7 +225,7 @@ export function createRequestExecutor(
 			first,
 			inputReader,
 			failures,
-			{ scopes: options.requestServices ?? [], constructed },
+			{ scopes: options.requestServices ?? [], constructed, request },
 			(index) =>
 				`${options.middlewareNames?.[index] || `middleware[${index}]`}${options.route ? ` on ${options.route}` : ""}`,
 			select,
@@ -236,6 +240,8 @@ export function createRequestExecutor(
 		try {
 			response = await execute(request, params, state, constructed, failures);
 		} catch (error) {
+			if (requestLifetimes.get(request)?.isCancellation(thrownValue(error)))
+				return stoppingResponse();
 			response = failedResponse(error);
 
 			// Only a failure Routa answers with a server error is unexpected. Rejected input answers
@@ -263,6 +269,7 @@ export function createRequestExecutor(
 				options.application.report?.(thrown, diagnostic);
 			}
 		} finally {
+			if (constructed.length) requestLifetimes.get(request)?.cleaning();
 			for (const scope of constructed.reverse()) {
 				await scope
 					.release()
@@ -310,7 +317,11 @@ async function runWithMiddleware(
 	first: Stage,
 	inputReader: RequestInputReader,
 	failures: FailureStages,
-	requestServices: { scopes: readonly RequestScope[]; constructed: CleanupScope[] },
+	requestServices: {
+		request: Request;
+		scopes: readonly RequestScope[];
+		constructed: CleanupScope[];
+	},
 	label: (index: number) => string,
 	select: (produced: ProducedResult) => Response,
 ): Promise<Response> {
@@ -325,7 +336,7 @@ async function runWithMiddleware(
 
 		// Registered before the factory runs, so a failed factory's partial cleanup is released
 		// with the other scopes once the chain has unwound.
-		const cleanup = createCleanupScope();
+		const cleanup = createCleanupScope(requestLifetimes.get(requestServices.request)?.failed);
 		requestServices.constructed.push(cleanup);
 		let mapping: ServiceMapping;
 		try {
@@ -415,32 +426,53 @@ async function runWithMiddleware(
 		const continuation = Object.freeze(Object.create(null) as object);
 		const input = await failures.at("input", () => inputReader.parse(item.input));
 		// Called as a method of its contract, so a `run() {}` method can read `this`.
-		const result = await Reflect.apply(run, item, [
-			{
-				input,
-				ctx,
-				/**
-				 * Continues the middleware chain. Callers must `await next(...)` (or return its
-				 * promise). Fire-and-forget `next()` without awaiting drops the downstream result
-				 * and can leave the request hanging or returning invalid middleware output.
-				 */
-				next: async (providedCtx = {}) => {
-					if (nextCalled) {
-						throw new Error("Middleware next() called multiple times.");
-					}
-
-					nextCalled = true;
-					assertNoReservedContext(providedCtx, "Middleware passed next()");
-					const provided = parseMiddlewareProvides(item.provides, providedCtx);
-					for (const stage of stages) {
-						Object.assign(stage.ctx, provided);
-					}
-					assertBindingsKept(stages.at(-1) as Stage);
-					downstream = await dispatch(index + 1, stages);
-					return continuation;
+		let finished = false;
+		let continuationWork: Promise<object> | undefined;
+		async function proceed(providedCtx: Record<string, unknown>) {
+			assertNoReservedContext(providedCtx, "Middleware passed next()");
+			const provided = parseMiddlewareProvides(item.provides, providedCtx);
+			for (const stage of stages) Object.assign(stage.ctx, provided);
+			assertBindingsKept(stages.at(-1) as Stage);
+			downstream = await dispatch(index + 1, stages);
+			return continuation;
+		}
+		let result: unknown;
+		try {
+			result = Reflect.apply(run, item, [
+				{
+					input,
+					ctx,
+					next: (providedCtx = {}) => {
+						if (finished || nextCalled) {
+							const refused = Promise.reject(
+								new Error("Middleware next() called multiple times or after middleware settled."),
+							);
+							// Keep the rejection observable to callers even if they detach it.
+							void refused.catch(() => {});
+							return refused;
+						}
+						nextCalled = true;
+						continuationWork = proceed(providedCtx);
+						// Observe a detached rejection even while the middleware is still running.
+						void continuationWork.catch(() => {});
+						return continuationWork;
+					},
 				},
-			},
-		]);
+			]);
+			// A synchronous return closes next() before any queued microtask can call it.
+			if (
+				result !== null
+				&& (typeof result === "object" || typeof result === "function")
+				&& "then" in result
+				&& typeof result.then === "function"
+			)
+				result = await result;
+		} finally {
+			finished = true;
+			// Promise.all([next(), audit()]) can reject while next() still uses services.
+			// Join it without replacing the middleware's own outcome.
+			if (continuationWork) await Promise.allSettled([continuationWork]);
+		}
 
 		assertBindingsKept(stages.at(-1) as Stage);
 
@@ -512,6 +544,7 @@ function withoutFramework(stage: Stage): Record<string, unknown> {
 			([key]) =>
 				key !== "env"
 				&& key !== "services"
+				&& key !== "signal"
 				&& key !== "requestId"
 				&& key !== "correlationId"
 				&& key !== "logger"
@@ -758,7 +791,11 @@ function assertNotReserved(
 	source: string,
 	key: keyof typeof reservedContext,
 ): void {
-	if (typeof value === "object" && value !== null && Object.hasOwn(value, key)) {
+	if (
+		value !== null
+		&& (typeof value === "object" || typeof value === "function")
+		&& Object.hasOwn(value, key)
+	) {
 		const { reason, advice } = reservedContext[key];
 		throw new InvalidHandlerOutputError(
 			`${source} ctx.${key}, which Routa reserves for ${reason}. ${advice}`,
@@ -777,7 +814,7 @@ function assertNotReserved(
  */
 function exposeFramework(
 	ctx: Record<string, unknown>,
-	stage: Pick<Stage, "env" | "services" | "auth" | "identity" | "logger">,
+	stage: Pick<Stage, "signal" | "env" | "services" | "auth" | "identity" | "logger">,
 ): void {
 	const define = (key: string, value: unknown) =>
 		Object.defineProperty(ctx, key, {
@@ -797,6 +834,7 @@ function exposeFramework(
 		}
 	}
 
+	define("signal", stage.signal);
 	define("requestId", stage.identity.requestId);
 	define("correlationId", stage.identity.correlationId);
 	define("logger", stage.logger);
@@ -959,6 +997,10 @@ function jsonAcceptSpecificity(type: string, subtype: string): number {
 	}
 
 	return -1;
+}
+
+export function stoppingResponse() {
+	return problem("https://routa-ts.dev/problems/stopping", "Service Unavailable", 503);
 }
 
 function problem(

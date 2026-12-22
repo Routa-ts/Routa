@@ -1005,8 +1005,96 @@ ${body}
 });
 `;
 
+	it.each([
+		"for (const next of stages) next({ signal: ctx.signal });",
+		"switch (1) { case 1: const next = stages[0]; next({ signal: ctx.signal }); }",
+		"try {} catch (next) { if (typeof next === 'function') next({ signal: ctx.signal }); }",
+		"const o = { set v(next: (x: object) => void) { next({ signal: ctx.signal }); } }; void o;",
+		"new (class { constructor(next: (x: object) => void) { next({ signal: ctx.signal }); } })(() => {});",
+	])("distinguishes a local next from the continuation in %s", (statement) => {
+		const source =
+			"const stages = [({signal}: {signal: AbortSignal}) => signal.throwIfAborted()];\n"
+			+ middleware(`run: ({next,ctx}) => { ${statement} return next(); },`);
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
+		expect(
+			diagnostics({
+				"src/routes/middleware.ts": source.replace(
+					"return next();",
+					"return next({ signal: ctx.signal });",
+				),
+			}),
+		).toContainEqual(expect.objectContaining({ code: "ROUTA_CONTEXT_RESERVED" }));
+	});
+
+	it("resolves a switch-scoped payload before the module binding", () => {
+		const source =
+			'const payload = { logger: "outer" };\n'
+			+ middleware(`
+			run: ({ next }) => {
+				switch (1) {
+					case 1:
+						const payload = { tenant: "a" };
+						return next(payload);
+					default:
+						return next();
+				}
+			},
+		`);
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
+		const reserved = source
+			.replace('const payload = { tenant: "a" };', "const payload = { signal: undefined };")
+			.replace('{ logger: "outer" }', '{ tenant: "a" }');
+		expect(diagnostics({ "src/routes/middleware.ts": reserved })).toContainEqual(
+			expect.objectContaining({ code: "ROUTA_CONTEXT_RESERVED" }),
+		);
+	});
+
+	it.each([
+		"run: ({ next }) => { function payload() {} return next(payload); },",
+		"run: ({ next }) => { class payload {} return next(payload); },",
+		"run: function payload({ next }) { return next(payload); },",
+		"run: ({ next }) => { if (Date.now()) { var payload = {}; } return next(payload); },",
+		"run: ({ next }) => ({ set value(payload) { next(payload); } }),",
+		"run: ({ next }) => ({ get value() { if (Date.now()) { var payload = {}; } return next(payload); } }),",
+		"run: ({ next }) => new (class { constructor(payload) { next(payload); } })({}),",
+	])("lets a nearer function, class or var shadow a module payload in %s", (run) => {
+		const source = 'const payload = { logger: "outer" };\n' + middleware(run);
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toEqual([]);
+	});
+
+	it("reads a module payload past a var that belongs to a nested accessor", () => {
+		const source =
+			"const payload = { signal: undefined };\n"
+			+ middleware(
+				"run: ({ next }) => { const helper = { get value() { var payload = {}; return payload; } }; void helper; return next(payload); },",
+			);
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toContainEqual(
+			expect.objectContaining({ code: "ROUTA_CONTEXT_RESERVED" }),
+		);
+	});
+
+	it.each(["undefined", "null"])("rejects module-level signal payloads containing %s", (value) => {
+		const source =
+			"const payload = { signal: "
+			+ value
+			+ " };\n"
+			+ middleware("run: ({next}) => next(payload),");
+		expect(diagnostics({ "src/routes/middleware.ts": source })).toContainEqual({
+			code: "ROUTA_CONTEXT_RESERVED",
+			message:
+				"Middleware withIdentity passes ctx.signal to next(), which Routa reserves for cooperative cancellation.",
+		});
+	});
 	it("LOG-AC-10 rejects middleware that provides or passes on the identity or the logger", () => {
 		for (const [body, message] of [
+			[
+				"provides: { signal: z.string() },",
+				"Middleware withIdentity provides ctx.signal, which Routa reserves for cooperative cancellation.",
+			],
+			[
+				'run: ({ next }) => next({ signal: "forged" }),',
+				"Middleware withIdentity passes ctx.signal to next(), which Routa reserves for cooperative cancellation.",
+			],
 			[
 				'\tprovides: { requestId: z.string() },\n\trun: ({ next }) => next({ requestId: "r" }),',
 				"Middleware withIdentity provides ctx.requestId, which Routa reserves for the request identity it generates.",

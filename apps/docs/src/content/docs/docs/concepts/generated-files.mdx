@@ -1,17 +1,18 @@
 ---
 title: Generated Files
-description: The four files Routa writes into .routa and when each one changes.
+description: The five files Routa writes into .routa and when each one changes.
 ---
 
 import { Aside, CardGrid, FileTree, LinkCard } from "@astrojs/starlight/components";
 
-Routa writes exactly four files, all inside `.routa/`. They hold what Routa learned from
-your source: the route table, the test application entry point, a record of what
-scaffolding generated, and the accepted OpenAPI contract. Commit all four.
+Routa writes exactly five files, all inside `.routa/`. They hold what Routa learned from
+your source: the route table, the Node and test entry points, a record of what
+scaffolding generated, and the accepted OpenAPI contract. Commit all five.
 
 <FileTree>
 - .routa/
   - routes.gen.ts route table and type augmentation
+  - app.gen.ts application definition for startServer
   - testing.gen.ts project-bound createTestApp and service factory types
   - manifest.json scaffold tracking and content hashes
   - openapi-baseline.json accepted OpenAPI contract
@@ -19,7 +20,7 @@ scaffolding generated, and the accepted OpenAPI contract. Commit all four.
 
 ## How It Works
 
-Every command that validates a project also refreshes `routes.gen.ts` and
+Every command that validates a project also refreshes `routes.gen.ts`, `app.gen.ts`, and
 `testing.gen.ts` when validation passes, so `check`, `build`, `dev`, and `generate` can all legitimately change your
 working tree. Validation runs first: a project with diagnostics leaves the previous file
 untouched rather than writing partial metadata.
@@ -84,8 +85,14 @@ routa generate
 ```
 
 ```txt
-Generated .routa/routes.gen.ts and .routa/testing.gen.ts for 4 route file(s).
+Generated .routa/routes.gen.ts, .routa/app.gen.ts, and .routa/testing.gen.ts for 4 route file(s).
 ```
+
+### `.routa/app.gen.ts`
+
+Exports the reusable `app` definition for [startServer](/docs/reference/core/#startserver).
+Importing it evaluates `src/routa.ts` and its imports without calling the environment
+loader, constructing services or listening. Routa loads route modules when you start an instance.
 
 ### `.routa/testing.gen.ts`
 
@@ -129,7 +136,7 @@ comes from source alone, and `--update-baseline` overwrites the file with it.
 - Commit `.routa/`. It is the shared reference that makes drift checks and regeneration
   safety work across machines and in CI.
 - Review its diff like source. A change in `routes.gen.ts` is a change to your API surface.
-- Never edit `routes.gen.ts`, `testing.gen.ts`, or `manifest.json` by hand; the next command
+- Never edit `routes.gen.ts`, `app.gen.ts`, `testing.gen.ts`, or `manifest.json` by hand; the next command
   overwrites them.
 - Generation is deterministic. Identical source produces identical output, so an unexpected
   diff means an unexpected contract change.
@@ -137,18 +144,18 @@ comes from source alone, and `--update-baseline` overwrites the file with it.
 ## Build Caches
 
 Build tools such as Turborepo restore a task's declared outputs on a cache hit. Only
-`routes.gen.ts` and `testing.gen.ts` are outputs of `routa check`, `routa build`, `routa dev`,
+`routes.gen.ts`, `app.gen.ts`, and `testing.gen.ts` are outputs of `routa check`, `routa build`, `routa dev`,
 and `routa generate`: Routa rewrites them from source on every run. `manifest.json` and
 `openapi-baseline.json` are accepted state that only `routa scaffold` and
 `routa openapi breaking --update-baseline` change. Caching `.routa/**` as an output restores an
-older baseline over one you accepted, so list the two generated files instead, along with
+older baseline over one you accepted, so list the three generated files instead, along with
 `dist/**` for `routa build`:
 
 ```json title="turbo.json"
 {
 	"tasks": {
 		"build": {
-			"outputs": ["dist/**", ".routa/routes.gen.ts", ".routa/testing.gen.ts"]
+			"outputs": ["dist/**", ".routa/routes.gen.ts", ".routa/app.gen.ts", ".routa/testing.gen.ts"]
 		}
 	}
 }
@@ -163,14 +170,14 @@ generated file rather than from the source Routa has not read yet. When types di
 with the code in front of you, run `routa generate` first.
 
 <Aside type="caution" title="Commands write to the working tree">
-	`routa check`, `routa build`, and `routa dev` all synchronize `routes.gen.ts` and
+	`routa check`, `routa build`, and `routa dev` all synchronize `routes.gen.ts`, `app.gen.ts`, and
 	`testing.gen.ts` after a successful validation. In CI, run `routa generate` and fail the job if `git status`
 	reports changes, rather than assuming checks are read-only.
 </Aside>
 
 <Aside type="caution" title="v0 status">
-	In v0, commit `routes.gen.ts`, `testing.gen.ts`, `manifest.json`, and
-	`openapi-baseline.json`. `routa scaffold` does not write `testing.gen.ts`; run
+	In v0, commit `routes.gen.ts`, `app.gen.ts`, `testing.gen.ts`, `manifest.json`, and
+	`openapi-baseline.json`. `routa scaffold` does not write `app.gen.ts` or `testing.gen.ts`; run
 	`routa generate` after scaffolding. After you
 	change source, refresh generated metadata; Routa does not run a remote metadata service.
 </Aside>
