@@ -4,6 +4,7 @@ import { ZodError, type z } from "zod";
 import {
 	type AuthContext,
 	authenticationFailure,
+	isPrincipal,
 	resolveAuthentication,
 	type RouteAuthentication,
 } from "./authentication.js";
@@ -415,7 +416,13 @@ async function runWithMiddleware(
 		run: NonNullable<RuntimeMiddlewareContract["run"]>,
 		stages: readonly Stage[],
 	): Promise<Response> {
-		const { ctx, services } = stages.at(-1) as Stage;
+		const { ctx, services, auth } = stages.at(-1) as Stage;
+		if (
+			item.requiresPrincipal
+			&& (auth?.status !== "authenticated" || ctx.auth !== auth || !isPrincipal(auth.principal))
+		) {
+			throw new InvalidHandlerOutputError("Middleware requires an authenticated principal.");
+		}
 		assertMiddlewareRequires(item.requires, ctx);
 		assertMiddlewareServices(item.requiresServices, services, label(index));
 

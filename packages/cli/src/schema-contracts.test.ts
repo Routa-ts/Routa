@@ -1509,7 +1509,7 @@ export const withGuard = createMiddleware({
 		expect(diagnosticsOf(document)).toEqual([]);
 		expect(todo?.responses.get).toEqual([200, 403, 404]);
 		expect(todo?.methodMiddleware.get?.[0]?.rejects).toEqual([
-			{ type: "denied", status: 403, schema: "Problem" },
+			{ type: "denied", status: 403, schema: "Problem", source: "src/outcomes.ts#forbidden" },
 		]);
 		const operation = (path: string) =>
 			(document.paths?.[path] as Json).get as { responses: Record<string, unknown> };
@@ -1624,7 +1624,7 @@ export const withGuard = createMiddleware({
 
 		expect(diagnostics).toEqual([]);
 		expect(routes[0]?.methodMiddleware.get?.[0]?.rejects).toEqual([
-			{ type: "denied", status: 403, schema: "schema" },
+			{ type: "denied", status: 403, schema: "schema", source: "src/outcomes.ts#denied" },
 		]);
 	});
 

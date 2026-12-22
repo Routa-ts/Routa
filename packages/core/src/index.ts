@@ -1,10 +1,15 @@
+import { authorizationProblem as forbidden } from "@routa-ts/contract-rules";
 import type {
 	requestErrorCodes,
 	requestErrorStages,
 	reservedResponseHeaders,
 } from "@routa-ts/contract-rules";
-import type { z } from "zod";
-import type { AuthenticationChecks, AuthenticationConfig } from "./authentication.js";
+import { z } from "zod";
+import type {
+	AuthenticatedAuthContext,
+	AuthenticationChecks,
+	AuthenticationConfig,
+} from "./authentication.js";
 import type { ReservedContextChecks, ReservedContextKeys } from "./context-checks.js";
 import type { RoutaLogger } from "./logger.js";
 import { defineCookie } from "./response-cookies.js";
@@ -522,14 +527,20 @@ export type RequestIdentityContext = {
 
 type RequestContext = RequestIdentityContext & { readonly signal: AbortSignal };
 
+type MiddlewareAuth = RegisteredCtxByKey extends { auth: infer TAuth }
+	? Extract<TAuth, { status: "authenticated" }>
+	: AuthenticatedAuthContext;
+
 export type MiddlewareRunArgs<
 	TRequires extends readonly RegisteredCtxKey[],
 	TProvides extends MiddlewareProvidesSpec,
 	TInput extends RouteInput | undefined,
 	TServices extends object | undefined = undefined,
+	TPrincipal extends true | undefined = true | undefined,
 > = {
 	input: InferInput<TInput>;
 	ctx: RequiredMiddlewareCtx<TRequires>
+		& (TPrincipal extends true ? { readonly auth: MiddlewareAuth } : unknown)
 		& EnvironmentContext
 		& MiddlewareServicesCtx<TServices>
 		& RequestContext & { readonly logger: RoutaLogger };
@@ -547,8 +558,9 @@ export type MiddlewareRun<
 	TRejects extends MiddlewareRejectsSpec,
 	TInput extends RouteInput | undefined,
 	TServices extends object | undefined = undefined,
+	TPrincipal extends true | undefined = true | undefined,
 > = (
-	args: MiddlewareRunArgs<TRequires, TProvides, TInput, TServices>,
+	args: MiddlewareRunArgs<TRequires, TProvides, TInput, TServices, TPrincipal>,
 ) => MaybePromise<MiddlewareRejectResult<NoInfer<TRejects>> | MiddlewareContinuation>;
 
 /** The type of `requiresServices` in a middleware declared without a requirement interface. */
@@ -562,7 +574,9 @@ export type MiddlewareContract<
 	TRejects extends MiddlewareRejectsSpec = Record<never, never>,
 	TInput extends RouteInput | undefined = RouteInput | undefined,
 	TServices extends object | undefined = undefined,
+	TPrincipal extends true | undefined = true | undefined,
 > = {
+	requiresPrincipal?: TPrincipal;
 	requires?: TRequires;
 	/**
 	 * The services the middleware needs, which Routa checks are available wherever it runs. Only
@@ -576,7 +590,7 @@ export type MiddlewareContract<
 	rejects?: TRejects;
 	input?: TInput;
 	openapi?: MiddlewareOpenApi;
-	run?: MiddlewareRun<TRequires, TProvides, TRejects, TInput, TServices>;
+	run?: MiddlewareRun<TRequires, TProvides, TRejects, TInput, TServices, TPrincipal>;
 };
 
 export type AnyMiddlewareContract = Omit<MiddlewareContract<any, any, any, any, any>, "run"> & {
@@ -1090,12 +1104,13 @@ export function createMiddleware<
 	const TProvides extends MiddlewareProvidesSpec = Record<never, never>,
 	const TRejects extends MiddlewareRejectsSpec = Record<never, never>,
 	const TInput extends RouteInput | undefined = undefined,
+	const TPrincipal extends true | undefined = undefined,
 >(
-	contract: MiddlewareContract<TRequires, TProvides, TRejects, TInput> & {
+	contract: MiddlewareContract<TRequires, TProvides, TRejects, TInput, undefined, TPrincipal> & {
 		readonly rejects?: ResponseChecks<NoInfer<TRejects>>;
 		readonly provides?: ReservedContextChecks<NoInfer<TProvides>>;
 	},
-): MiddlewareContract<TRequires, TProvides, TRejects, TInput>;
+): MiddlewareContract<TRequires, TProvides, TRejects, TInput, undefined, TPrincipal>;
 export function createMiddleware(contract?: AnyMiddlewareContract): unknown {
 	return contract ?? ((helperContract: AnyMiddlewareContract) => helperContract);
 }
@@ -1110,15 +1125,16 @@ export type MiddlewareHelper<TServices extends object> = <
 	const TProvides extends MiddlewareProvidesSpec = Record<never, never>,
 	const TRejects extends MiddlewareRejectsSpec = Record<never, never>,
 	const TInput extends RouteInput | undefined = undefined,
+	const TPrincipal extends true | undefined = undefined,
 	const TNames extends readonly (keyof TServices & string)[] = readonly (keyof TServices
 		& string)[],
 >(
-	contract: MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices> & {
+	contract: MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices, TPrincipal> & {
 		readonly requiresServices: TNames & RequirementListChecks<TServices, NoInfer<TNames>>;
 		readonly rejects?: ResponseChecks<NoInfer<TRejects>>;
 		readonly provides?: ReservedContextChecks<NoInfer<TProvides>>;
 	},
-) => MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices>;
+) => MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices, TPrincipal>;
 
 /**
  * A requirement interface names at least one service, each with a string name, so
@@ -1167,4 +1183,54 @@ export class RequestCancellationError extends Error {
 		super("Shutdown deadline exceeded.");
 		this.name = "RequestCancellationError";
 	}
+}
+
+const noStore = Object.freeze({ "cache-control": "no-store" } as const);
+
+/** Shared rejection for policies that disclose no details about a denial. */
+export const authorizationDenied = Object.freeze({
+	rejects: Object.freeze({
+		authorizationDenied: Object.freeze({
+			status: 403,
+			schema: z.object({
+				type: z.literal(forbidden.type),
+				title: z.literal(forbidden.title),
+				status: z.literal(forbidden.status),
+				code: z.literal(forbidden.code),
+			}),
+			headers: z.object({ "cache-control": z.literal("no-store") }),
+		} as const),
+	}),
+	result: Object.freeze({
+		type: "authorizationDenied",
+		data: forbidden,
+		headers: noStore,
+	} as const),
+});
+
+/** Run an application policy after requireAuth(), using ordinary middleware outcomes. */
+export function createAuthorizationMiddleware<
+	const TRequires extends readonly RegisteredCtxKey[] = readonly [],
+	const TInput extends RouteInput | undefined = undefined,
+>(options: {
+	action?: string;
+	requires?: TRequires;
+	input?: TInput;
+	check: (
+		args: Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">,
+	) => MaybePromise<boolean>;
+}): MiddlewareContract<TRequires, {}, typeof authorizationDenied.rejects, TInput, undefined, true> {
+	const { action, check, ...requirements } = options;
+	return {
+		...requirements,
+		requiresPrincipal: true,
+		...(action !== undefined && { openapi: { permissions: [action] } }),
+		rejects: authorizationDenied.rejects,
+		async run({ input, ctx, next }) {
+			const allowed = await check({ input, ctx });
+			if (typeof allowed !== "boolean")
+				throw new TypeError("Authorization policy must return a boolean");
+			return allowed ? next() : authorizationDenied.result;
+		},
+	};
 }

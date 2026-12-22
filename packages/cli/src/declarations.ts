@@ -549,6 +549,7 @@ export type OutcomeEntry = {
 	file: string;
 	/** The name the entry refers to, when it is not written in place. */
 	reference?: string;
+	declaration?: string;
 };
 
 /**
@@ -579,7 +580,14 @@ export function outcomeEntries(
 				? objectLiteral(expression)
 				: undefined,
 		);
-		return { name, property, outcome: found?.contract, file: found?.file ?? file, reference };
+		return {
+			name,
+			property,
+			outcome: found?.contract,
+			file: found?.file ?? file,
+			reference,
+			...(found && { declaration: `${found.file}#${found.name}` }),
+		};
 	};
 
 	return record.properties.flatMap((property): OutcomeEntry[] => {

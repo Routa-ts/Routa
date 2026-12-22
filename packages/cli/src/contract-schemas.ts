@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
 	authenticationOutcomes,
+	authorizationProblem,
 	isHeaderName,
 	requestIdHeader,
 	reservedResponseHeaders,
@@ -196,6 +197,29 @@ export function projectContractSchemas(
 		components: projector.componentSchemas(),
 		diagnostics: projector.diagnostics.filter((item) => item.severity === "error"),
 		warnings: projector.diagnostics.filter((item) => item.severity === "warning"),
+	};
+}
+
+function projectedAuthorizationDenial(middleware: string): ProjectedOutcome {
+	const name = authorizationProblem.code;
+	return {
+		name,
+		status: authorizationProblem.status,
+		description: authorizationProblem.title,
+		rejectionSource: "@routa-ts/core#authorizationDenied",
+		producer: `middleware ${middleware}`,
+		label: `"${name}" (a reject of middleware ${middleware})`,
+		headers: { "cache-control": { required: true, schema: { type: "string", const: "no-store" } } },
+		schema: {
+			type: "object",
+			required: Object.keys(authorizationProblem),
+			properties: Object.fromEntries(
+				Object.entries(authorizationProblem).map(([key, value]) => [
+					key,
+					{ type: typeof value, const: value },
+				]),
+			),
+		},
 	};
 }
 
@@ -660,11 +684,13 @@ class SchemaProjector {
 
 			const value = propertyValue(contract, "rejects");
 
-			if (!value) {
-				continue;
-			}
-
-			for (const reject of this.outcomes(value, source, lifecycle, item.name)) {
+			const outcomes =
+				item.rejects[0]?.source === "@routa-ts/core#authorizationDenied"
+					? [projectedAuthorizationDenial(item.name)]
+					: value
+						? this.outcomes(value, source, lifecycle, item.name)
+						: [];
+			for (const reject of outcomes) {
 				if (site.method === "head" && reject.schema) {
 					this.operationProblem(site, {
 						code: "ROUTA_RESPONSE_BODYLESS_SCHEMA",
@@ -1245,7 +1271,9 @@ class SchemaProjector {
 				name,
 				status,
 				producer,
-				...(middleware === undefined ? {} : { rejectionSource: `${entry.file}:${outcome.pos}` }),
+				...(middleware === undefined
+					? {}
+					: { rejectionSource: entry.declaration ?? `${entry.file}:${outcome.pos}` }),
 				label:
 					middleware === undefined
 						? `"${name}"`

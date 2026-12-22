@@ -1287,15 +1287,27 @@ export function requirementCompositionDiagnostics(
 	}>,
 	authentication: AuthenticationMetadata | undefined,
 ): Diagnostic[] {
-	if (!authentication) {
-		return [];
-	}
-
 	const diagnostics = new Map<string, Diagnostic>();
 
 	for (const route of routes) {
 		for (const method of route.methods) {
 			const chain = route.methodMiddleware[method.toLowerCase()] ?? route.middleware;
+			let enforced = false;
+			for (const [index, item] of chain.entries()) {
+				if (item.requiresPrincipal && (!authentication || !enforced)) {
+					const message = `${item.name} at middleware[${index}] on ${method} ${route.path} requires an authenticated principal.`;
+					diagnostics.set(message, {
+						code: "ROUTA_PRINCIPAL_REQUIRED",
+						severity: "error",
+						file: item.file,
+						routePath: route.path,
+						message,
+						suggestion: "Configure authentication and place requireAuth() before this middleware.",
+					});
+				}
+				if (item.authentication) enforced = true;
+			}
+			if (!authentication) continue;
 			const guards = chain.filter((item) => item.authentication);
 
 			if (

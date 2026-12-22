@@ -485,10 +485,16 @@ async function assertFolderGuardsListed(
 			if (
 				typeof value === "object"
 				&& value !== null
-				&& isAuthenticationGuard(value)
+				&& (isAuthenticationGuard(value)
+					|| ("requiresPrincipal" in value && value.requiresPrincipal === true))
 				&& !chain.some((item) => item.file === file && item.name === name)
 			) {
 				onInvalidExport?.(file);
+				if (!isAuthenticationGuard(value)) {
+					throw new Error(
+						`${file} exports ${name}, a principal guard absent from .routa/routes.gen.ts. Declare it directly and run routa generate.`,
+					);
+				}
 				const declared = name === "default" ? "signedIn" : name;
 				throw new Error(
 					`${file} exports ${name}, a requireAuth() guard .routa/routes.gen.ts does not list, so it would not run and the routes below would be public. Write it as export const ${declared} = requireAuth({ ... }), or re-export a const declared that way, then run routa generate.`,

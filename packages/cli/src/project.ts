@@ -61,6 +61,8 @@ export type RouteMethodInputMetadata = {
 };
 
 export type MiddlewareMetadata = {
+	requiresPrincipal?: true;
+	declarationFile?: string;
 	file: string;
 	name: string;
 	requires: string[];
@@ -76,6 +78,7 @@ export type MiddlewareMetadata = {
 };
 
 export type MiddlewareRejectMetadata = {
+	source?: string;
 	type: string;
 	status: number;
 	description?: string;

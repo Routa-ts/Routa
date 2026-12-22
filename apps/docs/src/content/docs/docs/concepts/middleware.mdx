@@ -321,10 +321,67 @@ What changes with the move:
 - Routa's authentication outcomes set no cookies, so a guard that cleared a stale session
   cookie on `401` no longer does.
 
+## Authorize an Authenticated Principal
+
+After you [configure authentication](/docs/concepts/authentication/), place a policy
+after `requireAuth()`. In a folder, each exported middleware runs in order. This example
+allows one account to read exports. Replace the account check with your application rule.
+
+```ts title="src/routes/exports/middleware.ts"
+import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";
+
+export const signedIn = requireAuth();
+export const mayExport = createAuthorizationMiddleware({
+	action: "exports.read",
+	check: ({ ctx }) => ctx.auth.principal.id === "usr_1",
+});
+```
+
+A policy can return a boolean or a promise of one. Only `true` continues. On `false`,
+Routa skips later middleware and the handler and sends `403` with `Cache-Control: no-store`
+and this JSON body.
+
+```json
+{
+	"type": "https://routa-ts.dev/problems/authorization-denied",
+	"title": "Forbidden",
+	"status": 403,
+	"code": "authorizationDenied"
+}
+```
+
+A thrown error or a nonboolean result follows the server-error path. The optional
+`action` is a public, nonblank literal that appears alongside `openapi.permissions`
+in `x-routa-authz`. Repeated labels appear once in OpenAPI. Each policy still runs
+when the request reaches it. Existing permissions remain documentation only.
+
+You can replace the policy above with ordinary middleware. Keep the earlier
+`signedIn` guard. This equivalent file uses the same denial and declares the same
+authenticated prerequisite.
+
+```ts title="src/routes/exports/middleware.ts"
+import { authorizationDenied, createMiddleware, requireAuth } from "@routa-ts/core";
+
+export const signedIn = requireAuth();
+export const mayExport = createMiddleware({
+	requiresPrincipal: true,
+	openapi: { permissions: ["exports.read"] },
+	rejects: authorizationDenied.rejects,
+	run: ({ ctx, next }) =>
+		ctx.auth.principal.id === "usr_1" ? next() : authorizationDenied.result,
+});
+```
+
+An inherited `requireAuth()` satisfies either declaration. A later guard or
+`requires: ["auth"]` alone leaves the prerequisite unmet and `routa check` reports
+`ROUTA_PRINCIPAL_REQUIRED`. Your application owns the policy, including strict
+boolean checks in hand-written middleware. Keep the default denial off explicit
+`HEAD` operations because it declares a body.
+
 ## Rules
 
-- Every outcome name must be unique across a method's `responses` and its whole chain.
-  A route outcome or a second middleware reusing a reject name such as `forbidden` fails
+- Middleware can reuse a named rejection by referencing the same declaration, including
+  through an import alias. A route outcome or a distinct rejection with that name fails
   `routa check` (`ROUTA_OUTCOME_NAME_COLLISION`) and app registration. TypeScript also
   flags a route outcome named like a reject of the route's own `middleware`.
 - A reject reachable from a `HEAD` route cannot declare a `schema`

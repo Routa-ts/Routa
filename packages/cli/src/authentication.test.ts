@@ -2888,3 +2888,89 @@ function expectPassed(result: {
 		throw new Error(`routa check failed:\n${result.stdout ?? ""}${result.stderr ?? ""}`);
 	}
 }
+
+describe("authorization prerequisites", () => {
+	const imports =
+		"createRoute, createRouteRoot, requireAuth, createMiddleware, createAuthorizationMiddleware as allow, authorizationDenied as denied";
+	const ordinary =
+		"createMiddleware({ requiresPrincipal: true, rejects: denied.rejects, run: () => denied.result })";
+	const helper = 'allow({ action: "orders.edit", check: () => {throw Error("must not run")} })';
+	const files = (chain: string) => ({
+		"src/routa.ts": routaConfig,
+		"src/routes/projects/route.ts": routeWith(chain, imports),
+	});
+	it("checks principal proof at each placement", () => {
+		for (const chain of [
+			ordinary,
+			helper,
+			helper + ", requireAuth()",
+			'createMiddleware({ requires: ["auth"] }), ' + ordinary,
+		]) {
+			expect(diagnostics(files(chain)).map((d) => d.code)).toContain("ROUTA_PRINCIPAL_REQUIRED");
+		}
+		expect(diagnostics(files(ordinary.replace("true", "false"))).map((d) => d.code)).toContain(
+			"ROUTA_PRINCIPAL_UNRESOLVED",
+		);
+		expect(
+			diagnostics(files("requireAuth(), " + helper.replace('"orders.edit"', '"   "'))).map(
+				(d) => d.code,
+			),
+		).toContain("ROUTA_AUTHORIZATION_ACTION");
+	});
+	it("projects inherited guards, aliases and explicit middleware without running policy code", async () => {
+		const cwd = project({
+			...files([helper, ordinary, helper].join(", ")),
+			"src/routes/middleware.ts":
+				'import {requireAuth} from "@routa-ts/core"; export const signedIn = requireAuth();',
+		});
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		const chain = result.routes[0]!.methodMiddleware.get!;
+		expect(chain.slice(1).map((item) => item.rejects[0]?.source)).toEqual(
+			Array(3).fill("@routa-ts/core#authorizationDenied"),
+		);
+		expect(generateOpenApi(cwd).paths?.["/projects"]?.get).toMatchObject({
+			"x-routa-authz": ["orders.edit"],
+			responses: {
+				"403": {
+					headers: { "cache-control": { required: true, schema: { const: "no-store" } } },
+					content: {
+						"application/json": {
+							schema: { properties: { code: { const: "authorizationDenied" } } },
+						},
+					},
+				},
+			},
+		});
+		expectPassed(await run(["generate"], { cwd }));
+		const generated = () => readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
+		const first = generated();
+		expect(first).toContain('"requiresPrincipal": true');
+		expect(first).not.toContain("must not run");
+		expectPassed(await run(["generate"], { cwd }));
+		expect(generated()).toBe(first);
+	});
+	it("refuses computed prerequisites and unreadable folder guards, and follows imported action constants", () => {
+		const hidden = files(
+			'requireAuth(), createMiddleware({["requiresPrincipal"]: true, run: ({next}) => next()})',
+		);
+		expect(diagnostics(hidden).map((d) => d.code)).toContain("ROUTA_PRINCIPAL_UNRESOLVED");
+		const folder = "src/routes/middleware.ts";
+		expect(
+			diagnostics({
+				...files("requireAuth()"),
+				[folder]:
+					'import {createAuthorizationMiddleware} from "@routa-ts/core"; const options = {check:()=>false}; export const protect = createAuthorizationMiddleware(options);',
+			}).map((d) => d.code),
+		).toContain("ROUTA_AUTHORIZATION_UNRESOLVED");
+		const cwd = project({
+			...files(""),
+			"src/actions.ts": 'export const edit = "orders.edit" as const;',
+			[folder]:
+				'import {requireAuth, createAuthorizationMiddleware} from "@routa-ts/core"; import {edit as action} from "../actions.js"; export const login = requireAuth(); export const protect = createAuthorizationMiddleware({action, check:()=>false});',
+		});
+		expect(generateOpenApi(cwd).paths?.["/projects"]?.get).toMatchObject({
+			"x-routa-authz": ["orders.edit"],
+		});
+	});
+});

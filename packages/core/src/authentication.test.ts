@@ -11,6 +11,8 @@ import {
 } from "./hono.js";
 import {
 	apiKey,
+	authorizationDenied,
+	createAuthorizationMiddleware,
 	bearer,
 	createMiddleware,
 	createRoute,
@@ -1148,3 +1150,98 @@ describe("authentication configuration (types)", () => {
 		});
 	});
 });
+
+it("requires an earlier authentication guard and rechecks the principal before ordinary middleware", async () => {
+	let calls = 0;
+	const policy = createMiddleware({
+		requiresPrincipal: true,
+		run: ({ ctx, next }) => {
+			calls++;
+			expect(ctx.auth.principal.id).toBe("user_1");
+			return next();
+		},
+	});
+	const route = (...middleware: NonNullable<typeof whoami.contract.middleware>) => ({
+		...whoami,
+		contract: { ...whoami.contract, middleware },
+	});
+	expect(() => createHonoApp([route(policy, requireAuth())], { authentication })).toThrow(
+		/requiresPrincipal/,
+	);
+	expect(() => createHonoApp([route(policy)])).toThrow(/requiresPrincipal/);
+	const request = { headers: { authorization: "Bearer valid-user" } };
+	const app = createHonoApp([route(requireAuth(), policy)], { authentication });
+	expect((await app.request("/whoami")).status).toBe(401);
+	const corrupt = createMiddleware({
+		requiresPrincipal: true,
+		run: ({ ctx, next }) => {
+			Reflect.deleteProperty(ctx.auth.principal, "id");
+			return next();
+		},
+	});
+	const broken = createHonoApp([route(requireAuth(), corrupt, policy)], { authentication });
+	expect((await broken.request("/whoami", request)).status).toBe(500);
+	expect(calls).toBe(0);
+	expect((await app.request("/whoami", request)).status).toBe(200);
+	expect(calls).toBe(1);
+});
+
+it("executes shared policies in order and returns only the safe no-store denial", async () => {
+	const calls: string[] = [];
+	const guard = (value: boolean) =>
+		createAuthorizationMiddleware({
+			action: "orders.edit",
+			check: async ({ ctx }) => {
+				calls.push(ctx.auth.principal.id);
+				return value;
+			},
+		});
+	const equivalent = createMiddleware({
+		requiresPrincipal: true,
+		rejects: authorizationDenied.rejects,
+		run: ({ next }) => next(),
+	});
+	const app = createHonoApp(
+		[
+			{
+				...whoami,
+				contract: {
+					...whoami.contract,
+					middleware: [requireAuth(), equivalent, guard(true), guard(false), guard(true)],
+				},
+			},
+		],
+		{ authentication, responseValidation: "always" },
+	);
+	const response = await app.request("/whoami", {
+		headers: { authorization: "Bearer valid-user" },
+	});
+	expect(calls).toEqual(["user_1", "user_1"]);
+	expect(response.status).toBe(403);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	expect(response.headers.has("www-authenticate")).toBe(false);
+	expect(await response.json()).toEqual({
+		type: "https://routa-ts.dev/problems/authorization-denied",
+		title: "Forbidden",
+		status: 403,
+		code: "authorizationDenied",
+	});
+});
+
+it.each([undefined, null, "yes", {}, 1])(
+	"fails closed for policy value %j in production",
+	async (value) => {
+		const guard = createAuthorizationMiddleware({
+			// @ts-expect-error Only boolean results are allowed, even from untyped callers.
+			check: () => value,
+		});
+		const app = createHonoApp(
+			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+			{ authentication, runtimeMode: "start", responseValidation: "development" },
+		);
+		const response = await app.request("/whoami", {
+			headers: { authorization: "Bearer valid-user" },
+		});
+		expect(response.status).toBe(500);
+	},
+);

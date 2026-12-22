@@ -2,6 +2,7 @@ import { join } from "node:path";
 import {
 	callName,
 	coreCall,
+	coreExportName,
 	objectLiteral,
 	objectProperties,
 	objectProperty,
@@ -19,6 +20,7 @@ import {
 	type DeclarationReader,
 	exportedDeclaration,
 	moduleExports,
+	localBinding,
 	namedImportMap,
 	outcomeEntries,
 	parseTypeScriptFile,
@@ -74,6 +76,20 @@ export function parseMiddlewareFile(
 			continue;
 		}
 
+		if (
+			exported.value
+			&& ts.isExpression(exported.value)
+			&& coreCall(exported.value, "createAuthorizationMiddleware")
+		) {
+			diagnostics.push({
+				code: "ROUTA_AUTHORIZATION_UNRESOLVED",
+				severity: "error",
+				file,
+				message: `Cannot read the authorization contract for ${exported.exportedName}.`,
+				suggestion: "Pass an object literal directly to createAuthorizationMiddleware.",
+			});
+			continue;
+		}
 		const guard = folderGuard(cwd, file, exported, parser, authentication, readsMiddleware);
 		middleware.push(...(guard.metadata ? [guard.metadata] : []));
 		diagnostics.push(...guard.diagnostics);
@@ -252,6 +268,34 @@ function stringArrayProperty(source: ts.ObjectLiteralExpression, property: strin
 	});
 }
 
+/** Follow immutable project bindings without evaluating a declaration or its callbacks. */
+function resolveConstant(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+) {
+	let expression = unwrapExpression(value);
+	const seen = new Set<string>();
+	while (ts.isIdentifier(expression) && !coreExportName(expression)) {
+		const key = `${file}#${expression.text}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		const binding = localBinding(cwd, file, expression.getSourceFile(), expression.text, parser);
+		if (
+			binding === "none"
+			|| !binding.value
+			|| !ts.isExpression(binding.value)
+			|| !ts.isVariableDeclaration(binding.value.parent)
+			|| !(binding.value.parent.parent.flags & ts.NodeFlags.Const)
+		)
+			return;
+		file = binding.file;
+		expression = unwrapExpression(binding.value);
+	}
+	return { file, expression };
+}
+
 /**
  * Creates metadata for a middleware declaration and remembers the contract it was read from.
  *
@@ -274,7 +318,54 @@ function middlewareMetadata(
 		? requirementContract(cwd, declaration.requirement, parser)
 		: { diagnostics: [] };
 	const inferred = middlewareNextProvidesTypes(contract);
+	const principal = propertyValue(contract, "requiresPrincipal");
+	const diagnostics: Diagnostic[] = [...requirement.diagnostics];
+	const report = (code: string, message: string, suggestion: string) =>
+		diagnostics.push({ code, message, suggestion, file: declarationFile, severity: "error" });
+	const computed = contract.properties.some(
+		(p) => !ts.isSpreadAssignment(p) && ts.isComputedPropertyName(p.name),
+	);
+	if (
+		computed
+		|| (principal && unwrapExpression(principal).kind !== ts.SyntaxKind.TrueKeyword)
+		|| (!principal
+			&& contract.properties.some(
+				(p) => !ts.isSpreadAssignment(p) && propertyName(p.name) === "requiresPrincipal",
+			))
+	) {
+		report(
+			"ROUTA_PRINCIPAL_UNRESOLVED",
+			"requiresPrincipal must be literal true.",
+			"Write requiresPrincipal: true or omit it.",
+		);
+	}
+	const action = declaration.authorization && propertyValue(contract, "action");
+	const literal = action
+		? resolveConstant(cwd, declarationFile, action, parser)?.expression
+		: undefined;
+	const label = literal && ts.isStringLiteralLike(literal) ? literal.text : undefined;
+	if (
+		declaration.authorization
+		&& contract.properties.some(
+			(p) => !ts.isSpreadAssignment(p) && propertyName(p.name) === "action",
+		)
+		&& !label?.trim()
+	)
+		report(
+			"ROUTA_AUTHORIZATION_ACTION",
+			"Authorization action needs a nonblank literal.",
+			"Write a public action string or omit action.",
+		);
+	const rejects = propertyValue(contract, "rejects");
+	const reference = rejects && resolveConstant(cwd, declarationFile, rejects, parser)?.expression;
+	const defaultDenial =
+		declaration.authorization
+		|| (reference
+			&& ts.isPropertyAccessExpression(reference)
+			&& reference.name.text === "rejects"
+			&& coreExportName(reference.expression) === "authorizationDenied");
 	const metadata: MiddlewareMetadata = {
+		...((principal || declaration.authorization) && { requiresPrincipal: true, declarationFile }),
 		file,
 		name,
 		requires: stringArrayProperty(contract, "requires"),
@@ -286,16 +377,22 @@ function middlewareMetadata(
 				provides.types[provided] ?? inferred[provided] ?? "unknown",
 			]),
 		),
-		rejects: middlewareRejects(cwd, declarationFile, contract, parser),
+		rejects: defaultDenial
+			? [{ type: "authorizationDenied", status: 403, source: "@routa-ts/core#authorizationDenied" }]
+			: middlewareRejects(cwd, declarationFile, contract, parser),
 		security: middlewareSecurity(contract),
-		permissions: middlewarePermissions(contract),
+		permissions: declaration.authorization
+			? label
+				? [label]
+				: []
+			: middlewarePermissions(contract),
 	};
 
 	middlewareContracts.set(metadata, {
 		file: declarationFile,
 		contract,
 		providesUnresolved: provides.unresolved,
-		requirementDiagnostics: requirement.diagnostics,
+		requirementDiagnostics: diagnostics,
 	});
 	return metadata;
 }
@@ -354,33 +451,36 @@ function middlewareRejects(
 		return [];
 	}
 
-	return outcomeEntries(cwd, file, rejects, parser).flatMap(({ name: type, outcome: reject }) => {
-		if (!reject || type === undefined) {
-			return [];
-		}
+	return outcomeEntries(cwd, file, rejects, parser).flatMap(
+		({ name: type, outcome: reject, declaration }) => {
+			if (!reject || type === undefined) {
+				return [];
+			}
 
-		const statusProperty = objectProperty(reject, "status");
-		// propertyValue also reads a shorthand `schema`, which a shared reject const often uses.
-		const schema = propertyValue(reject, "schema");
-		const descriptionProperty = objectProperty(reject, "description");
-		const description = descriptionProperty && unwrapExpression(descriptionProperty.initializer);
-		const status = statusProperty ? numericValue(statusProperty.initializer) : undefined;
+			const statusProperty = objectProperty(reject, "status");
+			// propertyValue also reads a shorthand `schema`, which a shared reject const often uses.
+			const schema = propertyValue(reject, "schema");
+			const descriptionProperty = objectProperty(reject, "description");
+			const description = descriptionProperty && unwrapExpression(descriptionProperty.initializer);
+			const status = statusProperty ? numericValue(statusProperty.initializer) : undefined;
 
-		if (status === undefined) {
-			return [];
-		}
+			if (status === undefined) {
+				return [];
+			}
 
-		return [
-			{
-				type,
-				status,
-				...(description && ts.isStringLiteralLike(description)
-					? { description: description.text }
-					: {}),
-				...(schema ? { schema: schema.getText() } : {}),
-			},
-		];
-	});
+			return [
+				{
+					type,
+					...(declaration && { source: declaration }),
+					status,
+					...(description && ts.isStringLiteralLike(description)
+						? { description: description.text }
+						: {}),
+					...(schema ? { schema: schema.getText() } : {}),
+				},
+			];
+		},
+	);
 }
 
 /**
@@ -538,6 +638,7 @@ function middlewareInputTypes(contract: ts.ObjectLiteralExpression): Map<string,
 
 /** A middleware declaration: its contract object, and the requirement interface it was given. */
 type MiddlewareDeclaration = {
+	authorization?: boolean;
 	contract: ts.ObjectLiteralExpression;
 	/** The `Requirements` type argument of `createMiddleware<Requirements>()`, and its module. */
 	requirement?: { file: string; type: ts.TypeNode } | undefined;
@@ -561,7 +662,9 @@ function middlewareReader(
 			return;
 		}
 
-		if (callName(unwrapped) === "createMiddleware") {
+		if (coreCall(unwrapped, "createAuthorizationMiddleware"))
+			return { contract, authorization: true };
+		if (coreCall(unwrapped, "createMiddleware") || callName(unwrapped) === "createMiddleware") {
 			return { contract };
 		}
 

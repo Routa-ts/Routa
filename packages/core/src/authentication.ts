@@ -1054,6 +1054,18 @@ export function routeAuthentication<TItem extends object>(
 			? guardRequirement(item, `middleware[${index}] on ${label}`)
 			: undefined,
 	);
+	let enforced = false;
+	for (const [index, item] of middleware.entries()) {
+		if (
+			"requiresPrincipal" in item
+			&& (item.requiresPrincipal !== true || !authentication || !enforced)
+		) {
+			throw new Error(
+				`requiresPrincipal: true on ${label} middleware[${index}] needs configured authentication and an earlier requireAuth().`,
+			);
+		}
+		if (requirements[index]) enforced = true;
+	}
 	const guarded = requirements.filter((requirement) => requirement !== undefined);
 
 	if (!authentication) {
@@ -1461,7 +1473,7 @@ async function authenticate(
 }
 
 /** Whether a value carries the string `id` and `type` every principal has. */
-function isPrincipal(value: unknown): boolean {
+export function isPrincipal(value: unknown): boolean {
 	const { id, type } = (typeof value === "object" && value !== null ? value : {}) as {
 		id?: unknown;
 		type?: unknown;
