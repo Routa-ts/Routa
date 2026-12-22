@@ -2973,14 +2973,69 @@ describe("authorization prerequisites", () => {
 			"x-routa-authz": ["orders.edit"],
 		});
 	});
-	it("refuses mutable exports of principal guards and middleware aliases", () => {
+	it("refuses guard contracts with computed keys or accessors", () => {
+		for (const guard of [
+			'allow({ ["action"]: "probe.read", check: () => false })',
+			'allow({ get requires() { return ["order"] as const; }, check: () => false })',
+			'createMiddleware({ requiresPrincipal: true, ["requires"]: ["order"], run: ({ next }) => next() })',
+		]) {
+			const codes = diagnostics(files(`requireAuth(), ${guard}`)).map((d) => d.code);
+			expect(codes.some((code) => code.endsWith("_UNRESOLVED"))).toBe(true);
+		}
+		const defaults = validateProject(
+			project({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts": "export default { requiresPrincipal: true };",
+			}),
+			{ write: false },
+		).diagnostics;
+		expect(defaults).toEqual([]);
+	});
+
+	it("resolves an imported middleware array against its own module", () => {
+		const cwd = project({
+			...files(""),
+			"src/shared/policy.ts":
+				'import {createAuthorizationMiddleware} from "@routa-ts/core"; export const canRead = createAuthorizationMiddleware({action: "probe.read", check: () => false});',
+			"src/policy.ts":
+				'import {createAuthorizationMiddleware} from "@routa-ts/core"; export const canRead = createAuthorizationMiddleware({action: "decoy", check: () => false});',
+			"src/shared/extra/guards/list.ts":
+				'import {requireAuth} from "@routa-ts/core"; import {canRead} from "../../policy.js"; export const middleware = [requireAuth(), canRead];',
+			"src/routes/projects/route.ts":
+				'import { middleware } from "../../shared/extra/guards/list.js";\n'
+				+ routeWith("", imports).replace("\t\tmiddleware: [],", "\t\tmiddleware,"),
+		});
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(result.routes[0]?.methodMiddleware.get?.[1]?.declarationFile).toBe(
+			"src/shared/policy.ts",
+		);
+		expect(generateOpenApi(cwd).paths?.["/projects"]?.get).toMatchObject({
+			"x-routa-authz": ["probe.read"],
+		});
+	});
+
+	it("keeps ordinary folder middleware aliases out of the chain, as before", () => {
+		for (const tail of ["export const legacy = audit;", "export var legacy = audit;"]) {
+			const result = validateProject(
+				project({
+					...files("requireAuth()"),
+					"src/routes/middleware.ts": `import {createMiddleware} from "@routa-ts/core"; export const audit = createMiddleware({rejects: {gone: {status: 410}}, run: ({ next }) => next()}); ${tail}`,
+				}),
+				{ write: false },
+			);
+			expect(result.diagnostics).toEqual([]);
+			expect(result.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toEqual([
+				"audit",
+				"requireAuth",
+			]);
+		}
+	});
+
+	it("refuses mutable exports of principal guards", () => {
 		for (const [source, code] of [
 			[
 				'import {createMiddleware, authorizationDenied} from "@routa-ts/core"; const strict = createMiddleware({requiresPrincipal: true, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result}); export let block = strict;',
-				"ROUTA_MIDDLEWARE_UNRESOLVED",
-			],
-			[
-				'import {createMiddleware} from "@routa-ts/core"; const gone = createMiddleware({rejects: {gone: {status: 410}}, run: () => ({type: "gone"})}); export var block = gone;',
 				"ROUTA_MIDDLEWARE_UNRESOLVED",
 			],
 			[

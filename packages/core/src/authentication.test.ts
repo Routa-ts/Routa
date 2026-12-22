@@ -1188,7 +1188,21 @@ it("types the authenticated principal's id and type as read-only", () => {
 		auth.principal.type = "user";
 		auth.principal.roles.push("admin");
 	};
+	const loose = (
+		auth: AuthenticatedAuthContext<
+			"userToken",
+			z.output<ReturnType<typeof z.looseObject<{ id: z.ZodString; type: z.ZodLiteral<"user"> }>>>
+		>,
+	) => {
+		const id: string = auth.principal.id;
+		const type: "user" = auth.principal.type;
+		const extra: unknown = auth.principal.extra;
+		// @ts-expect-error The id stays read-only when the principal schema allows extra keys.
+		auth.principal.id = "root";
+		return [id, type, extra];
+	};
 	expect(writes).toBeTypeOf("function");
+	expect(loose).toBeTypeOf("function");
 });
 
 it("keeps the authenticated id and type fixed for every later middleware and policy", async () => {

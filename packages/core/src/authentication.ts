@@ -219,8 +219,9 @@ export type AnonymousAuthContext = { readonly status: "anonymous" };
  * Its other fields stay the application's.
  */
 export type AuthenticatedPrincipal<TPrincipal> = TPrincipal extends object
-	? Omit<TPrincipal, "id" | "type"> & {
-			readonly [K in Extract<keyof TPrincipal, "id" | "type">]: TPrincipal[K];
+	? // Key remapping keeps named fields next to an index signature, which Omit would drop.
+		{ [K in keyof TPrincipal as K extends "id" | "type" ? never : K]: TPrincipal[K] } & {
+			readonly [K in keyof TPrincipal as K extends "id" | "type" ? K : never]: TPrincipal[K];
 		}
 	: TPrincipal;
 
