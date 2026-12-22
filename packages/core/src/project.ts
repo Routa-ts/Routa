@@ -495,7 +495,7 @@ async function assertFolderGuardsListed(
 				onInvalidExport?.(file);
 				if (!isAuthenticationGuard(value)) {
 					throw new Error(
-						`${file} exports ${name}, a principal guard absent from .routa/routes.gen.ts. Declare it directly and run routa generate.`,
+						`${file} exports ${name}, a principal guard absent from .routa/routes.gen.ts. Export it by name with export const, declared directly, and run routa generate.`,
 					);
 				}
 				const declared = name === "default" ? "signedIn" : name;

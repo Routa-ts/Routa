@@ -18,6 +18,7 @@ import {
 } from "./authentication.js";
 import {
 	boundDeclaration,
+	localBinding,
 	type DeclarationReader,
 	moduleExports,
 	resolveConstant,
@@ -59,6 +60,29 @@ export function parseMiddlewareFile(
 
 	const readsMiddleware = (expression: ts.Expression, from: string) =>
 		read(expression, from) !== undefined;
+
+	// Routa reads named folder exports; a default-exported guard would be missing from the chain.
+	for (const statement of sourceFile.statements) {
+		if (!ts.isExportAssignment(statement) || statement.isExportEquals) continue;
+		const declaration = read(statement.expression, file);
+		if (
+			declaration?.authorization
+			|| (declaration && propertyValue(declaration.contract, "requiresPrincipal"))
+			|| referencesGuard(cwd, file, statement.expression, parser, "requiresPrincipal")
+			|| referencesGuard(cwd, file, statement.expression, parser, "createAuthorizationMiddleware")
+		)
+			diagnostics.push({
+				code: declaration?.authorization
+					? "ROUTA_AUTHORIZATION_UNRESOLVED"
+					: "ROUTA_MIDDLEWARE_UNRESOLVED",
+				severity: "error",
+				file,
+				message:
+					"A folder middleware file exports a principal guard as its default export, which Routa does not read.",
+				suggestion:
+					"Export the guard by name, such as export const mayEdit = createAuthorizationMiddleware({ ... }).",
+			});
+	}
 
 	for (const exported of moduleExports(cwd, file, sourceFile, parser)) {
 		// The core requireAuth is a guard even when imported under the name createMiddleware.
@@ -229,7 +253,7 @@ export function parseRouteFileMiddleware(
 			return guard.metadata;
 		}
 
-		const target = resolved ?? mutableLocalMiddleware(sourceFile, routeFile, expression);
+		const target = resolved ?? mutableMiddleware(cwd, routeFile, expression, parser);
 		if (!target) return;
 		const declaration = read(target.expression, target.file);
 		if (!declaration) return;
@@ -320,29 +344,25 @@ function stringArrayProperty(source: ts.ObjectLiteralExpression, property: strin
 }
 
 /**
- * A route file's own `let` or `var` binding written directly as a middleware call, which V0 reads
- * as ordinary middleware. Principal guards and aliases still need `const`.
+ * A `let` or `var` binding written directly as a middleware call, local or imported, which V0
+ * reads as ordinary middleware. Principal guards and aliases still need `const`.
  */
-function mutableLocalMiddleware(
-	sourceFile: ts.SourceFile,
+function mutableMiddleware(
+	cwd: string,
 	file: string,
 	expression: ts.Expression,
+	parser: ts.SourceFileParser,
 ): { file: string; expression: ts.Expression } | undefined {
 	const node = unwrapExpression(expression);
 	if (!ts.isIdentifier(node)) return;
-	for (const statement of sourceFile.statements) {
-		if (!ts.isVariableStatement(statement)) continue;
-		for (const declaration of statement.declarationList.declarations) {
-			if (
-				ts.isIdentifier(declaration.name)
-				&& declaration.name.text === node.text
-				&& declaration.initializer
-				&& ts.isCallExpression(unwrapExpression(declaration.initializer))
-			)
-				return { file, expression: declaration.initializer };
-		}
-	}
-	return;
+	const binding = localBinding(cwd, file, node.getSourceFile(), node.text, parser);
+	const value = binding === "none" ? undefined : binding.value;
+	return binding !== "none"
+		&& value
+		&& ts.isExpression(value)
+		&& ts.isCallExpression(unwrapExpression(value))
+		? { file: binding.file, expression: value }
+		: undefined;
 }
 
 /**
@@ -387,7 +407,7 @@ function middlewareMetadata(
 	) {
 		report(
 			"ROUTA_PRINCIPAL_UNRESOLVED",
-			"requiresPrincipal must be literal true.",
+			`requiresPrincipal on ${name} must be literal true.`,
 			"Write requiresPrincipal: true or omit it.",
 		);
 	}
@@ -403,7 +423,7 @@ function middlewareMetadata(
 	)
 		report(
 			"ROUTA_MIDDLEWARE_UNRESOLVED",
-			"A principal guard's requires must be an array of string literals.",
+			`The requires of principal guard ${name} must be an array of string literals.`,
 			'Write requires: ["order"] in place, optionally with as const.',
 		);
 	const action = declaration.authorization && propertyValue(contract, "action");
@@ -420,7 +440,7 @@ function middlewareMetadata(
 	)
 		report(
 			"ROUTA_AUTHORIZATION_ACTION",
-			"Authorization action needs a nonblank literal.",
+			`Authorization action on ${name} needs a nonblank literal.`,
 			"Write a public action string or omit action.",
 		);
 	const rejects = propertyValue(contract, "rejects");

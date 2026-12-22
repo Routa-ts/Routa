@@ -3042,6 +3042,14 @@ describe("authorization prerequisites", () => {
 			+ "\nlet audit = createMiddleware({ run: ({ next }) => next() });\n"
 			+ routeWith("audit", imports).split("\n").slice(2).join("\n");
 		expect(diagnostics(local)).toEqual([]);
+		const imported: Record<string, string> = files("tagged");
+		imported["src/shared/tagged.ts"] =
+			'import { createMiddleware } from "@routa-ts/core"; export let tagged = createMiddleware({ rejects: { gone: { status: 410 } }, run: () => ({ type: "gone" }) });';
+		imported["src/routes/projects/route.ts"] =
+			'import { tagged } from "../../shared/tagged.js";\n' + routeWith("tagged", imports);
+		const result = validateProject(project(imported), { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(result.routes[0]?.methodMiddleware.get?.[0]?.rejects[0]?.type).toBe("gone");
 		expect(
 			diagnostics(files('createMiddleware({ ["run"]: ({ next }) => next() })')).map((d) => d.code),
 		).not.toContain("ROUTA_PRINCIPAL_UNRESOLVED");
@@ -3076,6 +3084,28 @@ describe("authorization prerequisites", () => {
 		expect(result.diagnostics).toEqual([]);
 		expect(result.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toHaveLength(2);
 		expect(generateOpenApi(cwd).paths?.["/projects"]?.get?.responses).toHaveProperty("403");
+	});
+
+	it("refuses a default-exported folder guard and names guards in their diagnostics", () => {
+		for (const source of [
+			'import {createAuthorizationMiddleware} from "@routa-ts/core"; export default createAuthorizationMiddleware({check:()=>false});',
+			'import {createMiddleware, authorizationDenied} from "@routa-ts/core"; export default createMiddleware({requiresPrincipal: true, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result});',
+		]) {
+			const found = validateProject(
+				project({ ...files("requireAuth()"), "src/routes/middleware.ts": source }),
+				{ write: false },
+			).diagnostics;
+			expect(found.map((d) => d.suggestion).join("\n")).toContain("Export the guard by name");
+		}
+		const named = validateProject(
+			project({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts":
+					'import {createAuthorizationMiddleware} from "@routa-ts/core"; export const mayEdit = createAuthorizationMiddleware({action: " ", check:()=>false});',
+			}),
+			{ write: false },
+		).diagnostics.find((d) => d.code === "ROUTA_AUTHORIZATION_ACTION");
+		expect(named?.message).toContain("mayEdit");
 	});
 
 	it("refuses a folder policy exported through a let alias", () => {
