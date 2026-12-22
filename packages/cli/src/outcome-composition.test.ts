@@ -926,3 +926,30 @@ function schemaOf(document: unknown, status: number): Json {
 	return ((responseOf(document, status).content as Json)["application/json"] as Json)
 		.schema as Json;
 }
+
+it("shares one rejection through import aliases only for the same declaration", () => {
+	const fixture = (second: string, extra = "") =>
+		project({
+			"src/errors.ts": "export const denied = { status: 403 } as const;",
+			"src/routes/middleware.ts": `import { createMiddleware } from "@routa-ts/core";
+import { denied } from "../errors";
+export const first = createMiddleware({ rejects: { denied } });`,
+			"src/routes/projects/middleware.ts": `import { createMiddleware } from "@routa-ts/core";
+import { denied as shared } from "../../errors";
+export const second = createMiddleware({ rejects: { denied: ${second}${extra} } });`,
+			"src/routes/projects/route.ts": route("ok: { status: 200 }"),
+		});
+
+	expect(errorsOf(fixture("{ status: 403 }"))).toMatchObject([
+		{ code: "ROUTA_OUTCOME_NAME_COLLISION" },
+	]);
+	const cwd = fixture("shared");
+	expect(errorsOf(cwd)).toEqual([]);
+	expect(responseOf(generateOpenApi(cwd), 403).description).toBe("Denied");
+	expect(errorsOf(fixture("shared", ", other: { status: 403 }"))).toMatchObject([
+		{
+			code: "ROUTA_RESPONSE_STATUS_AMBIGUOUS",
+			message: expect.stringMatching(/middleware first.*middleware second.*"other"/),
+		},
+	]);
+});
