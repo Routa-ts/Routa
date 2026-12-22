@@ -1196,7 +1196,9 @@ export function referencesGuard(
 	const visit = (child: ts.Node): boolean => {
 		if (
 			constructor === "requiresPrincipal"
-				? ts.isPropertyAssignment(child) && propertyName(child.name) === constructor
+				? ts.isPropertyAssignment(child)
+					&& propertyName(child.name) === constructor
+					&& unwrapExpression(child.initializer).kind === ts.SyntaxKind.TrueKeyword
 				: coreExportName(child) === constructor
 		) {
 			return true;

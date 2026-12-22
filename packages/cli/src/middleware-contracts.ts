@@ -122,11 +122,22 @@ export function parseMiddlewareFile(
 		}
 
 		// A principal guard Routa cannot follow would be missing from the graph and refused at startup.
+		const shape = value && unwrapExpression(value);
 		if (
-			value
-			&& !ts.isArrowFunction(value)
-			&& !ts.isFunctionExpression(value)
-			&& referencesGuard(cwd, exported.file, value, parser, "requiresPrincipal")
+			shape
+			// Object literals, such as a registry of guards, and functions are not middleware.
+			&& !ts.isObjectLiteralExpression(shape)
+			&& !ts.isArrayLiteralExpression(shape)
+			&& !ts.isArrowFunction(shape)
+			&& !ts.isFunctionExpression(shape)
+			&& !(
+				ts.isCallExpression(shape)
+				&& shape.arguments.some((argument) => {
+					const inner = unwrapExpression(argument);
+					return ts.isArrowFunction(inner) || ts.isFunctionExpression(inner);
+				})
+			)
+			&& referencesGuard(cwd, exported.file, shape, parser, "requiresPrincipal")
 		) {
 			diagnostics.push({
 				code: "ROUTA_MIDDLEWARE_UNRESOLVED",

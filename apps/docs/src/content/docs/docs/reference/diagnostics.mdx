@@ -373,11 +373,12 @@ Suggestion: Declare the createMiddleware contract in this project, such as in sr
 Declare the contract in the project and call the package from its `run`, as the
 [monorepo guide](/docs/guides/monorepos/) shows.
 
-Middleware exported through `let` or `var`, or through an alias of such a binding, is also
-refused, because it can be reassigned after Routa reads it. Earlier versions left some of
-these folder exports out of the chain without an error, so they never ran. Export them with
-`const`. A plain `export let` of a `createMiddleware({ ... })` call without
-`requiresPrincipal` is still read as before.
+In a folder middleware file, Routa also refuses a principal guard exported through `let` or
+`var`, an alias of middleware it follows through a `let` or `var` binding, and a principal
+guard it cannot follow at all, because each could run something other than what Routa
+reads. Earlier versions left some of these exports out of the chain without an error, so
+they never ran. Export them with `const`. A plain `export let` of a
+`createMiddleware({ ... })` call without `requiresPrincipal` is still read as before.
 
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`
 
@@ -426,8 +427,9 @@ runs where no earlier `requireAuth()` has established an authenticated principal
 
 ### `ROUTA_AUTHORIZATION_UNRESOLVED`
 
-Routa cannot read a `createAuthorizationMiddleware` declaration, for example because its
-options are not an object literal, it is built by a factory, or it is exported through `let`.
+Routa cannot read a `createAuthorizationMiddleware` declaration in a folder middleware file,
+for example because its options are not an object literal, it is built by a factory, or it is
+exported through `let`. In a route file the same cases report `ROUTA_MIDDLEWARE_UNRESOLVED`.
 
 **Fix:** pass an object literal directly to `createAuthorizationMiddleware` and export the
 guard, or a `const` alias of it, with `const`.

@@ -3007,6 +3007,22 @@ describe("authorization prerequisites", () => {
 			).toContain(code);
 		}
 	});
+	it("does not mistake registries, functions or false flags for principal guards", () => {
+		const strict =
+			'import {createMiddleware, authorizationDenied} from "@routa-ts/core"; const strict = createMiddleware({requiresPrincipal: true, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result});';
+		for (const tail of [
+			"export const guards = { strict };",
+			"const memo = <T,>(f: () => T) => f; export const later = memo(() => strict);",
+			"export const settings = { requiresPrincipal: false };",
+		]) {
+			expect(
+				diagnostics({
+					...files("requireAuth()"),
+					"src/routes/middleware.ts": `${strict} ${tail}`,
+				}).map((d) => d.code),
+			).not.toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
+		}
+	});
 	it("refuses a folder policy exported through a let alias", () => {
 		expect(
 			diagnostics({
