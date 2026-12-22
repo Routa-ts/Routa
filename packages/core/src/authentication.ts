@@ -219,11 +219,18 @@ export type AnonymousAuthContext = { readonly status: "anonymous" };
  * Its other fields stay the application's.
  */
 export type AuthenticatedPrincipal<TPrincipal> = TPrincipal extends object
-	? // Key remapping keeps named fields next to an index signature, which Omit would drop.
-		{ [K in keyof TPrincipal as K extends "id" | "type" ? never : K]: TPrincipal[K] } & {
-			readonly [K in keyof TPrincipal as K extends "id" | "type" ? K : never]: TPrincipal[K];
-		}
+	? ReadonlyIdentity<TPrincipal> extends TPrincipal
+		? ReadonlyIdentity<TPrincipal>
+		: // A class with private members cannot be rebuilt as a mapped type; keep it as declared.
+			TPrincipal
 	: TPrincipal;
+
+// Key remapping keeps named fields next to an index signature, which Omit would drop.
+type ReadonlyIdentity<TPrincipal> = {
+	[K in keyof TPrincipal as K extends "id" | "type" ? never : K]: TPrincipal[K];
+} & {
+	readonly [K in keyof TPrincipal as K extends "id" | "type" ? K : never]: TPrincipal[K];
+};
 
 /** `ctx.auth` for a request whose credential the scheme's authenticator accepted. */
 export type AuthenticatedAuthContext<TScheme extends string = string, TPrincipal = Principal> = {

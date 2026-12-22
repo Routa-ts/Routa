@@ -437,8 +437,12 @@ function middlewareMetadata(
 	) {
 		report(
 			"ROUTA_PRINCIPAL_UNRESOLVED",
-			`requiresPrincipal on ${name} must be literal true.`,
-			"Write requiresPrincipal: true or omit it.",
+			computed
+				? `${name} uses a computed key Routa cannot read, which could set requiresPrincipal.`
+				: `requiresPrincipal on ${name} must be literal true.`,
+			computed
+				? "Write each contract field with a plain or string-literal key."
+				: "Write requiresPrincipal: true or omit it.",
 		);
 	}
 	// A guard's contract facts must be plain properties: Routa reads neither computed keys nor

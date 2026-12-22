@@ -1201,8 +1201,23 @@ it("types the authenticated principal's id and type as read-only", () => {
 		auth.principal.id = "root";
 		return [id, type, extra];
 	};
+	class User {
+		#secret = "s";
+		constructor(
+			readonly id: string,
+			readonly type: "user",
+		) {}
+		reveal() {
+			return this.#secret;
+		}
+	}
+	const instance = (auth: AuthenticatedAuthContext<"userToken", User>) => {
+		const user: User = auth.principal;
+		return user.reveal();
+	};
 	expect(writes).toBeTypeOf("function");
 	expect(loose).toBeTypeOf("function");
+	expect(instance).toBeTypeOf("function");
 });
 
 it("keeps the authenticated id and type fixed for every later middleware and policy", async () => {

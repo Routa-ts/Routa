@@ -422,15 +422,18 @@ runs where no earlier `requireAuth()` has established an authenticated principal
 
 ### `ROUTA_PRINCIPAL_UNRESOLVED`
 
-`requiresPrincipal` is not the literal `true`.
+`requiresPrincipal` is not the literal `true`, or a middleware contract uses a computed key
+Routa cannot read, which could set it.
 
-**Fix:** write `requiresPrincipal: true` or leave it out.
+**Fix:** write `requiresPrincipal: true` or leave it out, and write each contract field with a
+plain or string-literal key.
 
 ### `ROUTA_AUTHORIZATION_UNRESOLVED`
 
 Routa cannot read a `createAuthorizationMiddleware` declaration in a folder middleware file,
-for example because its options are not an object literal, it is built by a factory, or it is
-exported through `let`. In a route file the same cases report `ROUTA_MIDDLEWARE_UNRESOLVED`.
+for example because its options are not an object literal, it is built by a factory, it is
+exported through `let` or `export default`, or a field uses a computed key or an accessor.
+In a route file the same cases report `ROUTA_MIDDLEWARE_UNRESOLVED`.
 
 **Fix:** pass an object literal directly to `createAuthorizationMiddleware` and export the
 guard, or a `const` alias of it, with `const`.
