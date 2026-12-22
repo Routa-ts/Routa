@@ -375,8 +375,9 @@ Declare the contract in the project and call the package from its `run`, as the
 
 In a folder middleware file, Routa also refuses a principal guard exported through `let` or
 `var`, an alias of middleware it follows through a `let` or `var` binding, and a principal
-guard it cannot follow at all, because each could run something other than what Routa
-reads. Earlier versions left some of these exports out of the chain without an error, so
+guard reached through a binding or property it cannot follow, because each could run
+something other than what Routa reads. Forms it cannot recognize as guards, such as a
+default export or a wrapper call, are refused at startup instead. Earlier versions left some of these exports out of the chain without an error, so
 they never ran. Export them with `const`. A plain `export let` of a
 `createMiddleware({ ... })` call without `requiresPrincipal` is still read as before.
 
