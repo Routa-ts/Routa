@@ -62,10 +62,15 @@ export function parseMiddlewareFile(
 
 	for (const exported of moduleExports(cwd, file, sourceFile, parser)) {
 		// The core requireAuth is a guard even when imported under the name createMiddleware.
+		const value = exported.value && ts.isExpression(exported.value) ? exported.value : undefined;
+		// An alias exported through `let` can be reassigned after Routa reads it.
+		const mutableAlias =
+			value
+			&& ts.isIdentifier(unwrapExpression(value))
+			&& ts.isVariableDeclaration(value.parent)
+			&& !(value.parent.parent.flags & ts.NodeFlags.Const);
 		const resolved =
-			exported.value && ts.isExpression(exported.value)
-				? resolveConstant(cwd, exported.file, exported.value, parser)
-				: undefined;
+			value && !mutableAlias ? resolveConstant(cwd, exported.file, value, parser) : undefined;
 		if (resolved && !coreCall(resolved.expression, "requireAuth")) {
 			const declaration = read(resolved.expression, resolved.file);
 			if (declaration) {
@@ -168,7 +173,11 @@ export function parseRouteFileMiddleware(
 		const resolved = resolveConstant(cwd, routeFile, expression, parser);
 		const guard =
 			requireAuthMiddleware(expression, routeFile, authentication)
-			?? (resolved && requireAuthMiddleware(resolved.expression, resolved.file, authentication));
+			?? (resolved
+				&& requireAuthMiddleware(resolved.expression, resolved.file, authentication, {
+					file: routeFile,
+					name: "requireAuth",
+				}));
 
 		if (guard) {
 			diagnostics.push(...guard.diagnostics);

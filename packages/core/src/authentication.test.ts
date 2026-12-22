@@ -1172,20 +1172,44 @@ it("requires an earlier authentication guard and rechecks the principal before o
 	const request = { headers: { authorization: "Bearer valid-user" } };
 	const app = createHonoApp([route(requireAuth(), policy)], { authentication });
 	expect((await app.request("/whoami")).status).toBe(401);
-	for (const id of [undefined, "root"]) {
-		const corrupt = createMiddleware({
-			requiresPrincipal: true,
-			run: ({ ctx, next }) => {
-				Reflect.set(ctx.auth.principal, "id", id);
-				return next();
-			},
-		});
-		const broken = createHonoApp([route(requireAuth(), corrupt, policy)], { authentication });
-		expect((await broken.request("/whoami", request)).status).toBe(500);
-	}
 	expect(calls).toBe(0);
 	expect((await app.request("/whoami", request)).status).toBe(200);
 	expect(calls).toBe(1);
+});
+
+it("keeps the authenticated id and type fixed for every later middleware and policy", async () => {
+	const seen: string[] = [];
+	const tamper = createMiddleware({
+		requiresPrincipal: true,
+		run: ({ ctx, next }) => {
+			const principal = ctx.auth.principal;
+			const writes = [
+				Reflect.set(principal, "id", "root"),
+				Reflect.set(principal, "type", "service"),
+				Reflect.deleteProperty(principal, "id"),
+				Reflect.defineProperty(principal, "id", { get: () => "root" }),
+			];
+			setTimeout(() => Reflect.set(principal, "id", "root"), 0);
+			seen.push(`writes ${writes.join(",")}`);
+			return next();
+		},
+	});
+	const policy = createAuthorizationMiddleware({
+		check: async ({ ctx }) => {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			seen.push(`${ctx.auth.principal.type}:${ctx.auth.principal.id}`);
+			return true;
+		},
+	});
+	const app = createHonoApp(
+		[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), tamper, policy] } }],
+		{ authentication },
+	);
+	const response = await app.request("/whoami", {
+		headers: { authorization: "Bearer valid-user" },
+	});
+	expect(response.status).toBe(200);
+	expect(seen).toEqual(["writes false,false,false,false", "user:user_1"]);
 });
 
 it("executes shared policies in order and returns only the safe no-store denial", async () => {

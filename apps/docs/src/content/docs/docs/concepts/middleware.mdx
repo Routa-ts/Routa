@@ -381,7 +381,7 @@ boolean checks in hand-written middleware. Keep the default denial off explicit
 ## Rules
 
 - Middleware can reuse a named rejection by referencing the same declaration, including
-  through an import alias. A route outcome or a distinct rejection with that name fails
+  through an import or `const` alias. A route outcome or a distinct rejection with that name fails
   `routa check` (`ROUTA_OUTCOME_NAME_COLLISION`) and app registration. TypeScript also
   flags a route outcome named like a reject of the route's own `middleware`.
 - A reject reachable from a `HEAD` route cannot declare a `schema`
@@ -426,10 +426,13 @@ custom credentials, calls one authenticator, and enforces
 [Authentication](/docs/concepts/authentication/). Your application still owns
 credential verification, authorization rules, policy correctness, and secrets.
 
-The principal is your application's object. Before a policy runs, Routa checks that its
-`id` and `type` still match what authentication produced and fails the request with a
-server error if they changed. Routa does not freeze the principal's other fields, so
-earlier middleware you write can still change values such as roles.
+The principal is your application's object. Routa makes its `id` and `type` read-only
+after authentication, so later middleware cannot change who a policy sees, and fails the
+request with a server error if they no longer match before a policy runs. Routa does not
+freeze the principal's other fields, so earlier middleware you write can still change
+values such as roles. The default denials are frozen, but their Zod schemas keep their
+methods; replacing one breaks every denial with a server error when response validation
+runs.
 
 <Aside type="caution" title="v0 status">
 	The typed middleware surface described here is implemented in v0. Built-in auth provider

@@ -1467,10 +1467,30 @@ async function authenticate(
 		);
 	}
 
+	lockIdentity(parsed.data as object, principal);
+
 	return {
 		auth: Object.freeze({ status: "authenticated", scheme: scheme.name, principal: parsed.data }),
 		identity: principal,
 	};
+}
+
+/**
+ * Makes the principal's `id` and `type` read-only, as `Principal` types them, so later
+ * middleware cannot change who a policy sees. The rest of the object stays the application's.
+ * Request execution still compares both before each principal-requiring middleware, which
+ * covers a principal whose fields cannot be redefined.
+ */
+function lockIdentity(value: object, identity: Principal): void {
+	for (const key of ["id", "type"] as const) {
+		const enumerable = Object.getOwnPropertyDescriptor(value, key)?.enumerable ?? true;
+		Reflect.defineProperty(value, key, {
+			value: identity[key],
+			enumerable,
+			writable: false,
+			configurable: false,
+		});
+	}
 }
 
 /** Capture the validated identity separately from the application-owned principal object. */

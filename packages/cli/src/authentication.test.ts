@@ -2973,6 +2973,18 @@ describe("authorization prerequisites", () => {
 			"x-routa-authz": ["orders.edit"],
 		});
 	});
+	it("refuses a folder policy exported through a let alias", () => {
+		expect(
+			diagnostics({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts": `
+			import {createAuthorizationMiddleware as policy} from "@routa-ts/core";
+			const strict = policy({check:()=>false});
+			export let block = strict;
+		`,
+			}).map((d) => d.code),
+		).toContain("ROUTA_AUTHORIZATION_UNRESOLVED");
+	});
 	it("reports an unreadable folder policy instead of omitting it from the chain", () => {
 		expect(
 			diagnostics({
@@ -2984,6 +2996,21 @@ describe("authorization prerequisites", () => {
 		`,
 			}).map((d) => d.code),
 		).toContain("ROUTA_AUTHORIZATION_UNRESOLVED");
+	});
+	it("follows an imported const alias of requireAuth() in a route file and starts", async () => {
+		const cwd = project({
+			...files("staffAuth, " + helper),
+			"src/shared/auth.ts":
+				'import { requireAuth } from "@routa-ts/core"; export const login = requireAuth(); export { login as staffAuth };',
+			"src/routes/projects/route.ts":
+				'import { staffAuth } from "../../shared/auth.js";\n'
+				+ routeWith("staffAuth, " + helper, imports),
+		});
+		expect(validateProject(cwd, { write: false }).diagnostics).toEqual([]);
+		expectPassed(await run(["generate"], { cwd }));
+		const { application } = await createProjectApplication(cwd, cwd, "dev");
+		expect((await application.fetch(new Request("http://localhost/projects"))).status).toBe(401);
+		await application.dispose();
 	});
 	it("follows a const alias of requireAuth() in a route file", async () => {
 		const cwd = project({
