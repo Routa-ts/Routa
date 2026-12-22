@@ -3015,6 +3015,26 @@ describe("authorization prerequisites", () => {
 		});
 	});
 
+	it("reads requiresPrincipal set through a spread of a const object", () => {
+		const spread =
+			"createMiddleware({ ...flags, rejects: denied.rejects, run: () => denied.result })";
+		const source = (chain: string) =>
+			routeWith(chain, imports).split("\n").slice(0, 2).join("\n")
+			+ "\nconst flags = { requiresPrincipal: true } as const;\n"
+			+ routeWith(chain, imports).split("\n").slice(2).join("\n");
+		expect(
+			diagnostics({ ...files(""), "src/routes/projects/route.ts": source(spread) }).map(
+				(d) => d.code,
+			),
+		).toContain("ROUTA_PRINCIPAL_REQUIRED");
+		const result = validateProject(
+			project({ ...files(""), "src/routes/projects/route.ts": source(`requireAuth(), ${spread}`) }),
+			{ write: false },
+		);
+		expect(result.diagnostics).toEqual([]);
+		expect(result.routes[0]?.methodMiddleware.get?.[1]?.requiresPrincipal).toBe(true);
+	});
+
 	it("keeps renamed ordinary constructors in folder files out of the chain, as before", () => {
 		const result = validateProject(
 			project({

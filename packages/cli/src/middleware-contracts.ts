@@ -437,7 +437,19 @@ function middlewareMetadata(
 		? requirementContract(cwd, declaration.requirement, parser)
 		: { diagnostics: [] };
 	const inferred = middlewareNextProvidesTypes(contract);
-	const principal = propertyValue(contract, "requiresPrincipal");
+	// A spread of a const object can set requiresPrincipal too; read it like a written property.
+	const principal =
+		propertyValue(contract, "requiresPrincipal")
+		?? contract.properties
+			.filter(ts.isSpreadAssignment)
+			.map((spread) => {
+				const spreadObject = objectLiteral(
+					resolveConstant(cwd, declarationFile, spread.expression, parser)?.expression,
+				);
+				return spreadObject && propertyValue(spreadObject, "requiresPrincipal");
+			})
+			.filter((value) => value !== undefined)
+			.at(-1);
 	const diagnostics: Diagnostic[] = [...requirement.diagnostics];
 	const report = (code: string, message: string, suggestion: string) =>
 		diagnostics.push({ code, message, suggestion, file: declarationFile, severity: "error" });
