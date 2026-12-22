@@ -1125,9 +1125,10 @@ export type MiddlewareHelper<TServices extends object> = <
 	const TProvides extends MiddlewareProvidesSpec = Record<never, never>,
 	const TRejects extends MiddlewareRejectsSpec = Record<never, never>,
 	const TInput extends RouteInput | undefined = undefined,
-	const TPrincipal extends true | undefined = undefined,
 	const TNames extends readonly (keyof TServices & string)[] = readonly (keyof TServices
 		& string)[],
+	// Last, so existing calls that pass type arguments explicitly keep their meaning.
+	const TPrincipal extends true | undefined = undefined,
 >(
 	contract: MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices, TPrincipal> & {
 		readonly requiresServices: TNames & RequirementListChecks<TServices, NoInfer<TNames>>;

@@ -3015,6 +3015,62 @@ describe("authorization prerequisites", () => {
 		});
 	});
 
+	it("keeps renamed ordinary constructors in folder files out of the chain, as before", () => {
+		const result = validateProject(
+			project({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts":
+					'import { createMiddleware as define } from "@routa-ts/core"; export const paused = define({ rejects: { paused: { status: 503 } }, run: () => ({ type: "paused" }) });',
+			}),
+			{ write: false },
+		);
+		expect(result.diagnostics).toEqual([]);
+		expect(result.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toEqual(["requireAuth"]);
+	});
+
+	it("does not mistake bound settings, registries or helper factories for guards", () => {
+		for (const source of [
+			"const settings = { requiresPrincipal: true }; export default settings;",
+			'import {createAuthorizationMiddleware} from "@routa-ts/core"; const g = createAuthorizationMiddleware({check: () => true}); export const registry = { g };',
+			'import {createAuthorizationMiddleware} from "@routa-ts/core"; interface R { a: { b(): void } } export const define = createAuthorizationMiddleware<R>();',
+		]) {
+			expect(
+				validateProject(
+					project({ ...files("requireAuth()"), "src/routes/middleware.ts": source }),
+					{ write: false },
+				).diagnostics,
+			).toEqual([]);
+		}
+	});
+
+	it("reads or refuses every form of a route's middleware member", () => {
+		const route = (member: string, extra = "") => {
+			const base = routeWith("", imports);
+			return (
+				base.split("\n").slice(0, 2).join("\n")
+				+ `\nconst list = [requireAuth(), ${helper}] as const;\n${extra}\n`
+				+ base.split("\n").slice(2).join("\n").replace("\t\tmiddleware: [],", `\t\t${member},`)
+			);
+		};
+		for (const [member, extra] of [
+			["[key]: list", 'const key = "middleware" as const;'],
+			["...shared", "const shared = { middleware: list };"],
+		] as const) {
+			const cwd = project({ ...files(""), "src/routes/projects/route.ts": route(member, extra) });
+			const result = validateProject(cwd, { write: false });
+			expect(result.diagnostics).toEqual([]);
+			expect(generateOpenApi(cwd).paths?.["/projects"]?.get).toMatchObject({
+				"x-routa-authz": ["orders.edit"],
+			});
+		}
+		expect(
+			diagnostics({
+				...files(""),
+				"src/routes/projects/route.ts": route("get middleware() { return list; }"),
+			}).map((d) => d.code),
+		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
+	});
+
 	it("keeps ordinary folder middleware aliases out of the chain, as before", () => {
 		for (const tail of ["export const legacy = audit;", "export var legacy = audit;"]) {
 			const result = validateProject(

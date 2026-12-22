@@ -64,14 +64,10 @@ export function parseMiddlewareFile(
 	// Routa reads named folder exports; a default-exported guard would be missing from the chain.
 	for (const statement of sourceFile.statements) {
 		if (!ts.isExportAssignment(statement) || statement.isExportEquals) continue;
-		const declaration = read(statement.expression, file);
+		const target = resolveConstant(cwd, file, statement.expression, parser);
+		const declaration = target && read(target.expression, target.file);
 		const shape = unwrapExpression(statement.expression);
-		// Settings objects, registries and functions are not middleware, as for named exports.
-		const plain =
-			ts.isObjectLiteralExpression(shape)
-			|| ts.isArrayLiteralExpression(shape)
-			|| ts.isArrowFunction(shape)
-			|| ts.isFunctionExpression(shape);
+		const plain = notMiddleware(cwd, file, statement.expression, parser);
 		if (
 			declaration?.authorization
 			|| (declaration && propertyValue(declaration.contract, "requiresPrincipal"))
@@ -107,8 +103,12 @@ export function parseMiddlewareFile(
 				found && (found.authorization || propertyValue(found.contract, "requiresPrincipal"));
 			// Routa follows aliases of principal guards only. An ordinary middleware alias, such as
 			// `export const legacy = audit`, keeps its earlier meaning: it is not another middleware.
+			// Ordinary middleware keeps V0 folder discovery: identifier aliases and renamed
+			// constructors were never part of the chain, so they do not start running now.
 			const declaration =
-				value && ts.isIdentifier(unwrapExpression(value)) && !guard ? undefined : found;
+				!guard && ((value && ts.isIdentifier(unwrapExpression(value))) || found?.renamed)
+					? undefined
+					: found;
 			// A mutable guard could run something other than what Routa reads.
 			if (declaration && mutable && guard) {
 				diagnostics.push({
@@ -133,8 +133,7 @@ export function parseMiddlewareFile(
 		if (
 			exported.value
 			&& ts.isExpression(exported.value)
-			&& !ts.isArrowFunction(exported.value)
-			&& !ts.isFunctionExpression(exported.value)
+			&& !notMiddleware(cwd, exported.file, exported.value, parser)
 			&& referencesGuard(
 				cwd,
 				exported.file,
@@ -157,18 +156,7 @@ export function parseMiddlewareFile(
 		const shape = value && unwrapExpression(value);
 		if (
 			shape
-			// Object literals, such as a registry of guards, and functions are not middleware.
-			&& !ts.isObjectLiteralExpression(shape)
-			&& !ts.isArrayLiteralExpression(shape)
-			&& !ts.isArrowFunction(shape)
-			&& !ts.isFunctionExpression(shape)
-			&& !(
-				ts.isCallExpression(shape)
-				&& shape.arguments.some((argument) => {
-					const inner = unwrapExpression(argument);
-					return ts.isArrowFunction(inner) || ts.isFunctionExpression(inner);
-				})
-			)
+			&& !notMiddleware(cwd, exported.file, shape, parser)
 			&& referencesGuard(cwd, exported.file, shape, parser, "requiresPrincipal")
 		) {
 			diagnostics.push({
@@ -186,6 +174,34 @@ export function parseMiddlewareFile(
 	}
 
 	return { middleware, diagnostics };
+}
+
+/**
+ * Whether an exported value is plainly not a middleware contract: a settings object or registry,
+ * an array, a function, a call taking a function, or a helper factory called with no options.
+ * Those exports keep their earlier meaning even when they mention a guard.
+ */
+function notMiddleware(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+): boolean {
+	const shape = unwrapExpression(resolveConstant(cwd, file, value, parser)?.expression ?? value);
+	return (
+		ts.isObjectLiteralExpression(shape)
+		|| ts.isArrayLiteralExpression(shape)
+		|| ts.isArrowFunction(shape)
+		|| ts.isFunctionExpression(shape)
+		|| (ts.isCallExpression(shape)
+			&& ((shape.arguments.length === 0
+				&& (coreCall(shape, "createAuthorizationMiddleware") !== undefined
+					|| coreCall(shape, "createMiddleware") !== undefined))
+				|| shape.arguments.some((argument) => {
+					const inner = unwrapExpression(argument);
+					return ts.isArrowFunction(inner) || ts.isFunctionExpression(inner);
+				})))
+	);
 }
 
 /**
@@ -283,28 +299,32 @@ export function parseRouteFileMiddleware(
 		return middlewareMetadata(cwd, parser, routeFile, name, declaration, target.file);
 	};
 
-	// `middleware: list` or `{ middleware }` naming a const array reads that array.
+	// `middleware: list`, `{ middleware }`, a const computed key, or a spread of a const object
+	// reads that array. A getter, or a key or spread Routa cannot follow, could hide the chain.
 	const middlewareLists = (
 		object: ts.ObjectLiteralExpression,
+		seen = new Set<ts.Node>(),
 	): { list: ts.Expression; from: string }[] =>
 		object.properties.flatMap((property): { list: ts.Expression; from: string }[] => {
+			if (ts.isSpreadAssignment(property)) {
+				const spread = resolveConstant(cwd, routeFile, property.expression, parser)?.expression;
+				const inner = spread && objectLiteral(spread);
+				if (inner && !seen.has(inner)) return middlewareLists(inner, seen.add(inner));
+				return [];
+			}
+			let named = propertyName(property.name);
+			if (named === undefined && ts.isComputedPropertyName(property.name)) {
+				const key = resolveConstant(cwd, routeFile, property.name.expression, parser)?.expression;
+				named = key && ts.isStringLiteralLike(key) ? key.text : undefined;
+			}
+			if (named !== "middleware") return [];
 			let value: ts.Expression | undefined;
-			const key =
-				ts.isPropertyAssignment(property) && ts.isComputedPropertyName(property.name)
-					? unwrapExpression(property.name.expression)
-					: undefined;
-			if (
-				ts.isPropertyAssignment(property)
-				&& (propertyName(property.name) === "middleware"
-					|| (key && ts.isStringLiteralLike(key) && key.text === "middleware"))
-			)
-				value = property.initializer;
-			else if (
-				ts.isShorthandPropertyAssignment(property)
-				&& propertyName(property.name) === "middleware"
-			)
-				value = property.name as ts.Identifier;
-			if (!value) return [];
+			if (ts.isPropertyAssignment(property)) value = property.initializer;
+			else if (ts.isShorthandPropertyAssignment(property)) value = property.name as ts.Identifier;
+			if (!value) {
+				unresolved.push(property.getText());
+				return [];
+			}
 			const found = resolveConstant(cwd, routeFile, value, parser);
 			return [
 				found && ts.isArrayLiteralExpression(found.expression)
@@ -776,6 +796,8 @@ function middlewareInputTypes(contract: ts.ObjectLiteralExpression): Map<string,
 /** A middleware declaration: its contract object, and the requirement interface it was given. */
 type MiddlewareDeclaration = {
 	authorization?: boolean;
+	/** Read through a renamed core import, such as `createMiddleware as define`, which V0 ignored in folder files. */
+	renamed?: boolean;
 	contract: ts.ObjectLiteralExpression;
 	/** The `Requirements` type argument of `createMiddleware<Requirements>()`, and its module. */
 	requirement?: { file: string; type: ts.TypeNode } | undefined;
@@ -802,7 +824,9 @@ function middlewareReader(
 		if (coreCall(unwrapped, "createAuthorizationMiddleware"))
 			return { contract, authorization: true };
 		if (coreCall(unwrapped, "createMiddleware")) {
-			return { contract };
+			return callName(unwrapped) === "createMiddleware"
+				? { contract }
+				: { contract, renamed: true };
 		}
 
 		// A bound helper is identified before the textual createMiddleware fallback, so a local

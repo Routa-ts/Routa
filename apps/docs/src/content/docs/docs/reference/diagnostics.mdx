@@ -430,10 +430,11 @@ plain or string-literal key.
 
 ### `ROUTA_AUTHORIZATION_UNRESOLVED`
 
-Routa cannot read a `createAuthorizationMiddleware` declaration in a folder middleware file,
-for example because its options are not an object literal, it is built by a factory, it is
-exported through `let` or `export default`, or a field uses a computed key or an accessor.
-In a route file the same cases report `ROUTA_MIDDLEWARE_UNRESOLVED`.
+Routa cannot read a `createAuthorizationMiddleware` declaration. In a folder middleware file
+this covers options that are not an object literal, a guard built by a factory, and one
+exported through `let` or `export default`; in a route file those cases report
+`ROUTA_MIDDLEWARE_UNRESOLVED`. A field written with a computed key or an accessor reports
+`ROUTA_AUTHORIZATION_UNRESOLVED` in both.
 
 **Fix:** pass an object literal directly to `createAuthorizationMiddleware` and export the
 guard, or a `const` alias of it, with `const`.

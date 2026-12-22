@@ -1178,6 +1178,21 @@ it("requires an earlier authentication guard and rechecks the principal before o
 	expect(calls).toBe(1);
 });
 
+it("keeps explicit type arguments of a requirement helper working", () => {
+	interface Req {
+		audit: { log(): void };
+	}
+	const make = createMiddleware<Req>();
+	const audit = make<readonly [], {}, {}, undefined, readonly ["audit"]>({
+		requiresServices: ["audit"],
+		run: ({ ctx, next }) => {
+			ctx.services.audit.log();
+			return next();
+		},
+	});
+	expect(audit.requiresServices).toEqual(["audit"]);
+});
+
 it("types the authenticated principal's id and type as read-only", () => {
 	const writes = (
 		auth: AuthenticatedAuthContext<"userToken", { id: string; type: "user"; roles: string[] }>,

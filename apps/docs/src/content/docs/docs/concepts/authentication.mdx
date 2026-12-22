@@ -170,9 +170,10 @@ export default createRouteRoot("/whoami")({
 like any discriminated union. Without `authentication` in `src/routa.ts`, `ctx.auth` does not
 exist and reading it is a type error.
 
-Routa makes the principal's `id` and `type` read-only after authentication, in types and at
-runtime, so later middleware and policies see who authenticated. Assigning to either is a type
-error and throws a `TypeError`. Normalize them in the principal schema instead, such as
+Routa makes the principal's `id` and `type` read-only after authentication, so later
+middleware and policies see who authenticated. A direct assignment to either is a type error,
+except for a class principal with private members, which keeps its declared type, and any
+assignment throws a `TypeError`. Normalize them in the principal schema instead, such as
 `id: z.string().trim()`. The principal's other fields stay yours.
 
 ### `requireAuth` and Narrowing
