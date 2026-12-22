@@ -1,3 +1,4 @@
+import { setTimeout as delay } from "node:timers/promises";
 import { createRoute, createRouteRoot, requireAuth } from "@routa-ts/core";
 import { z } from "zod";
 
@@ -18,12 +19,17 @@ export default route({
 				}),
 			},
 		},
-		run: ({ ctx }) => ({
-			type: "success",
-			data: {
-				actorId: ctx.auth.principal.id,
-				role: ctx.admin.role,
-			},
-		}),
+		run: async ({ ctx }) => {
+			// Stands in for a slow query. Routa cancels it at the shutdown deadline.
+			await delay(25, undefined, { signal: ctx.signal });
+
+			return {
+				type: "success",
+				data: {
+					actorId: ctx.auth.principal.id,
+					role: ctx.admin.role,
+				},
+			};
+		},
 	}),
 });

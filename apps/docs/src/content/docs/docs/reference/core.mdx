@@ -18,7 +18,7 @@ than bundled.
 | `@routa-ts/core`               | `createRouta`, `defineServices`, `createRoute`, `createRouteRoot`, `createRouteRootFactory`, `createMiddleware`, `bearer`, `apiKey`, `sessionCookie`, `requireAuth`, and the contract types |
 | `@routa-ts/core/node`          | `startServer`                                                                                                                                                                               |
 | `@routa-ts/core/testing`       | `createTestApplication` and test types                                                                                                                                                      |
-| `@routa-ts/core/hono`          | `createHonoApp`, `createApplication`, `isBodylessStatus`                                                                                                                                    |
+| `@routa-ts/core/hono`          | `createHonoApp`, `createApplication`, `createProjectApplication`, `isBodylessStatus`                                                                                                        |
 | `@routa-ts/core/logger`        | `createLogger` and the logger types                                                                                                                                                         |
 | `@routa-ts/core/query/helpers` | `Sort`, `Fields`                                                                                                                                                                            |
 
@@ -96,16 +96,18 @@ Reports count request cleanup failures during shutdown and application cleanup
 failures. Earlier request cleanup failures stay in request logs. `failureCounts`
 gives totals by phase even when the first ten entries fill up.
 
-| Code                                                | What to check                                                                            |
-| --------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `invalidLogger`                                     | Use `createLogger` or disable logging with `false`.                                      |
-| `missingModule`, `projectMismatch`                  | Check the project configuration, regenerate and rebuild.                                 |
-| `moduleLoadFailed`                                  | Check the generated imports and application module initialization.                       |
-| `ROUTA_ENV_LOAD_FAILED`, `ROUTA_ENV_INVALID_RESULT` | Check environment inputs and return a non-null, non-array object.                        |
-| `startupFailed`                                     | Check service construction and route registration.                                       |
-| `addressInUse`, `invalidPort`, `hostNotFound`       | Choose an available port from 0 through 65535 and a resolvable host.                     |
-| `listenerFailed`                                    | Check bind permissions (`reason: EACCES`) or local interfaces (`reason: EADDRNOTAVAIL`). |
-| `cleanupFailed`                                     | Check the registered callbacks in the reported phase.                                    |
+| Code                                                | What to check                                                                                                                                                                                                                                                                                                                                                                        |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalidLogger`                                     | Use `createLogger` or disable logging with `false`.                                                                                                                                                                                                                                                                                                                                  |
+| `missingModule`, `projectMismatch`                  | Check the project configuration, regenerate and rebuild.                                                                                                                                                                                                                                                                                                                             |
+| `moduleLoadFailed`                                  | Check application module initialization. [Reproduce it](/docs/guides/run-start/#startup-failures) to see the error.                                                                                                                                                                                                                                                                  |
+| `ROUTA_ENV_LOAD_FAILED`, `ROUTA_ENV_INVALID_RESULT` | Check environment inputs and return a non-null, non-array object.                                                                                                                                                                                                                                                                                                                    |
+| `startupFailed`                                     | Check service construction and route registration.                                                                                                                                                                                                                                                                                                                                   |
+| `addressInUse`, `invalidPort`, `hostNotFound`       | Choose an available port from 0 through 65535 and a resolvable host. [Reproduce it](/docs/guides/run-start/#startup-failures) to see the address.                                                                                                                                                                                                                                    |
+| `listenerFailed`                                    | Check bind permissions (`reason: EACCES`) or local interfaces (`reason: EADDRNOTAVAIL`).                                                                                                                                                                                                                                                                                             |
+| `cleanupFailed`                                     | Check the registered callbacks in the reported phase, and log a safe reason inside a callback that can fail. For `applicationCleanup` after a successful start, [reproduce it](/docs/guides/run-start/#startup-failures) to see their errors, though cleanup that depends on runtime state may pass there. For `requestCleanup`, find the request's `services.cleanup_failed` event. |
+| `invalidShutdownTimeoutMs`                          | Set `lifecycle.shutdownTimeoutMs` to an integer from 0 through 2,147,483,647.                                                                                                                                                                                                                                                                                                        |
+| `deadlineExceeded`                                  | The shutdown budget expired before tracked work and cleanup finished. A budget of 0 expires at once, even when idle, so `routa start` exits before application cleanup runs. Check the pending counts, forward `ctx.signal` to slow work, or raise the budget.                                                                                                                       |
 
 Configure `lifecycle: { shutdownTimeoutMs: 5000 }` in `createRouta` to change the
 default 30,000 ms. Supply an integer from 0 through 2,147,483,647. Other values
@@ -118,9 +120,36 @@ work finished late. Your supervisor enforces wall-clock
 limits if the event loop stalls.
 
 Routa installs no signal handlers and never exits your process through this API.
-Wait for every instance's `closed` before flushing shared application resources.
 Set `logger: false` to suppress lifecycle events while keeping reports. Test
 applications keep their deadline-free `dispose()` behavior.
+
+### Multiple Instances
+
+Stopping one instance leaves the others serving. Your executable decides when each stops
+and owns anything they share, such as a logger backend or a telemetry client. Wait for
+every `closed` before you flush or close shared resources.
+
+```ts title="src/instances.ts"
+import { startServer } from "@routa-ts/core/node";
+import { app } from "../.routa/app.gen.js";
+
+const start = (port: number) => startServer({ ...app, config: { ...app.config, port } });
+const publicApi = start(3000);
+const internalApi = start(3001);
+try {
+	await Promise.all([publicApi.started, internalApi.started]);
+	await publicApi.shutdown();
+	const response = await fetch("http://127.0.0.1:3001/status");
+	console.log(publicApi.state, internalApi.state, response.status);
+} finally {
+	await Promise.all([publicApi.shutdown(), internalApi.shutdown()]);
+	await Promise.all([publicApi.closed, internalApi.closed]);
+	console.log("Flush shared resources here.");
+}
+```
+
+With the starter's status route, this prints `stopped running 200` before it stops the
+second instance. Spreading `config` reads any getters in it at that moment.
 
 ## `RequestCancellationError`
 
@@ -1806,9 +1835,10 @@ import { createRouta } from "@routa-ts/core";
 export default createRouta({ correlation: { header: "x-trace-ref" } });
 ```
 
-**Errors:** `createHonoApp`, `createApplication`, and startup throw a `TypeError` for any other
-shape, a header that is not a valid name, or one that names `x-request-id`, a credential
-header, or a header Routa owns on every response.
+**Errors:** `createHonoApp`, `createApplication`, and `routa dev` throw a `TypeError` for any
+other shape, a header that is not a valid name, or one that names `x-request-id`, a
+credential header, or a header Routa owns on every response. `routa start` and
+`startServer` report it as `projectMismatch`.
 
 ## `RequestErrorReporter`
 
@@ -1845,8 +1875,9 @@ const onRequestError: RequestErrorReporter = async (error, diagnostic) => {
 export default createRouta({ onRequestError });
 ```
 
-**Errors:** `createHonoApp`, `createApplication`, and startup throw a `TypeError` when the
-option is present and not a function.
+**Errors:** `createHonoApp`, `createApplication`, and `routa dev` throw a `TypeError` when the
+option is present and not a function. `routa start` and `startServer` report it as
+`projectMismatch`.
 
 ## `RequestErrorDiagnostic`
 

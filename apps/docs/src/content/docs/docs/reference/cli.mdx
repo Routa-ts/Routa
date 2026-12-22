@@ -169,15 +169,32 @@ If validation finishes while a stop is pending, the CLI skips application startu
 Successful validation then returns 0 and a validation failure still returns 1.
 Keep stderr open and draining so the supervisor can capture terminal diagnostics.
 
-**Migration.** Remove application signal handlers that call `process.exit()`
-under `routa start`. They can interrupt draining. Register resource release with
-`onCleanup` instead. Rebuild to include `dist/.routa/app.gen.js`. Replace expectations
-of 143 or 130 after a normal stop with 0. Production logging now uses `api.failed`
-for lifecycle failures and omits `host` from `api.started`. On failure the runtime
-writes one terminal JSON diagnostic to stderr with a stable code, outcome,
-failure count and pending counts. When available it includes the failure phase and safe project-relative file. It works with `logger: false` and does not wait
-for log delivery. Logger events can appear separately.
-See [shutdown examples](/docs/guides/run-start/#shutdown).
+**Migration.**
+
+- Remove application signal handlers that call `process.exit()` under `routa start`. They
+  can interrupt draining. Register resource release with `onCleanup` instead.
+- Rebuild to include `dist/.routa/app.gen.js`.
+- Expect exit 0, not 143 or 130, after a normal stop.
+- Update log queries and alerts for the
+  [production lifecycle events](/docs/reference/configuration/#production-lifecycle-events):
+  `api.failed` replaces `api.start_failed`, and application cleanup failures moved to
+  `api.failed`.
+- Expect a diagnostic on stderr instead of a thrown error, even with `logger: false`. A
+  missing or stale build still prints one plain line, such as
+  `Missing compiled runtime output for … Run routa build first.` Validation and launch
+  failures print one JSON line with a `code` such as `projectValidationFailed` or
+  `runtimeLaunchFailed`, a `reason`
+  when one is known, and a `hint`. Once the runtime starts, a lifecycle failure or deadline
+  prints one JSON line with a stable code, outcome, failure count and pending counts, plus
+  the phase and a safe project-relative file when available. Logger events, such as
+  `api.failed`, can share stderr with these lines, so match the diagnostic by its fields.
+- Production no longer prints the error behind a startup failure, or the plain-text
+  `Port … is already in use`, `ROUTA_ENV_LOAD_FAILED` and `ROUTA_ENV_INVALID_RESULT` lines.
+  See [finding the cause](/docs/guides/run-start/#startup-failures).
+- Production no longer prints the TypeScript parser's own output. Run `routa check` for the
+  full source diagnostics behind `projectValidationFailed`.
+
+See the guide for [shutdown examples](/docs/guides/run-start/#shutdown).
 
 ## `routa check`
 
