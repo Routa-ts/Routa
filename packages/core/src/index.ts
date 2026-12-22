@@ -1238,7 +1238,7 @@ type OneRejection<T> = {
  * and either its fixed result or a callback, given the check's arguments, that returns it.
  */
 export type AuthorizationDenial<TRejects extends MiddlewareRejectsSpec, TArgs> = {
-	readonly rejects: TRejects & OneRejection<TRejects>;
+	readonly rejects: TRejects & OneRejection<TRejects> & ResponseChecks<NoInfer<TRejects>>;
 	readonly result:
 		| MiddlewareRejectResult<TRejects>
 		| ((args: TArgs) => MaybePromise<MiddlewareRejectResult<TRejects>>);

@@ -1792,6 +1792,22 @@ describe("custom authorization denials", () => {
 			});
 			createAuthorizationMiddleware({
 				denial: {
+					// @ts-expect-error A denial follows ordinary response rules: 204 has no body.
+					rejects: { empty: { status: 204, schema: z.object({ a: z.string() }) } },
+					result: { type: "empty", data: { a: "x" } },
+				},
+				check: () => false,
+			});
+			createAuthorizationMiddleware({
+				denial: {
+					// @ts-expect-error A denial cannot declare a header Routa reserves.
+					rejects: { gone: { status: 410, headers: z.object({ "set-cookie": z.string() }) } },
+					result: { type: "gone", headers: { "set-cookie": "a=b" } },
+				},
+				check: () => false,
+			});
+			createAuthorizationMiddleware({
+				denial: {
 					rejects: { gone: { status: 410 } },
 					// @ts-expect-error A bodyless denial carries no data.
 					result: { type: "gone", data: {} },

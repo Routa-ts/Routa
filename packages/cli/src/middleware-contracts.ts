@@ -727,6 +727,8 @@ function sharedRejects(
 	const core = coreExportName(reference.expression);
 	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
 	const owner = resolveConstant(cwd, found.file, reference.expression, parser);
+	const aliased = owner && coreExportName(owner.expression);
+	if (aliased === "authorizationDenied" || aliased === "authorizationDeniedHead") return aliased;
 	const record = objectLiteral(owner?.expression);
 	const rejects = record && objectProperty(record, "rejects");
 	// A spread anywhere in the const can replace the `rejects` Routa reads.
@@ -762,7 +764,19 @@ function authorizationDenial(
 	report: (code: string, message: string, suggestion: string) => void,
 ): Denial | undefined {
 	const value = propertyValue(contract, "denial");
-	if (!value) return "authorizationDenied";
+	// A getter, method or other member Routa cannot read is not an omitted denial.
+	const declared = contract.properties.some(
+		(property) => !ts.isSpreadAssignment(property) && propertyName(property.name) === "denial",
+	);
+	if (!value && !declared) return "authorizationDenied";
+	if (!value) {
+		report(
+			"ROUTA_AUTHORIZATION_DENIAL",
+			"Authorization denial must be a property Routa can read.",
+			"Write denial: as a property with a value, not a getter or method.",
+		);
+		return undefined;
+	}
 	const found = resolveConstant(cwd, file, value, parser);
 	const core = found && coreExportName(found.expression);
 	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;

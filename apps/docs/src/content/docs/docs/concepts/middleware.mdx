@@ -392,8 +392,10 @@ boolean checks in hand-written middleware.
 Pass `denial` to return your own rejection instead of the default 403. A denial
 declares exactly one rejection in `rejects` and a `result`. The result is a fixed
 outcome or a function that receives the policy's `{ input, ctx }` and returns one.
-Routa calls it once, only after the policy returns `false`. This example answers 404
-so a caller cannot tell a hidden report from a missing one.
+Routa calls it once, only after the policy returns `false`. This example answers a
+denied report with the 404 the application uses for a missing one. Whether callers can
+still tell them apart depends on the rest of your application, such as its missing-report
+response and timing.
 
 ```ts title="src/routes/reports/middleware.ts"
 import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";

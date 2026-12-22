@@ -3775,5 +3775,28 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 				),
 			).toContain("ROUTA_AUTHORIZATION_DENIAL");
 		}
+		expect(
+			codes(
+				files({
+					get: "requireAuth(), createAuthorizationMiddleware({ check: () => false, get denial() { return hidden; } })",
+				}),
+			),
+		).toContain("ROUTA_AUTHORIZATION_DENIAL");
+	});
+
+	it("follows a const alias of a default denial in ordinary middleware", () => {
+		const cwd = project(
+			files(
+				{
+					get: "requireAuth(), createMiddleware({ requiresPrincipal: true, rejects: forbidden.rejects, run: () => forbidden.result })",
+				},
+				"const forbidden = authorizationDenied;",
+			),
+		);
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(result.routes[0]?.methodMiddleware.get?.[1]?.rejects[0]?.source).toBe(
+			"@routa-ts/core#authorizationDenied",
+		);
 	});
 });
