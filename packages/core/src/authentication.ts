@@ -1485,20 +1485,11 @@ async function authenticate(
 		);
 	}
 
-	let own: unknown;
-
-	try {
-		own = requestPrincipal(parsed.data as object, principal);
-	} catch (error) {
-		// A proxy trap on the principal threw; its error may carry application or provider detail.
-		throw new AuthenticatorError(scheme.name, error, "result");
-	}
-
 	return {
 		auth: Object.freeze({
 			status: "authenticated",
 			scheme: scheme.name,
-			principal: own,
+			principal: requestPrincipal(parsed.data as object, principal),
 		}) as AuthContext,
 		identity: principal,
 	};
@@ -1510,27 +1501,33 @@ async function authenticate(
  *
  * The object the schema produced is never written to. It can belong to the application, which may
  * reuse it for the next caller, and a permanent lock on it would hand that caller this identity.
- * A class instance, or an object with getters, cannot be copied faithfully, so it is exposed as
- * is; request execution compares its identity before each principal-requiring middleware.
+ * What cannot be copied faithfully is exposed as is: a class instance, an object with getters, or
+ * a proxy that refuses reflection. Request execution compares its identity before each
+ * principal-requiring middleware.
  */
 function requestPrincipal(value: object, identity: Principal): object {
-	const prototype: unknown = Object.getPrototypeOf(value);
-	if (prototype !== null && prototype !== Object.prototype) return value;
+	try {
+		const prototype: unknown = Object.getPrototypeOf(value);
+		if (prototype !== null && prototype !== Object.prototype) return value;
 
-	const fields = Object.getOwnPropertyDescriptors(value) as PropertyDescriptorMap;
-	// A getter may read state tied to the original object, which a copy would lose.
-	if (Reflect.ownKeys(fields).some((key) => !("value" in (fields[key as string] ?? {}))))
+		const fields = Object.getOwnPropertyDescriptors(value) as PropertyDescriptorMap;
+		// A getter may read state tied to the original object, which a copy would lose.
+		if (Reflect.ownKeys(fields).some((key) => fields[key as string]?.get)) return value;
+
+		for (const key of ["id", "type"] as const) {
+			fields[key] = {
+				value: identity[key],
+				enumerable: fields[key]?.enumerable ?? true,
+				writable: false,
+				configurable: false,
+			};
+		}
+		const copy = Object.create(prototype, fields) as object;
+		return Object.isExtensible(value) ? copy : Object.preventExtensions(copy);
+	} catch {
+		// A proxy trap threw. The principal already parsed, so this is not an authentication failure.
 		return value;
-
-	for (const key of ["id", "type"] as const) {
-		fields[key] = {
-			value: identity[key],
-			enumerable: fields[key]?.enumerable ?? true,
-			writable: false,
-			configurable: false,
-		};
 	}
-	return Object.create(prototype, fields) as object;
 }
 
 /** Capture the validated identity separately from the application-owned principal object. */

@@ -1314,6 +1314,65 @@ it("never writes to a principal object the application may reuse for the next ca
 	}
 });
 
+it("copies a plain principal without weakening or rejecting what the schema returned", async () => {
+	const run = async (principal: object) => {
+		let result: unknown;
+		const tamper = createMiddleware({
+			requiresPrincipal: true,
+			run: ({ ctx, next }) => {
+				const seen = ctx.auth.principal;
+				const wroteId = Reflect.set(seen, "id", "root");
+				const added = Reflect.set(seen, "admin", true);
+				result = { id: seen.id, wroteId, added };
+				return next();
+			},
+		});
+		const app = createHonoApp(
+			[
+				{
+					...whoami,
+					contract: createRoute({
+						middleware: [requireAuth(), tamper],
+						responses: { ok: { status: 204 } },
+						run: () => ({ type: "ok" }),
+					}),
+				},
+			],
+			{
+				authentication: {
+					principal: z.any(),
+					schemes: {
+						userToken: bearer({
+							authenticate: () => ({ type: "authenticated", principal: principal as never }),
+						}),
+					},
+				},
+			},
+		);
+		const response = await app.request("/whoami", { headers: { authorization: "Bearer any" } });
+		return { status: response.status, result };
+	};
+	const base = { id: "user_1", type: "user" };
+	const setterOnly = Object.defineProperty({ ...base }, "note", { set: () => {} });
+	expect(await run(setterOnly)).toEqual({
+		status: 204,
+		result: { id: "user_1", wroteId: false, added: true },
+	});
+	expect(await run(Object.freeze({ ...base }))).toEqual({
+		status: 204,
+		result: { id: "user_1", wroteId: false, added: false },
+	});
+	// Readable, but refuses key enumeration: usable as is, not an authentication failure.
+	const refuse = () => {
+		throw new Error("no reflection");
+	};
+	const opaque = new Proxy({ ...base }, { ownKeys: refuse, set: () => false });
+	expect(await run(opaque)).toEqual({
+		status: 204,
+		result: { id: "user_1", wroteId: false, added: false },
+	});
+});
+
 it("passes a principal with getters through, so claims tied to the original object survive", async () => {
 	const roles = new WeakMap<object, string[]>();
 	const principal = {
@@ -1342,20 +1401,9 @@ it("passes a principal with getters through, so claims tied to the original obje
 	expect(response.status).toBe(200);
 });
 
-it("keeps principal errors private when locking or rechecking the identity throws", async () => {
+it("keeps principal errors private when rechecking the identity throws", async () => {
 	const secret = () =>
 		new z.ZodError([{ code: "custom", path: ["id"], message: "provider-secret", input: 1 }]);
-	const proxied = z.any().transform(
-		() =>
-			new Proxy(
-				{ type: "user", id: "user_1" },
-				{
-					ownKeys: () => {
-						throw secret();
-					},
-				},
-			),
-	);
 	let reads = 0;
 	class Flaky {
 		readonly type = "user";
@@ -1365,19 +1413,17 @@ it("keeps principal errors private when locking or rechecking the identity throw
 			return "user_1";
 		}
 	}
-	const flaky = z.any().transform(() => new Flaky());
+	const principal = z.any().transform(() => new Flaky());
 	const guard = createAuthorizationMiddleware({ check: () => true });
-	for (const principal of [proxied, flaky]) {
-		const app = createHonoApp(
-			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
-			{ authentication: { principal, schemes: { userToken } } },
-		);
-		const response = await app.request("/whoami", {
-			headers: { authorization: "Bearer valid-user" },
-		});
-		expect(response.status).toBe(500);
-		expect(await response.text()).not.toContain("provider-secret");
-	}
+	const app = createHonoApp(
+		[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+		{ authentication: { principal, schemes: { userToken } } },
+	);
+	const response = await app.request("/whoami", {
+		headers: { authorization: "Bearer valid-user" },
+	});
+	expect(response.status).toBe(500);
+	expect(await response.text()).not.toContain("provider-secret");
 });
 
 it("keeps the authenticated id and type fixed for every later middleware and policy", async () => {
