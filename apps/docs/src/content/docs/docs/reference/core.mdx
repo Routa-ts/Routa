@@ -1143,9 +1143,14 @@ type AuthorizationOptions<TRequires, TInput, TRejects, TServices = undefined> = 
 }
 ```
 
-The options [`createAuthorizationMiddleware`](#createauthorizationmiddleware) takes, described
-there. `TServices` types `ctx.services` in `check` and in a denial's result function; the direct
-form leaves it `undefined`. Use the type to accept a policy's options in your own code:
+| Type parameter | Meaning                                                                                |
+| -------------- | -------------------------------------------------------------------------------------- |
+| `TRequires`    | Context keys that earlier middleware must provide.                                     |
+| `TInput`       | Request input schemas for the policy, or `undefined`.                                  |
+| `TRejects`     | The single named rejection the guard can return.                                       |
+| `TServices`    | Service interface available to the check and denial callback. Defaults to `undefined`. |
+
+Use this type to accept the options for [`createAuthorizationMiddleware`](#createauthorizationmiddleware) in your own code.
 
 ```ts
 import type { authorizationDenied, AuthorizationOptions } from "@routa-ts/core";
@@ -1170,7 +1175,11 @@ type AuthorizationHelper<TServices extends object> = <TRequires, TInput, TReject
 ) => MiddlewareContract<TRequires, {}, TRejects, TInput, TServices, true>
 ```
 
-What [`createAuthorizationMiddleware<Requirements>()`](#createauthorizationmiddleware) returns.
+| Type parameter | Meaning                                      |
+| -------------- | -------------------------------------------- |
+| `TServices`    | The application services the guard requires. |
+
+[`createAuthorizationMiddleware<Requirements>()`](#createauthorizationmiddleware) returns this helper.
 `requiresServices` lists each name of `TServices` exactly once.
 
 ```ts title="src/authorization.ts"

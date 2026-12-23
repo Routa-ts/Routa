@@ -2227,6 +2227,36 @@ export const legacy = helper({ requiresServices: ["clock"], run: ({ next }) => n
 		).not.toContain("legacy");
 	});
 
+	it("checks a service-bound guard imported through a relative barrel", () => {
+		const files = authzFiles({
+			"src/barrel.ts": 'export { createAuthorizationMiddleware as policy } from "@routa-ts/core";',
+			"src/authz.ts": authzFiles()
+				["src/authz.ts"].replace(
+					'import { createAuthorizationMiddleware } from "@routa-ts/core";',
+					'import { policy } from "./barrel.js";',
+				)
+				.replace("createAuthorizationMiddleware<OrderAccess>", "policy<OrderAccess>"),
+		});
+		const result = validateProject(project(files), { write: false });
+		expect(result.diagnostics).toEqual([]);
+		const guard = result.routes
+			.flatMap((route) => route.methodMiddleware.get ?? [])
+			.find((m) => m.name === "mayList");
+		expect(guard).toMatchObject({ requiresPrincipal: true, permissions: ["orders.list"] });
+		const missing = project({
+			...files,
+			"src/services.ts": files["src/services.ts"].replace("orderAccess", "other"),
+			"src/routa.ts": files["src/routa.ts"].replace("orderAccess", "other"),
+			"src/routes/orders/$id/route.ts": files["src/routes/orders/$id/route.ts"].replace(
+				"middleware: [mayRead]",
+				"middleware: []",
+			),
+		});
+		expect(validateProject(missing, { write: false }).diagnostics.map((d) => d.code)).toContain(
+			"ROUTA_SERVICES_UNAVAILABLE",
+		);
+	});
+
 	it("reads the curried helper imported under the name createMiddleware", () => {
 		const aliased = authzFiles({
 			"src/authz.ts": authzFiles()
