@@ -1314,6 +1314,34 @@ it("never writes to a principal object the application may reuse for the next ca
 	}
 });
 
+it("passes a principal with getters through, so claims tied to the original object survive", async () => {
+	const roles = new WeakMap<object, string[]>();
+	const principal = {
+		id: "user_1",
+		type: "user",
+		get roles(): string[] {
+			return roles.get(this) ?? [];
+		},
+	};
+	roles.set(principal, ["admin"]);
+	const policy = createAuthorizationMiddleware({
+		check: ({ ctx }) => (ctx.auth.principal as unknown as typeof principal).roles.includes("admin"),
+	});
+	const app = createHonoApp(
+		[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), policy] } }],
+		{
+			authentication: {
+				principal: z.any(),
+				schemes: {
+					userToken: bearer({ authenticate: () => ({ type: "authenticated", principal }) }),
+				},
+			},
+		},
+	);
+	const response = await app.request("/whoami", { headers: { authorization: "Bearer any" } });
+	expect(response.status).toBe(200);
+});
+
 it("keeps principal errors private when locking or rechecking the identity throws", async () => {
 	const secret = () =>
 		new z.ZodError([{ code: "custom", path: ["id"], message: "provider-secret", input: 1 }]);

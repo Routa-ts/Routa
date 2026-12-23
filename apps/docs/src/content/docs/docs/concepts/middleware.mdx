@@ -428,8 +428,8 @@ credential verification, authorization rules, policy correctness, and secrets.
 
 For a principal that is a plain object, which `z.object()` produces, Routa gives each request
 its own copy with read-only `id` and `type`. Later middleware cannot change who a policy sees,
-and assigning to either field throws a `TypeError`. A class instance is passed through as your
-schema returned it, because Routa never writes to an object your application may reuse for
+and assigning to either field throws a `TypeError`. A class instance, or an object with
+getters, is passed through as your schema returned it, because Routa never writes to an object your application may reuse for
 another caller. Routa compares its `id` and `type` before each policy and fails the request with
 a server error if they changed, but a change made while an async policy runs still reaches it.
 Routa does not freeze the principal's other fields, so earlier middleware you write can

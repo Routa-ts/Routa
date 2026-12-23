@@ -1510,14 +1510,18 @@ async function authenticate(
  *
  * The object the schema produced is never written to. It can belong to the application, which may
  * reuse it for the next caller, and a permanent lock on it would hand that caller this identity.
- * A class instance cannot be copied faithfully, so it is exposed as is; request execution
- * compares its identity before each principal-requiring middleware.
+ * A class instance, or an object with getters, cannot be copied faithfully, so it is exposed as
+ * is; request execution compares its identity before each principal-requiring middleware.
  */
 function requestPrincipal(value: object, identity: Principal): object {
 	const prototype: unknown = Object.getPrototypeOf(value);
 	if (prototype !== null && prototype !== Object.prototype) return value;
 
 	const fields = Object.getOwnPropertyDescriptors(value) as PropertyDescriptorMap;
+	// A getter may read state tied to the original object, which a copy would lose.
+	if (Reflect.ownKeys(fields).some((key) => !("value" in (fields[key as string] ?? {}))))
+		return value;
+
 	for (const key of ["id", "type"] as const) {
 		fields[key] = {
 			value: identity[key],

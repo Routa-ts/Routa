@@ -173,8 +173,8 @@ exist and reading it is a type error.
 Each request gets its own copy of a plain-object principal, with `id` and `type` read-only, so
 later middleware and policies see who authenticated. A direct assignment to either is a type
 error and throws a `TypeError`. Normalize them in the principal schema instead, such as
-`id: z.string().trim()`. A class instance, such as one from `z.instanceof()`, is passed through
-unchanged and Routa only compares its `id` and `type` before each policy; see the
+`id: z.string().trim()`. A class instance, such as one from `z.instanceof()`, or an object with
+getters is passed through unchanged and Routa only compares its `id` and `type` before each policy; see the
 [middleware limits](/docs/concepts/middleware/#limits). The principal's other fields stay yours.
 
 ### `requireAuth` and Narrowing
