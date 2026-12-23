@@ -709,6 +709,13 @@ export type Denial =
 	| "authorizationDeniedHead"
 	| { file: string; record: ts.ObjectLiteralExpression; name?: string | undefined };
 
+/** Whether a denial object has a spread or computed member, which can replace its `rejects`. */
+function mayReplaceRejects(record: ts.ObjectLiteralExpression): boolean {
+	return record.properties.some(
+		(property) => ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name),
+	);
+}
+
 /**
  * `X.rejects` where X is a core default denial, or a `const` object, possibly imported or
  * aliased, whose `rejects` is written in place, such as a custom denial an ordinary middleware
@@ -731,12 +738,11 @@ function sharedRejects(
 	if (aliased === "authorizationDenied" || aliased === "authorizationDeniedHead") return aliased;
 	const record = objectLiteral(owner?.expression);
 	const rejects = record && objectProperty(record, "rejects");
-	// A spread anywhere in the const can replace the `rejects` Routa reads.
 	return owner
 		&& record
 		&& rejects
 		&& objectLiteral(rejects.initializer)
-		&& !record.properties.some(ts.isSpreadAssignment)
+		&& !mayReplaceRejects(record)
 		? { file: owner.file, record, name: owner.name }
 		: undefined;
 }
@@ -796,7 +802,7 @@ function authorizationDenial(
 		owner && objectLiteral(objectProperty(owner.record, "rejects")?.initializer)?.properties;
 	if (
 		owner
-		&& !record!.properties.some(ts.isSpreadAssignment)
+		&& !mayReplaceRejects(record!)
 		&& entries?.length === 1
 		&& !ts.isSpreadAssignment(entries[0]!)
 	)

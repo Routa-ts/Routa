@@ -393,9 +393,7 @@ Pass `denial` to return your own rejection instead of the default 403. A denial
 declares exactly one rejection in `rejects` and a `result`. The result is a fixed
 outcome or a function that receives the policy's `{ input, ctx }` and returns one.
 Routa calls it once, only after the policy returns `false`. This example answers a
-denied report with the 404 the application uses for a missing one. Whether callers can
-still tell them apart depends on the rest of your application, such as its missing-report
-response and timing.
+denied report with a 404.
 
 ```ts title="src/routes/reports/middleware.ts"
 import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";
@@ -403,9 +401,17 @@ import { z } from "zod";
 
 const hiddenReport = {
 	rejects: {
-		reportNotFound: { status: 404, schema: z.object({ message: z.literal("Not found") }) },
+		reportNotFound: {
+			status: 404,
+			schema: z.object({ message: z.literal("Not found") }),
+			headers: z.object({ "cache-control": z.literal("no-store") }),
+		},
 	},
-	result: { type: "reportNotFound", data: { message: "Not found" } },
+	result: {
+		type: "reportNotFound",
+		data: { message: "Not found" },
+		headers: { "cache-control": "no-store" },
+	},
 } as const;
 
 export const signedIn = requireAuth();
@@ -414,6 +420,14 @@ export const mayRead = createAuthorizationMiddleware({
 	check: ({ ctx }) => ctx.auth.principal.type === "user",
 });
 ```
+
+Routa adds `Cache-Control: no-store` only to its own denials. Declare it on yours, as
+above, because a shared cache may store a 404 and serve one caller's denial to another.
+
+To answer a missing report with the same 404, load the report in middleware that declares
+`rejects: hiddenReport.rejects` and returns `hiddenReport.result` when it is absent. The
+route cannot declare that outcome again among its own `responses`. Whether callers can
+still tell the two cases apart depends on the rest of your application, such as timing.
 
 The rejection is an ordinary middleware outcome. Its body, headers, and cookies follow
 the same validation as any other reject, and an invalid result or a throwing `result`

@@ -11,11 +11,16 @@ const mayRead = createAuthorizationMiddleware({
 	action: "reports.read",
 	denial: {
 		rejects: {
-			reportNotFound: { status: 404, schema: z.object({ owner: z.string(), message: z.string() }) },
+			reportNotFound: {
+				status: 404,
+				schema: z.object({ owner: z.string(), message: z.string() }),
+				headers: z.object({ "cache-control": z.string() }),
+			},
 		},
 		result: ({ ctx }) => ({
 			type: "reportNotFound",
 			data: { owner: ctx.auth.principal.id, message: "Not found" },
+			headers: { "cache-control": "no-store" },
 		}),
 	},
 	check: async ({ ctx }) => ctx.auth.principal.type === "user",

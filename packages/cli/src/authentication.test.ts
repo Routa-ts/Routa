@@ -3784,6 +3784,23 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 		).toContain("ROUTA_AUTHORIZATION_DENIAL");
 	});
 
+	it("refuses a denial whose computed member could replace its rejects", () => {
+		const extra =
+			'const key = (): string => "rejects"; const swapped = { rejects: { gone: { status: 410 } }, [key()]: { gone: { status: 404 } }, result: { type: "gone" } } as const;';
+		for (const [guard, code] of [
+			[
+				"createAuthorizationMiddleware({ denial: swapped, check: () => false })",
+				"ROUTA_AUTHORIZATION_DENIAL",
+			],
+			[
+				"createMiddleware({ requiresPrincipal: true, rejects: swapped.rejects, run: () => swapped.result })",
+				"ROUTA_SCHEMA_UNSUPPORTED",
+			],
+		]) {
+			expect(codes(files({ get: `requireAuth(), ${guard}` }, extra))).toContain(code);
+		}
+	});
+
 	it("follows a const alias of a default denial in ordinary middleware", () => {
 		const cwd = project(
 			files(
