@@ -38,33 +38,45 @@ correct for local development and wrong inside a container.
 
 </Steps>
 
+## Allow Time for Shutdown
+
+Give the process more time than [`lifecycle.shutdownTimeoutMs`](/docs/reference/configuration/#lifecycle)
+before forcing termination. With the default 30-second budget, for example, use
+`docker stop --timeout 40 my-api` for a container named `my-api`.
+A blocked event loop can delay the shutdown timer. The supervisor owns the hard limit. If it must force termination, target the whole
+container or cgroup. Killing only the CLI PID can leave a child running.
+
 ## Verify
 
-The start log confirms the bound address:
+The start log confirms the listening port. To verify the binding, request a known route from outside the container, for example `curl http://127.0.0.1:8080/status` when port 8080 is published and the app has a status route.
 
 ```txt
-{"timestamp":"2026-01-01T00:00:00.000Z","level":"info","event":"api.started","message":"Routa API started.","data":{"host":"0.0.0.0","port":8080,"routes":4}}
+{"timestamp":"2026-01-01T00:00:00.000Z","level":"info","event":"api.started","message":"Routa API started.","data":{"port":8080,"routes":4}}
 ```
 
 ## What the Runtime Image Needs
 
 `routa start` reads compiled JavaScript from `dist/`, but it still validates the route
-graph from source before starting. Keep all four in the image:
+graph from source before starting. Keep these files in the image:
 
-| Path            | Why                                                |
-| --------------- | -------------------------------------------------- |
-| `src/`          | Route validation reads the TypeScript source       |
-| `.routa/`       | Route metadata and the baseline used by validation |
-| `dist/`         | The JavaScript that actually runs                  |
-| `node_modules/` | Production dependencies, including `@routa-ts/cli` |
+| Path                                   | Why                                                                               |
+| -------------------------------------- | --------------------------------------------------------------------------------- |
+| `package.json` and `package-lock.json` | npm needs the manifest and lockfile for a reproducible production install         |
+| `tsconfig.json`                        | Validation reads project compiler settings. Include any configuration it extends. |
+| `src/`                                 | Route validation reads the TypeScript source                                      |
+| `.routa/`                              | Route metadata and the baseline used by validation                                |
+| `dist/`                                | The JavaScript that actually runs                                                 |
+| `node_modules/`                        | Production dependencies, including `@routa-ts/cli`                                |
 
 This is also why generated apps keep `@routa-ts/cli` in `dependencies` rather than
 `devDependencies`.
 
 ## Container Shape
 
-Use a build stage to install every dependency and run the build, then copy source,
-metadata, output, and production dependencies into the runtime stage:
+This example assumes an npm project with a committed `package-lock.json`.
+Exclude `node_modules`, `dist` and local secrets from the build context with
+`.dockerignore`. Build with all dependencies, then install production dependencies
+for the runtime platform. Run the CLI directly so it receives container signals.
 
 ```dockerfile title="Dockerfile"
 FROM node:24-slim AS build
@@ -75,12 +87,12 @@ RUN npm ci && npm run build
 FROM node:24-slim
 WORKDIR /app
 ENV HOST=0.0.0.0
-COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/package.json /app/package-lock.json /app/tsconfig.json ./
 COPY --from=build /app/src ./src
 COPY --from=build /app/.routa ./.routa
 COPY --from=build /app/dist ./dist
 RUN npm ci --omit=dev
-CMD ["npm", "run", "start"]
+CMD ["node", "node_modules/@routa-ts/cli/dist/index.js", "start"]
 ```
 
 ## Configuration Precedence
@@ -94,12 +106,13 @@ Environment variables win over `src/routa.ts`, which wins over Routa's defaults:
 
 ## Troubleshooting
 
-| Problem                                                        | Fix                                                                                    |
-| -------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Health checks fail although the container is running           | The server bound to `127.0.0.1`. Set `HOST=0.0.0.0`.                                   |
-| `Missing compiled runtime output for … Run routa build first.` | `dist/` was not copied into the runtime stage, or the build stage was skipped.         |
-| `Compiled runtime output for … is stale.`                      | Source files were copied after the build. Copy `src/` and `dist/` from the same stage. |
-| `ROUTA_PROJECT_REQUIRED` at startup                            | `src/` or `src/routa.ts` is missing from the image. Validation needs the source.       |
+| Problem                                                        | Fix                                                                                                                                                                |
+| -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Health checks fail although the container is running           | The server bound to `127.0.0.1`. Set `HOST=0.0.0.0`.                                                                                                               |
+| `Missing compiled runtime output for … Run routa build first.` | `dist/` was not copied into the runtime stage, or the build stage was skipped.                                                                                     |
+| `Compiled runtime output for … is stale.`                      | Source files were copied after the build, or `.routa/` is missing. Copy `src/`, `.routa/` and `dist/` from the same stage.                                         |
+| `ROUTA_PROJECT_REQUIRED` at startup                            | `package.json`, `tsconfig.json`, `src/` or `src/routa.ts` is missing from the image. Compare it with [the files it needs](#what-the-runtime-image-needs).          |
+| `moduleLoadFailed` at startup                                  | A package is missing from the production install, or a module needs a variable the image does not set. [Find the cause](/docs/guides/run-start/#startup-failures). |
 
 <Aside type="caution" title="v0 status">
 	Production builds and `routa start` are implemented in v0 for Node.js deployments.

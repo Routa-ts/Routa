@@ -128,7 +128,7 @@ The interface the server binds to. Defaults to `127.0.0.1`, which accepts local
 connections only. Container and platform deployments generally need `0.0.0.0`; set that
 through the `HOST` environment variable so local development keeps the safer default.
 
-**Overridden by:** `HOST`.
+**CLI override** — `HOST`. Programmatic `startServer(app)` reads the configured host directly.
 
 ## `port`
 
@@ -136,10 +136,9 @@ through the `HOST` environment variable so local development keeps the safer def
 port?: number
 ```
 
-The TCP port to listen on. Defaults to `3000`. When the port is unavailable the server
-logs `api.start_failed` at `error` level and sets a non-zero exit code.
+The TCP port to listen on. Defaults to `3000`. On an occupied port, `routa start` reports `addressInUse` and exits 1. Programmatic `startServer(app)` rejects `started` with `addressInUse` when the port is already in use, `hostNotFound` when the host does not resolve, or `listenerFailed` for other bind errors. It logs `api.failed` when enabled and leaves exit policy to you.
 
-**Overridden by:** `PORT`.
+**CLI override** — `PORT`. Programmatic servers use the configured port.
 
 ## `logger`
 
@@ -172,9 +171,10 @@ export default createRouta({
 });
 ```
 
-Routa accepts no other logger object. Loading a `src/routa.ts` whose `logger` is an adapter
-or any object `createLogger` did not create fails with a `TypeError` that names the
-migration. To keep a backend such as Pino, move the adapter into a
+Routa accepts no other logger object. When `logger` is an adapter or any object
+`createLogger` did not create, `routa dev` and test applications fail with a `TypeError`
+that names the migration. `routa start` and `startServer` report `invalidLogger` without
+the error text. To keep a backend such as Pino, move the adapter into a
 [sink](/docs/reference/core/#sinks):
 
 ```ts title="src/logger.ts"
@@ -194,13 +194,16 @@ The [logging guide](/docs/guides/logging/) shows how to share this logger with y
 ### Events Routa Writes
 
 Routa enables logging when a logger is configured. Set `logger: false` to disable it. The
-runtime emits two startup lifecycle events and two request events. Request events go through
+runtime emits lifecycle and request events. Request events go through
 the request logger, so their data starts with `requestId`, then `correlationId` when present:
 
 | Event                    | Level   | Data                                                                                                |
 | ------------------------ | ------- | --------------------------------------------------------------------------------------------------- |
-| `api.started`            | `info`  | `host`, `port`, `routes`                                                                            |
-| `api.start_failed`       | `error` | `error`, `host`, `port`                                                                             |
+| `api.started`            | `info`  | `port`, `routes`, plus `host` in development                                                        |
+| `api.failed`             | `error` | `startServer` failure `code` and `phase`, and a `file` or `reason` when one is safe to show         |
+| `api.deadline_exceeded`  | `error` | The shutdown budget expired                                                                         |
+| `api.stopped`            | `info`  | Tracked work and cleanup settled                                                                    |
+| `api.start_failed`       | `error` | Development only. `error`, `host`, `port`                                                           |
 | `http.response.prepared` | `info`  | `requestId`, `method`, `route`, `status`, `durationMs`                                              |
 | `http.error`             | `error` | `requestId`, `method`, `route`, `status`, `code`, `stage`, and sometimes `issueCount`, `issueCodes` |
 
@@ -229,12 +232,34 @@ or middleware context validation fails, `issueCount` is the number of issues Rou
 an issue's path, which can hold request data such as a record key, or the rejected response
 or context values.
 
-With [application services](/docs/concepts/services/), Routa also logs
-`services.cleanup_failed` at `error` level when a cleanup callback throws or rejects. Its
-`failureCount` is how many callbacks failed. Like the request events, it holds no error's
-message, name, or stack. For a request's services it goes through the request logger, so it
-starts with `requestId`, then `correlationId` when present. `dispose()` still rejects with an
-`AggregateError` of the original errors.
+For request cleanup, and for startup rollback in `routa dev` and the in-memory helpers,
+Routa logs `services.cleanup_failed` at `error` level once a scope's callbacks settle,
+with `failureCount` set to how many failed. Like the request events, it holds no error's
+message, name, or stack. For a request's services it goes through the request logger, so
+it starts with `requestId`, then `correlationId` when present. In-memory `dispose()`
+rejects with an `AggregateError` of the original errors. `routa dev` does not run
+application cleanup when it restarts or stops.
+
+### Production Lifecycle Events
+
+[`startServer`](/docs/reference/core/#startserver) and `routa start` report lifecycle
+failures differently from development:
+
+- `api.failed` replaces `api.start_failed`. It has a `code` and `phase`, and a `file` or
+  `reason` when one is safe to show, instead of `error`, `host` and `port`.
+- `api.started` omits `host` and logs the bound port, so `port: 0` shows the port the
+  system assigned.
+- A failed application cleanup logs one `api.failed` event per callback, with code
+  `cleanupFailed` and phase `applicationCleanup`, instead of one `services.cleanup_failed`
+  event. Count those events for an application cleanup alert.
+- Request cleanup failures still log `services.cleanup_failed`, so keep request cleanup
+  alerts on that event. During shutdown each failed request callback also logs `api.failed`
+  with phase `requestCleanup`.
+- The shutdown report's `failureCounts` and the terminal diagnostic's `failureCount` count
+  lifecycle failures only. They include request cleanup failures during shutdown, not
+  earlier ones.
+
+No logged event includes the thrown error text.
 
 ## `correlation`
 
@@ -330,12 +355,16 @@ GET /boom failed with 500 (unexpected_failure in handler). Routa dev prints this
     at Object.run (/home/me/api/src/routes/boom/route.ts:8:10)
 ```
 
-Setting the option replaces that output in `routa dev` too. Routa reads the option once at startup and throws a `TypeError` when it is
-not a function:
+Setting the option replaces that output in `routa dev` too. Routa reads the option once at startup. If it is not a function,
+`routa start` reports `projectMismatch`. Development and test applications throw a `TypeError`:
 
 ```txt
 onRequestError must be a function that receives the original error and its diagnostic. Omit it to use Routa's default, which prints each failure in routa dev and reports nothing elsewhere.
 ```
+
+When middleware fails after calling `next()`, Routa reports the failure once the
+downstream work settles. A handler that never settles delays the report as well as
+the response, so apply timeouts to the operations it awaits.
 
 `src/tracker.ts` is your own module. This one is a stand-in that keeps what it receives in
 memory; replace the body of `send` with a call to your error tracking client. The
@@ -427,11 +456,30 @@ The callback runs whether or not logging is on: `logger: false` and a logger lev
 callback, which would put its text in your logs; send it to your tracker instead. Your
 application owns the tracker client, its delivery, and flushing it before the process exits.
 
-Other failures keep their owners and never reach the callback. A configuration or application
-services factory that fails at startup rejects `createApplication` and stops `routa start`, and
-a server that cannot listen logs `api.start_failed`. A cleanup callback that fails logs
-`services.cleanup_failed`, and `dispose()` rejects with its error. An error thrown by a handler
+When Node cancels work at shutdown, the exact signal reason bypasses the observer. So does a native error whose own `name` is `"AbortError"` and whose own `cause` is that reason, as Node's abortable timers produce. Unrelated errors still reach it.
+
+Startup and cleanup failures never reach this callback. A listener failure under `routa start` or `startServer` logs `api.failed`
+and starts shutdown. See [service cleanup](/docs/concepts/services/) for each
+host's failure reporting. An error thrown by a handler
 you add to the Hono app goes to Hono's `app.onError()`.
+
+## `lifecycle`
+
+```ts
+lifecycle?: { readonly shutdownTimeoutMs?: number }
+```
+
+[Programmatic Node servers](/docs/reference/core/#startserver) use one shutdown
+budget for startup, requests, transmission and cleanup. Set an integer from 0 to
+2,147,483,647 milliseconds. The default is 30,000. Zero requests immediate expiry,
+even for an idle instance. An invalid value rejects startup before the environment
+loader runs. `routa start` applies this budget. The development server and in-memory test helper do not.
+
+```ts title="src/routa.ts"
+import { createRouta } from "@routa-ts/core";
+
+export default createRouta({ lifecycle: { shutdownTimeoutMs: 5000 } });
+```
 
 ## `lifecycleHeaders`
 
@@ -645,7 +693,7 @@ request's credentials resolve.
 
 ## Environment Variables
 
-Environment variables are read at server start and take precedence over `src/routa.ts`.
+`routa dev` and `routa start` read these overrides at startup. [Programmatic servers](/docs/reference/core/#startserver) use `src/routa.ts` and its defaults directly.
 
 | Variable | Overrides | Default     |
 | -------- | --------- | ----------- |
@@ -674,9 +722,10 @@ if (existsSync(".env")) {
 }
 ```
 
-Routa loads your route files, and everything they import, before `src/routa.ts`. A module that
-reads the environment when it loads must import `env.js` itself, ahead of the read, or it runs
-before the file is loaded:
+Production loads `src/routa.ts` through the generated application definition
+before loading route modules. Development loads route modules first. For consistent
+behavior, import `env.js` directly in each module that reads the environment at
+module scope, ahead of the read:
 
 ```ts title="src/settings.ts"
 import "./env.js";
@@ -693,8 +742,8 @@ import { createRouta } from "@routa-ts/core";
 export default createRouta({});
 ```
 
-`PORT` and `HOST` from `.env` apply, because Routa reads them after it imports
-`src/routa.ts`. A variable already set in the environment wins over the file. Keep `.env` out
+`PORT` and `HOST` from `.env` apply, because the CLI resolves listener overrides after
+environment loading and application service initialization. A variable already set in the environment wins over the file. Keep `.env` out
 of production images and set real environment variables there instead.
 
 ## Precedence

@@ -1,10 +1,17 @@
 #!/usr/bin/env node
 
+import {
+	checkLifecycle,
+	killGroup,
+	trackValidator,
+	validatorPreload,
+} from "./pack-check/lifecycle.mjs";
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { expectNoLeak } from "../packages/contract-rules/src/testing.ts";
 
@@ -144,6 +151,7 @@ for (const [zodVersion, label] of zodVersions) {
 
 	// The untouched starter passes its own lint and format check.
 	run("vp", ["run", "lint"], appDir);
+	const scaffoldedApp = readFileSync(join(appDir, ".routa/app.gen.ts"), "utf8");
 	const scaffoldedTesting = readFileSync(join(appDir, ".routa/testing.gen.ts"), "utf8");
 	// A consumer test of the generated test application module, and one of the packed public
 	// logger: a sink receives redacted events, the default sink writes JSON lines, and TypeScript
@@ -151,12 +159,18 @@ for (const [zodVersion, label] of zodVersions) {
 	copyFixture("starter", appDir);
 	run("vp", ["exec", "routa", "check"], appDir);
 
+	if (readFileSync(join(appDir, ".routa/app.gen.ts"), "utf8") !== scaffoldedApp)
+		throw new Error("routa check rewrote the starter app definition.");
 	if (readFileSync(join(appDir, ".routa/testing.gen.ts"), "utf8") !== scaffoldedTesting) {
 		throw new Error("routa check rewrote the .routa/testing.gen.ts that create-routa-ts wrote.");
 	}
 
 	run("vp", ["exec", "routa", "build"], appDir);
 	expectApplicationCodeOnly(appDir);
+	const nodeConsumer = runProgram(appDir, "dist/src/node-consumer.js");
+	if (!nodeConsumer.includes("Node lifecycle completed without process ownership."))
+		throw new Error("Early process exit in the Node lifecycle consumer.");
+	process.stdout.write(nodeConsumer);
 	run("vp", ["run", "test"], appDir);
 	run("vp", ["exec", "routa", "openapi", "check"], appDir);
 	// The starter has no response headers or cookies, so prove them through the packed
@@ -165,12 +179,7 @@ for (const [zodVersion, label] of zodVersions) {
 	copyFixture("session", appDir);
 	run("vp", ["exec", "routa", "build"], appDir);
 	run("vp", ["exec", "routa", "check"], appDir);
-	const server = await startServer(appDir);
-	try {
-		await checkResponseContract(server);
-	} finally {
-		await server.stop();
-	}
+	await whileServing(appDir, {}, checkResponseContract);
 	process.stdout.write(`Packed consumer passed with zod ${zodVersion} (${label}).\n`);
 }
 
@@ -180,6 +189,83 @@ run("vp", ["exec", "routa", "check"], noOpenApiDir);
 run("vp", ["exec", "routa", "build"], noOpenApiDir);
 expectApplicationCodeOnly(noOpenApiDir);
 run("vp", ["run", "test"], noOpenApiDir);
+
+copyFixture("lifecycle", noOpenApiDir);
+run("vp", ["exec", "routa", "build"], noOpenApiDir);
+await checkLifecycle(noOpenApiDir, freePort);
+
+// One application with an environment loader, application and request services, a shared logger,
+// and onRequestError. The generated test helper replaces every factory, one process then runs two
+// instances that stop independently, and routa start serves the same build.
+const compositionDir = scaffoldConsumer("app-composition", []);
+copyFixture("composition", compositionDir);
+run("vp", ["exec", "routa", "check"], compositionDir);
+run("vp", ["exec", "routa", "build"], compositionDir);
+expectApplicationCodeOnly(compositionDir);
+run("vp", ["run", "test"], compositionDir);
+const composed = runProgram(compositionDir, "dist/src/instances.js");
+if (!composed.trim().endsWith("close live-2"))
+	throw new Error(`Early process exit in the composed consumer: ${composed}`);
+await whileServing(compositionDir, {}, async ({ port, signal }) => {
+	const body = await (await fetch(`http://127.0.0.1:${port}/work`, { signal })).text();
+	if (body !== '{"value":"live-1"}') throw new Error(`Composed consumer served ${body}.`);
+});
+process.stdout.write(`Packed composed consumer passed: ${composed}`);
+// The Run and Start guide's startup check copies how routa start builds and binds the
+// application. Run it as documented on the address routa start fails on, and on a free one.
+const startupCheck = documentedCommand("guides/run-start.mdx", "ROUTA_MODE=start node ");
+const nodeFirstPath = [dirname(process.execPath), process.env.PATH].join(delimiter);
+const occupied = createServer().listen(0, "127.0.0.1");
+await once(occupied, "listening");
+try {
+	const port = String(occupied.address().port);
+	// The documented command runs `node`, so put the Node running this check first on PATH.
+	const env = { ...process.env, PATH: nodeFirstPath, HOST: "127.0.0.1", PORT: port };
+	const start = await runGroup(
+		process.execPath,
+		[validatorPreload, cliBin(compositionDir), "start"],
+		{
+			cwd: compositionDir,
+			env,
+			ms: 30_000,
+		},
+	);
+	const check = await runGroup("sh", ["-c", startupCheck], {
+		cwd: compositionDir,
+		env,
+		ms: 10_000,
+	});
+	if (start.status !== 1 || !start.stderr.includes('"code":"addressInUse"'))
+		throw new Error(`routa start did not report addressInUse.\n${start.stdout}${start.stderr}`);
+	if (check.status !== 1 || !check.stderr.includes("EADDRINUSE"))
+		throw new Error(
+			`The documented startup check missed EADDRINUSE.\n${check.stdout}${check.stderr}`,
+		);
+} finally {
+	occupied.close();
+}
+// Port 0 lets the system assign a port, so no other process can take it first.
+const healthy = await runGroup("sh", ["-c", startupCheck], {
+	cwd: compositionDir,
+	env: { ...process.env, PATH: nodeFirstPath, HOST: "127.0.0.1", PORT: "0" },
+	ms: 10_000,
+});
+if (healthy.status !== 0 || !/Routa can listen on 127\.0\.0\.1:[1-9]\d*\./.test(healthy.stdout))
+	throw new Error(`The documented startup check failed.\n${healthy.stdout}${healthy.stderr}`);
+// Without HOST and PORT, the check falls back to the configuration (port 0) and the default host.
+const withoutAddress = { ...process.env, PATH: nodeFirstPath };
+delete withoutAddress.HOST;
+delete withoutAddress.PORT;
+const fallback = await runGroup("sh", ["-c", startupCheck], {
+	cwd: compositionDir,
+	env: withoutAddress,
+	ms: 10_000,
+});
+if (fallback.status !== 0 || !/Routa can listen on 127\.0\.0\.1:[1-9]\d*\./.test(fallback.stdout))
+	throw new Error(
+		`The documented startup check ignored the configured address.\n${fallback.stdout}${fallback.stderr}`,
+	);
+process.stdout.write("The documented startup check agrees with routa start.\n");
 
 // The starter stays authentication-free. A consumer adopts authentication by editing files
 // after scaffolding, then routa check (including tsc on the narrowed ctx.auth) and routa start
@@ -192,12 +278,7 @@ copyFixture("authenticated", authenticatedDir);
 run("vp", ["exec", "routa", "check"], authenticatedDir);
 run("vp", ["exec", "routa", "build"], authenticatedDir);
 checkAuthenticatedOpenApi(authenticatedDir);
-const authenticatedServer = await startServer(authenticatedDir);
-try {
-	await checkAuthentication(authenticatedServer);
-} finally {
-	await authenticatedServer.stop();
-}
+await whileServing(authenticatedDir, {}, checkAuthentication);
 process.stdout.write("Packed authenticated consumer passed.\n");
 
 // Request identity through the packed packages: identity-bound redacted sink events in a
@@ -208,6 +289,24 @@ process.stdout.write("Packed authenticated consumer passed.\n");
 // Routa's own logs must not carry.
 const identityDir = scaffoldConsumer("app-identity", []);
 copyFixture("identity", identityDir);
+run(
+	"vp",
+	[
+		"exec",
+		"tsc",
+		"--ignoreConfig",
+		"--strict",
+		"--exactOptionalPropertyTypes",
+		"--skipLibCheck",
+		"--noEmit",
+		"--module",
+		"NodeNext",
+		"--target",
+		"ES2022",
+		"optional-context.ts",
+	],
+	identityDir,
+);
 run("vp", ["exec", "routa", "check"], identityDir);
 run("vp", ["exec", "routa", "build"], identityDir);
 run("vp", ["run", "test"], identityDir);
@@ -216,12 +315,7 @@ for (const [logging, env] of [
 	[true, {}],
 	[false, { SMOKE_LOGGER: "off" }],
 ]) {
-	const identityServer = await startServer(identityDir, env);
-	try {
-		await checkIdentity(identityServer, logging);
-	} finally {
-		await identityServer.stop();
-	}
+	await whileServing(identityDir, env, (server) => checkIdentity(server, logging));
 }
 process.stdout.write("Packed identity consumer passed.\n");
 
@@ -232,7 +326,7 @@ function buildEnvironment() {
 	run("vp", ["exec", "routa", "build"], envDir);
 	expectApplicationCodeOnly(envDir);
 	run("vp", ["exec", "routa", "openapi", "breaking", "--update-baseline"], envDir);
-	for (const file of ["routes.gen.ts", "testing.gen.ts", "openapi-baseline.json"]) {
+	for (const file of ["routes.gen.ts", "app.gen.ts", "testing.gen.ts", "openapi-baseline.json"]) {
 		const source = readFileSync(join(envDir, ".routa", file), "utf8");
 		expectNoLeak(source, "ROUTA_SAMPLE_COUNT");
 		expectNoLeak(source, "fake-loader-secret");
@@ -243,29 +337,17 @@ for (const count of [undefined, "7"]) {
 	run("vp", ["exec", "vitest", "run", "src/env.test.ts"], envDir, { ROUTA_SAMPLE_COUNT: count });
 }
 const secret = "fake-loader-secret";
-const failed = spawnSync(
-	process.execPath,
-	[
-		join(
-			envDir,
-			"node_modules/@routa-ts/cli",
-			readJson(join(envDir, "node_modules/@routa-ts/cli/package.json")).bin.routa,
-		),
-		"start",
-	],
-	{
-		cwd: envDir,
-		encoding: "utf8",
-		timeout: 10000,
-		env: {
-			...process.env,
-			HOST: "127.0.0.1",
-			PORT: String(await freePort()),
-			ROUTA_SAMPLE_COUNT: "7",
-			ROUTA_SAMPLE_THROW: secret,
-		},
+const failed = await runGroup(process.execPath, [validatorPreload, cliBin(envDir), "start"], {
+	cwd: envDir,
+	ms: 10_000,
+	env: {
+		...process.env,
+		HOST: "127.0.0.1",
+		PORT: String(await freePort()),
+		ROUTA_SAMPLE_COUNT: "7",
+		ROUTA_SAMPLE_THROW: secret,
 	},
-);
+});
 const output = failed.stdout + failed.stderr;
 expectNoLeak(output, secret);
 if (
@@ -278,17 +360,15 @@ if (
 	throw new Error("Failed loader did not safely stop startup: " + output);
 process.stdout.write("Node startup rejected the loader before listening. No sentinel in output.\n");
 async function checkEnvironment(count) {
-	const server = await startServer(envDir, { ROUTA_SAMPLE_COUNT: String(count) });
-	try {
-		const response = await fetch(`http://127.0.0.1:${server.port}/settings`, {
-			signal: server.signal,
-		});
-		const body = await response.json();
-		if (body.count !== count || body.imported !== count)
-			throw new Error("Wrong provider result: " + JSON.stringify(body));
-	} finally {
-		await server.stop();
-	}
+	const server = await whileServing(
+		envDir,
+		{ ROUTA_SAMPLE_COUNT: String(count) },
+		async ({ port, signal }) => {
+			const body = await (await fetch(`http://127.0.0.1:${port}/settings`, { signal })).json();
+			if (body.count !== count || body.imported !== count)
+				throw new Error("Wrong provider result: " + JSON.stringify(body));
+		},
+	);
 	expectNoLeak(server.output(), secret);
 	process.stdout.write(`Node instance served count ${count} through context and plain import.\n`);
 }
@@ -344,23 +424,23 @@ function scaffoldConsumer(name, flags) {
  *
  * Returns the port; a signal that aborts 30 seconds after the start, the one deadline for
  * readiness and for every request and log wait a check makes; `output()`, what the server has
- * written so far; and `stop()`, which resolves once the server has exited and both of its output
- * streams have ended, and rejects if that takes longer than its bounded waits.
+ * written so far; and `stop()`, which resolves once the server has exited with 0 and both of its
+ * output streams have ended. It rejects on any other exit, or past its bounded waits.
  */
 async function startServer(cwd, env = {}) {
 	const port = await freePort();
 	const signal = AbortSignal.timeout(30_000);
-	const cli = join(cwd, "node_modules/@routa-ts/cli");
-	const bin = readJson(join(cli, "package.json")).bin.routa;
 	// `routa start` runs the runtime in a child process. stop() sends SIGTERM to the CLI's pid
 	// alone, as docker stop, systemd, and kill do, so the CLI must stop the runtime itself. The
 	// server gets its own process group so the SIGKILL fallback can reach an orphaned runtime.
-	const child = spawn(process.execPath, [join(cli, bin), "start"], {
+	const child = spawn(process.execPath, [validatorPreload, cliBin(cwd), "start"], {
 		cwd,
 		env: { ...process.env, ...env, PORT: String(port), HOST: "127.0.0.1" },
-		stdio: ["ignore", "pipe", "pipe"],
+		stdio: ["ignore", "pipe", "pipe", "pipe"],
 		detached: true,
 	});
+	const validator = trackValidator(child);
+	child.once("close", validator.stop);
 	let written = "";
 	child.stdout.on("data", (chunk) => {
 		written += chunk;
@@ -384,12 +464,19 @@ async function startServer(cwd, env = {}) {
 	let stopping;
 	const stop = () => {
 		stopping ??= (async () => {
-			child.kill("SIGTERM");
+			const running = child.kill("SIGTERM");
 
 			if (await closedWithin(10_000)) {
+				// Every consumer drains within its budget, so anything but 0 is a failed shutdown. A
+				// server that had already exited never shut down at all.
+				if (!running || child.exitCode !== 0)
+					throw new Error(
+						`routa start ended with ${child.exitCode ?? child.signalCode} ${running ? "after" : "before"} SIGTERM.\n${output()}`,
+					);
 				return;
 			}
 
+			validator.stop();
 			signalGroup("SIGKILL");
 
 			if (!(await closedWithin(5_000))) {
@@ -443,6 +530,22 @@ async function startServer(cwd, env = {}) {
 	}
 
 	return { port, signal, output, stop };
+}
+
+/**
+ * Runs `check` against `routa start` in `cwd`, then stops the server and requires a clean exit.
+ * When the check fails, its error stays the reported one, even if stopping fails too.
+ */
+async function whileServing(cwd, env, check) {
+	const server = await startServer(cwd, env);
+	try {
+		await check(server);
+	} catch (error) {
+		await server.stop().catch(() => {});
+		throw error;
+	}
+	await server.stop();
+	return server;
 }
 
 /** Checks the response contract route: header, repeated `Set-Cookie` fields, and an empty body. */
@@ -763,6 +866,72 @@ function expectApplicationCodeOnly(appDir) {
 	if (testOutput.length > 0) {
 		throw new Error(`routa build compiled test code into dist/: ${testOutput.join(", ")}`);
 	}
+}
+
+/**
+ * Runs a consumer's compiled program and returns what it printed. The program may hold work that
+ * never settles, so its time limit is enforced from here.
+ */
+function runProgram(cwd, file) {
+	const { status, signal, error, stdout, stderr } = spawnSync(process.execPath, [file], {
+		cwd,
+		timeout: 10_000,
+		killSignal: "SIGKILL",
+		encoding: "utf8",
+	});
+	if (status !== 0)
+		throw new Error(`${file} ended with ${error ?? status ?? signal}.\n${stdout}${stderr}`);
+	return stdout;
+}
+
+/**
+ * Runs a command in its own process group and returns its exit status and output. For a CLI
+ * started with the validator preload it stops the validator group the CLI reports. Past `ms` it
+ * kills the command's own group, which also ends descendants that kept the output open.
+ */
+async function runGroup(command, args, { cwd, env, ms }) {
+	// Only a CLI started with the validator preload reports a validator on its fourth stream.
+	// Other commands get no such stream, so their output can never name a group to kill.
+	const tracked = args.includes(validatorPreload);
+	const child = spawn(command, args, {
+		cwd,
+		env,
+		detached: true,
+		stdio: ["ignore", "pipe", "pipe", ...(tracked ? ["pipe"] : [])],
+	});
+	const validator = tracked ? trackValidator(child) : { stop() {} };
+	let stdout = "";
+	let stderr = "";
+	child.stdout.on("data", (chunk) => (stdout += chunk));
+	child.stderr.on("data", (chunk) => (stderr += chunk));
+	const ended = await Promise.race([once(child, "close"), sleep(ms, "timeout", { ref: false })]);
+	validator.stop();
+	if (ended === "timeout") {
+		killGroup(Number(child.pid));
+		child.stdout.destroy();
+		child.stderr.destroy();
+		throw new Error(
+			`${command} ${args.at(-1)} did not finish within ${ms} ms.\n${stdout}${stderr}`,
+		);
+	}
+	return { status: ended[0], stdout, stderr };
+}
+
+/** The shell command a docs page shows in the `sh` block that starts with `start`. */
+function documentedCommand(page, start) {
+	const text = readFileSync(join(root, "apps/docs/src/content/docs/docs", page), "utf8").replaceAll(
+		"\r\n",
+		"\n",
+	);
+	const from = text.indexOf("```sh\n" + start);
+	if (from < 0) throw new Error(`${page} no longer shows a command starting with ${start}.`);
+	return text.slice(from + "```sh\n".length, text.indexOf("```", from + 1));
+}
+
+/** The packed CLI's executable in a consumer project. */
+function cliBin(cwd) {
+	const cli = join(cwd, "node_modules/@routa-ts/cli");
+	return join(cli, readJson(join(cli, "package.json")).bin.routa);
 }
 
 function readJson(file) {

@@ -46,7 +46,7 @@ so a broken contract never reaches the server.
 The default logger writes one JSON line per event and reports a successful start:
 
 ```txt
-{"timestamp":"2026-01-01T00:00:00.000Z","level":"info","event":"api.started","message":"Routa API started.","data":{"host":"127.0.0.1","port":3000,"routes":4}}
+{"timestamp":"2026-01-01T00:00:00.000Z","level":"info","event":"api.started","message":"Routa API started.","data":{"port":3000,"routes":4}}
 ```
 
 Each prepared response is logged at `info`, so a `curl` should produce a second line. Its
@@ -74,14 +74,219 @@ path it stubbed.
 Stubbed src/routes/reports/route.ts
 ```
 
+## Shutdown
+
+After building, send a signal directly to the production CLI in a POSIX shell.
+This example assumes a status route at the default address.
+
+```sh
+./node_modules/.bin/routa start &
+pid=$!
+curl --retry 5 --retry-connrefused http://127.0.0.1:3000/status
+kill -TERM "$pid"
+wait "$pid"
+```
+
+A clean stop exits 0. [Configure the budget](/docs/reference/configuration/#lifecycle)
+below your supervisor's grace period. At expiry, pending requests receive
+cancellation through `ctx.signal` and the CLI exits 1. Pending counts describe
+that instant. Work and cleanup may still be unfinished. A blocked JavaScript
+event loop delays the deadline callback, so use your supervisor for a hard
+wall-clock limit.
+
+For a custom executable, install handlers in your entry point and choose your
+own exit policy. The Node API itself never exits or installs signal handlers.
+
+```ts title="src/server.ts"
+import { startServer } from "@routa-ts/core/node";
+import { app } from "../.routa/app.gen.js";
+
+const server = startServer(app);
+const stop = () => {
+	void server.shutdown();
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+
+// Pending promises alone cannot keep Node alive to receive signals during startup.
+setInterval(() => {}, 2_147_483_647);
+// A fatal listener failure also starts shutdown. This executable owns exit policy.
+const report = await server.shutdownReport;
+if (report.outcome === "deadlineExceeded" || report.failureCount > 0) {
+	console.error(report);
+	process.exit(1);
+}
+process.exit(0);
+```
+
+## Startup Failures
+
+`routa start` reports a startup failure by code and omits the error behind it, whose
+message may hold a credential. `routa dev` prints errors from configuration, modules,
+service factories and route registration. Some causes exist only in production, such as
+an unset variable or a package left out of the install.
+
+To see such an error, build the application much as `routa start` does, then try to listen
+on the address it would use. It skips source validation and the build freshness check,
+which `routa start` reports with their own messages. Run this from the project root in the
+failing environment, for example inside the container.
+
+<Aside type="caution" title="Real side effects">
+	The command runs your environment loader and service factories against your real
+	dependencies, so a factory that runs migrations runs them here too. It briefly binds the
+	address. Node prints every error without redaction, so keep the output out of shared logs.
+	Let it finish. By default, Ctrl+C or a signal ends Node before or partway through the
+	cleanup your factories registered. Confirm the process has stopped, then release whatever
+	is still open yourself.
+</Aside>
+
+```sh
+ROUTA_MODE=start node -e '
+import { createServer } from "node:net";
+import { createProjectApplication } from "@routa-ts/core/hono";
+import { app } from "./dist/.routa/app.gen.js";
+
+const load = (file) => app.modules[file]();
+const { application, config } = await createProjectApplication(load, { runtimeMode: "start" });
+try {
+	// routa start reads these after initialization: environment variables, then config.
+	const port = Number(process.env.PORT ?? config.port ?? 3000);
+	const host = process.env.HOST ?? config.host ?? "127.0.0.1";
+	const server = createServer();
+	await new Promise((resolve, reject) => server.once("error", reject).listen(port, host, resolve));
+	const bound = server.address().port;
+	server.close();
+	console.log(`Built the application. Routa can listen on ${host}:${bound}.`);
+} catch (error) {
+	// Print the listener error before cleanup, which can fail or hang.
+	console.error(error);
+	process.exitCode = 1;
+} finally {
+	await application.dispose();
+}
+' startup-check
+```
+
+```txt
+file:///app/dist/src/db.js:3
+    throw new Error("DATABASE_URL is not set");
+          ^
+
+Error: DATABASE_URL is not set
+    at file:///app/dist/src/db.js:3:11
+…
+```
+
+It loads your configuration and modules, runs your environment loader and service
+factories, reads `port` and `host` as `routa start` does, binds that address and releases
+what the factories registered. The trailing `startup-check` gives `process.argv[1]` a
+value, as a file entry point would. It does not check [lifecycle
+settings](/docs/reference/configuration/#lifecycle), which `routa start` reports by code.
+An invalid `logger` prints the `TypeError` that `routa dev` shows. When the application
+builds and a cleanup callback then fails, it prints after the success line, as an
+`AggregateError` of the original errors. It never handles a request, so it cannot show a
+request cleanup failure. When a factory fails, it prints the factory's error, and Routa
+logs only how many cleanup callbacks failed while rolling back. A listener problem prints
+Node's error, such as `Error: listen EADDRINUSE: address already in use 127.0.0.1:3000`.
+
+Run it with the same environment as `routa start`, including any secrets your entrypoint
+injects. For a custom executable, leave out `ROUTA_MODE` and set `HOST` and `PORT` to the
+address your executable passes to `startServer`, which reads only `config`. Routa omits an
+[environment loader](/docs/reference/configuration/#env) error even here. If a failed
+factory registered a cleanup callback that never settles, the error never prints. Node
+then exits with `Warning: Detected unsettled top-level await` once nothing else keeps it
+running, or keeps running if that cleanup holds a timer or socket. Log the cause in the
+factory for that case. A handle a factory opens without `onCleanup`, such as a timer, can
+also keep the script running after it prints its result.
+
+### Log a Cause in Production
+
+To record a cause in your production logs, log a reason you choose, then rethrow. Do not
+log the error's own fields, because a driver can put a connection string in any of them.
+This example uses the contract from [Services](/docs/concepts/services/) and a
+`connectUserStore` function you supply.
+
+```ts title="src/routa.ts"
+import { createRouta } from "@routa-ts/core";
+import { defineAppServices } from "./services.js";
+import { connectUserStore } from "./users.js";
+
+const reasons = new Map<unknown, string>([
+	["ECONNREFUSED", "refused"],
+	["ENOTFOUND", "host_not_found"],
+]);
+
+export default createRouta({
+	services: defineAppServices(async ({ logger, onCleanup }) => {
+		const clock = { now: () => new Date() };
+		try {
+			const users = await connectUserStore(process.env.DATABASE_URL);
+			onCleanup(() => users.close());
+			return { clock, users };
+		} catch (error) {
+			let reason = "unknown";
+			try {
+				// Read the property without running a getter, which could throw.
+				reason = reasons.get(Object.getOwnPropertyDescriptor(Object(error), "code")?.value) ?? reason;
+			} catch {
+				// Keep "unknown" and rethrow the original error below.
+			}
+			logger.error("users.connect_failed", "The user store is unavailable.", { reason });
+			throw error;
+		}
+	}),
+});
+```
+
+The default logger writes errors to stderr, so your event comes before Routa's own and the
+[terminal diagnostic](/docs/reference/cli/#routa-start). Stderr shows the following, and the
+process exits 1:
+
+```txt
+{"timestamp":"2026-01-01T00:00:00.000Z","level":"error","event":"users.connect_failed","message":"The user store is unavailable.","data":{"reason":"refused"}}
+{"timestamp":"2026-01-01T00:00:00.000Z","level":"error","event":"api.failed","message":"Routa lifecycle failure.","data":{"code":"startupFailed","phase":"initialization"}}
+{"code":"startupFailed","phase":"initialization","outcome":"completed","failureCount":1,"pending":{"initialization":0,"requestExecution":0,"transmissions":0,"requestCleanup":0,"applicationCleanup":0},"hint":"Check application service initialization and route registration. Run routa dev locally for details."}
+```
+
+Rethrowing also lets Routa run the cleanup the factory already registered. With `logger:
+false` the event does not print, so write the same reason to stderr yourself.
+
+An environment loader receives no logger. Create one with
+[`createLogger`](/docs/reference/core/#createlogger) and give it to the configuration too:
+
+```ts title="src/routa.ts"
+import { createLogger, createRouta } from "@routa-ts/core";
+
+const logger = createLogger();
+
+export async function loadEnv() {
+	const databaseUrl = process.env.DATABASE_URL;
+	if (!databaseUrl) {
+		logger.error("env.invalid", "A required variable is missing.", { variable: "DATABASE_URL" });
+		throw new Error("DATABASE_URL is not set");
+	}
+	return { databaseUrl };
+}
+
+export default createRouta({ env: loadEnv, logger });
+```
+
 ## Troubleshooting
 
-| Problem                                                                                 | Fix                                                                                                                                                                                                                 |
-| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                                                                                                                          |
-| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                           |
-| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                 |
-| `Port 3000 on 127.0.0.1 is already in use.`                                             | Another process holds the port. Stop it, or set `PORT`. Routa also logs `api.start_failed` with the host and port. `routa start` exits `1`; `routa dev` keeps watching and restarts the server when a file changes. |
+| Problem                                                                                 | Fix                                                                                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Missing compiled runtime output for src/routes/users/route.ts. Run routa build first.` | `start` compares each source file against its `dist/` output. Build first.                                                                                                                                                                               |
+| `Compiled runtime output for … is stale. Run routa build first.`                        | A source file is newer than its compiled output. Rebuild.                                                                                                                                                                                                |
+| The dev server keeps serving old behavior after an edit                                 | Validation failed. The diagnostics are printed and the previous process keeps running until source validates again.                                                                                                                                      |
+| `projectValidationFailed`                                                               | For a `ROUTA_*` reason, run `routa check` to see every diagnostic. For a system code such as `EACCES`, check permissions on the reported file. When the hint names TypeScript, reinstall dependencies on the target platform and check available memory. |
+| `moduleLoadFailed`                                                                      | A module threw while loading, or a package is missing. [Reproduce it](#startup-failures) in the failing environment.                                                                                                                                     |
+| `listenerFailed` or `hostNotFound`                                                      | Routa could not listen on the address. [Reproduce it](#startup-failures) to see why. A `listenerFailed` after `api.started` happened while serving, which the check cannot show.                                                                         |
+| `startupFailed`                                                                         | A service factory or route registration failed. Run `routa dev` locally, or [reproduce it](#startup-failures) where it fails.                                                                                                                            |
+| `ROUTA_ENV_LOAD_FAILED`                                                                 | The environment loader threw. Routa omits its error in every mode, so [log a reason](#log-a-cause-in-production) in the loader.                                                                                                                          |
+| `projectMismatch`                                                                       | The configuration is invalid, or it, a module export or the generated metadata disagree. Run `routa dev` locally, or [reproduce it](#startup-failures) where it fails.                                                                                   |
+| `runtimeLaunchFailed`                                                                   | Check child-process and executable permissions, the working directory and process limits.                                                                                                                                                                |
+| `addressInUse` or `Port … is already in use` in development                             | Stop the other listener or set `PORT`. Production exits 1 and omits the address, so [reproduce it](#startup-failures) to see it. The dev supervisor keeps watching for changes.                                                                          |
+| Another code in the terminal diagnostic                                                 | See the [lifecycle failure codes](/docs/reference/core/#startserver).                                                                                                                                                                                    |
 
 <Aside type="caution" title="v0 status">
 	Development supervision and the built `start` runtime are implemented in v0. `routa

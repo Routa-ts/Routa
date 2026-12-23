@@ -171,6 +171,7 @@ or the forwarding app echoes and logs that credential.
 | `500`  | A handler or middleware threw an error it did not handle                              |
 | `500`  | An authenticator threw, or returned a result or principal that breaks its contract    |
 | `500`  | A Routa app mounted in another Routa app with `route()` received the request          |
+| `503`  | A stopping Node server rejected the request before admission                          |
 
 Every other status comes from your contract: a handler outcome or a middleware reject.
 
@@ -200,6 +201,7 @@ the table below:
 | Plain text (no problem type)                                     | Method Not Allowed      | 405    |
 | Plain text (no problem type)                                     | Not Acceptable          | 406    |
 | [`…/problems/unsupported-media-type`](#unsupported-media-type)   | Unsupported Media Type  | 415    |
+| [`…/problems/stopping`](#stopping)                               | Service Unavailable     | 503    |
 | [`…/problems/handler-output`](#handler-output)                   | Invalid handler output  | 500    |
 | [`…/problems/internal`](#internal)                               | Internal Server Error   | 500    |
 
@@ -264,6 +266,13 @@ scheme in priority order.
 is missing or is not `application/json` or a `+json` media type.
 
 **Fix:** the client sends the body with `Content-Type: application/json`.
+
+### `stopping`
+
+`503 Service Unavailable`. A Node server started with `startServer` is shutting down.
+It rejected this request before running application middleware or the handler.
+Retry on a healthy instance if the operation is safe to repeat. A closed connection
+without this response does not tell you whether the handler ran.
 
 ### `handler-output`
 

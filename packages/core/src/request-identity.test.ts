@@ -632,7 +632,7 @@ describe("request identity", () => {
 	});
 
 	it("LOG-AC-07 rejects middleware that provides a reserved context key through a compiler bypass", () => {
-		for (const key of ["requestId", "correlationId", "logger"]) {
+		for (const key of ["signal", "requestId", "correlationId", "logger"]) {
 			const provides = createMiddleware({
 				provides: { [key]: z.string() } as Record<string, z.ZodTypeAny>,
 			});
@@ -1677,10 +1677,13 @@ describe("request identity (types)", () => {
 			createRoute({
 				responses: { ok: { status: 200 } },
 				run: ({ ctx }) => {
+					expectType<AbortSignal>(ctx.signal);
 					expectType<string>(ctx.requestId);
 					expectType<string | undefined>(ctx.correlationId);
 					// @ts-expect-error The request identity is readonly.
 					ctx.requestId = "forged";
+					// @ts-expect-error The framework owns cancellation.
+					ctx.signal = new AbortController().signal;
 					// @ts-expect-error So is the correlation ID.
 					ctx.correlationId = "forged";
 					return { type: "ok" };
@@ -1689,6 +1692,7 @@ describe("request identity (types)", () => {
 
 			createMiddleware({
 				run: ({ ctx, next }) => {
+					expectType<AbortSignal>(ctx.signal);
 					expectType<string>(ctx.requestId);
 					expectType<RoutaLogger>(ctx.logger);
 					ctx.logger.info("admission.accepted", "Request admitted.");
@@ -1698,6 +1702,173 @@ describe("request identity (types)", () => {
 				},
 			});
 
+			const forbidden = { tenant: "x", signal: new AbortController().signal };
+			void createApplication([
+				// @ts-expect-error A promise cannot bypass the reserved context guard.
+				{ ...echoRoute, createContext: async () => forbidden },
+			]);
+			interface Tenant {
+				tenant: string;
+			}
+			const valid: Tenant = { tenant: "x" };
+			createHonoApp([
+				{ ...echoRoute, createContext: () => valid },
+				{ ...echoRoute, createContext: async () => valid },
+			]);
+			createHonoApp([{ ...echoRoute, createContext: () => ({ now: 5, then: 1 }) }]);
+			const payload = () => ({ tenant: "a", signal: undefined });
+			createHonoApp([
+				// @ts-expect-error Explicit undefined still claims the signal.
+				{ ...echoRoute, createContext: payload },
+			]);
+			void createApplication([
+				// @ts-expect-error The resolved context also claims the signal.
+				{ ...echoRoute, createContext: async () => payload() },
+			]);
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error Providing tenant does not authorize signal.
+				run: ({ next }) => next(payload()),
+			});
+			const union = (): { tenant: string } | { tenant: string; signal: AbortSignal } => forbidden;
+			createMiddleware({
+				// @ts-expect-error One union member can replace the signal.
+				run: ({ next }) => next(union()),
+			});
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error Only declared keys may be supplied.
+				run: ({ next }) => next({ tenant: "a", plan: "pro" }),
+			});
+			createMiddleware({
+				provides: { user: z.strictObject({ id: z.string() }) },
+				// @ts-expect-error The schema contextually checks nested literals.
+				run: ({ next }) => next({ user: { id: "ok", role: "admin" } }),
+			});
+			createMiddleware({ run: ({ next }) => next<{ tenant: string }>({ tenant: "ok" }) });
+			const mixed = [
+				{ ...echoRoute, createContext: async () => forbidden },
+				{ ...echoRoute, path: "/b" },
+			];
+			// @ts-expect-error Check each member even when only one has a context.
+			createHonoApp(mixed);
+			const named: HonoRoute[] = [
+				// @ts-expect-error A promise is not a synchronous context.
+				{ ...echoRoute, createContext: async () => forbidden },
+			];
+			void named;
+			const typed: HonoRoute<{ signal: AbortSignal }> = {
+				...echoRoute,
+				createContext: () => forbidden,
+			};
+			// @ts-expect-error The explicit context type still names signal.
+			createHonoApp([typed]);
+			const validRoutes: HonoRoute[] = [
+				{ ...echoRoute, createContext: () => ({ then: { call: "sales", apply: "later" } }) },
+				{ ...echoRoute, createContext: async () => valid },
+			];
+			createHonoApp(validRoutes);
+			createHonoApp([
+				// @ts-expect-error Optional keys can also supply a signal.
+				{ ...echoRoute, createContext: async (): Promise<{ signal?: AbortSignal }> => forbidden },
+			]);
+			createHonoApp([{ ...echoRoute, createContext: () => JSON.parse("{}") }]);
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error The union still claims signal with declared provides.
+				run: ({ next }) => next(union()),
+			});
+			const sometimesUndefined = (): { tenant: string } | { tenant: string; signal: undefined } =>
+				payload();
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error Even an explicit undefined in one branch claims the key.
+				run: ({ next }) => next(sometimesUndefined()),
+			});
+			const withLogger = (): { tenant: string } | { tenant: string; logger: string } => ({
+				tenant: "a",
+				logger: "x",
+			});
+			createMiddleware({
+				provides: { tenant: z.string() },
+				// @ts-expect-error Existing reserved keys have the same protection.
+				run: ({ next }) => next(withLogger()),
+			});
+			const session = { tenant: "a", plan: "pro" };
+			createMiddleware({ provides: { tenant: z.string() }, run: ({ next }) => next(session) });
+			createMiddleware({
+				provides: { tenant: z.string(), n: z.number() },
+				run: ({ next }) => next({ ...session, n: 1 }),
+			});
+			// @ts-expect-error Misspelled factories would silently skip context creation.
+			createHonoApp([{ ...echoRoute, createContex: () => valid }]);
+			// @ts-expect-error Application routes also reject unknown inline options.
+			void createApplication([{ ...echoRoute, service: {} }]);
+			const widenedSibling = [
+				{ ...echoRoute, method: "post", createContext: () => JSON.parse("{}") },
+				{ ...echoRoute, method: "get", createContext: async () => payload() },
+			] satisfies HonoRoute[];
+			// @ts-expect-error Check the GET independently from the widened POST.
+			createHonoApp(widenedSibling);
+			// @ts-expect-error Application construction has the same guard.
+			void createApplication(widenedSibling);
+			const sameMethod = [
+				{ ...echoRoute, path: "/a", createContext: () => valid },
+				{ ...echoRoute, path: "/b", createContext: payload },
+			] as const satisfies readonly HonoRoute[];
+			// @ts-expect-error The tuple keeps the second GET's explicit undefined.
+			createHonoApp(sameMethod);
+			// @ts-expect-error Both constructors check the tuple.
+			void createApplication(sameMethod);
+			interface Indexed extends Record<string, unknown> {
+				tenant: string;
+				signal?: AbortSignal;
+			}
+			const indexed = (): Indexed => forbidden;
+			createMiddleware({
+				// @ts-expect-error An index signature does not erase an explicit optional signal.
+				run: ({ next }) => next(indexed()),
+			});
+			createHonoApp([
+				// @ts-expect-error Sync indexed context.
+				{ ...echoRoute, createContext: indexed },
+			]);
+			void createApplication([
+				// @ts-expect-error Async indexed context.
+				{ ...echoRoute, createContext: async () => indexed() },
+			]);
+			const record = (): Record<string, unknown> => ({ tenant: "ok" });
+			createMiddleware({ run: ({ next }) => next(record()) });
+			createHonoApp([{ ...echoRoute, createContext: record }]);
+			function requireSession<T extends { tenant: string }>(load: () => Promise<T>) {
+				return createMiddleware({
+					provides: { tenant: z.string() },
+					run: async ({ next }) => {
+						const session = await load();
+						return next({ tenant: session.tenant });
+					},
+				});
+			}
+			requireSession(async () => ({ tenant: "a", plan: "pro" }));
+			const nullSignal = { signal: null };
+			const undefinedSignal = { signal: undefined };
+			createMiddleware({
+				// @ts-expect-error A required key is present even for null.
+				run: ({ next }) => next(nullSignal),
+			});
+			createMiddleware({
+				// @ts-expect-error An explicit undefined still replaces the signal.
+				run: ({ next }) => next(undefinedSignal),
+			});
+			const supplied = { signal: z.string() };
+			createMiddleware({
+				// @ts-expect-error Named declarations cannot claim the request signal.
+				provides: supplied,
+			});
+			createMiddleware({
+				// @ts-expect-error next cannot override cancellation.
+				run: ({ next }) => next({ signal: "forged" }),
+			});
 			// A payload whose type promises a reserved key is absent claims nothing.
 			const sourceOf = (): { source: string; requestId?: never } => ({ source: "worker" });
 			createMiddleware({
@@ -1709,6 +1880,7 @@ describe("request identity (types)", () => {
 			});
 
 			const factory: RequestServicesFactory<{ audit: string }> = ({ ctx }) => {
+				expectType<AbortSignal>(ctx.signal);
 				expectType<string>(ctx.requestId);
 				expectType<string | undefined>(ctx.correlationId);
 				return { audit: ctx.requestId };
@@ -1721,3 +1893,38 @@ describe("request identity (types)", () => {
 function typesOnly(_check: () => void): void {}
 
 function expectType<T>(_value: T): void {}
+
+it("blocks signal replacement through createContext and next even without type checks", async () => {
+	const forged = { signal: new AbortController().signal };
+	const widened: HonoRoute[] = [
+		{ ...echoRoute, path: "/widened", createContext: () => ({ signal: undefined }) },
+	];
+	expect((await createHonoApp(widened).request("/widened")).status).toBe(500);
+	const app = createHonoApp([
+		// @ts-expect-error Known context keys are checked as well as guarded at runtime.
+		{ ...echoRoute, path: "/context", createContext: () => forged },
+		{
+			...echoRoute,
+			path: "/next",
+			contract: {
+				...echoRoute.contract,
+				middleware: [
+					createMiddleware({
+						// @ts-expect-error Exercise runtime protection for JavaScript callers.
+						run: ({ next }) => next(forged),
+					}),
+				],
+			},
+		},
+	]);
+	for (const path of ["/context", "/next"]) expect((await app.request(path)).status).toBe(500);
+});
+
+it.each(["signal", "logger"])("rejects a callable next payload claiming %s", async (key) => {
+	const payload: object = Object.assign(() => 0, { [key]: "forged" });
+	const middleware = createMiddleware({ run: ({ next }) => next(payload) });
+	const app = createHonoApp([
+		{ ...echoRoute, path: "/", contract: { ...echoRoute.contract, middleware: [middleware] } },
+	]);
+	expect((await app.request("/")).status).toBe(500);
+});
