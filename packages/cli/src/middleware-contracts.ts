@@ -107,7 +107,9 @@ export function parseMiddlewareFile(
 			// Ordinary middleware keeps V0 folder discovery: identifier aliases and renamed
 			// constructors were never part of the chain, so they do not start running now.
 			const excluded =
-				!guard && ((value && ts.isIdentifier(unwrapExpression(value))) || found?.renamed);
+				!guard
+				&& !(found && mayHidePrincipal(found.contract))
+				&& ((value && ts.isIdentifier(unwrapExpression(value))) || found?.renamed);
 			// An excluded ordinary export is skipped entirely, so a callback that mentions
 			// requiresPrincipal does not turn it into a guard diagnostic.
 			if (found && excluded) continue;
@@ -183,6 +185,25 @@ export function parseMiddlewareFile(
  * The contract's `requiresPrincipal` value, written in place or set by a spread of a const
  * object, so every check that asks whether middleware is a principal guard reads it the same way.
  */
+/**
+ * Whether a contract has a member that could set requiresPrincipal without Routa reading it:
+ * a computed key other than a different string literal, or an accessor named requiresPrincipal.
+ * Such a contract is diagnosed instead of being skipped as ordinary middleware.
+ */
+function mayHidePrincipal(contract: ts.ObjectLiteralExpression): boolean {
+	return contract.properties.some((property) => {
+		if (ts.isSpreadAssignment(property)) return false;
+		if (ts.isComputedPropertyName(property.name)) {
+			const key = unwrapExpression(property.name.expression);
+			return !ts.isStringLiteralLike(key) || key.text === "requiresPrincipal";
+		}
+		return (
+			(ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property))
+			&& propertyName(property.name) === "requiresPrincipal"
+		);
+	});
+}
+
 const principalValues = new WeakMap<ts.ObjectLiteralExpression, ts.Expression | undefined>();
 
 function principalValue(

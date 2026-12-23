@@ -1235,6 +1235,29 @@ it("types the authenticated principal's id and type as read-only", () => {
 	expect(instance).toBeTypeOf("function");
 });
 
+it("reports a policy's own validation error as a private server failure", async () => {
+	const reported: unknown[] = [];
+	for (const check of [
+		() => z.object({ tier: z.literal("gold") }).parse({ tier: "secret-tier" }),
+		async () => {
+			z.string().parse(42);
+			return true;
+		},
+	]) {
+		const guard = createAuthorizationMiddleware({ check: check as unknown as () => boolean });
+		const app = createHonoApp(
+			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+			{ authentication, onRequestError: (error) => void reported.push(error) },
+		);
+		const response = await app.request("/whoami", {
+			headers: { authorization: "Bearer valid-user" },
+		});
+		expect(response.status).toBe(500);
+		expect(await response.text()).not.toMatch(/secret-tier|tier|expected/);
+	}
+	expect(reported).toHaveLength(2);
+});
+
 it("keeps principal errors private when locking or rechecking the identity throws", async () => {
 	const secret = () =>
 		new z.ZodError([{ code: "custom", path: ["id"], message: "provider-secret", input: 1 }]);

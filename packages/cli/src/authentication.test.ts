@@ -3155,6 +3155,17 @@ describe("authorization prerequisites", () => {
 		).toBe(true);
 	});
 
+	it("diagnoses an alias of middleware with a computed principal key instead of skipping it", () => {
+		for (const key of ['["requiresPrincipal"]', "[flag]"]) {
+			expect(
+				diagnostics({
+					...files("requireAuth()"),
+					"src/routes/middleware.ts": `import {createMiddleware, requireAuth} from "@routa-ts/core"; declare const flag: string; export const login = requireAuth(); const guard = createMiddleware({ ${key}: true, run: ({ next }) => next() }); export const protect = guard;`,
+				}).length,
+			).toBeGreaterThan(0);
+		}
+	});
+
 	it("keeps renamed ordinary constructors in folder files out of the chain, as before", () => {
 		const result = validateProject(
 			project({
