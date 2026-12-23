@@ -48,6 +48,10 @@
 		"./testing": {
 			"types": "./dist/testing.d.ts",
 			"import": "./dist/testing.js"
+		},
+		"./node": {
+			"types": "./dist/node.d.ts",
+			"import": "./dist/node.js"
 		}
 	},
 	"files": [
@@ -64,5 +68,8 @@
 		"@routa-ts/contract-rules": "workspace:*",
 		"hono": "^4.13.23",
 		"zod": "^4.6.7"
+	},
+	"dependencies": {
+		"@hono/node-server": "2.1.11"
 	}
 }

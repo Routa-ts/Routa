@@ -156,6 +156,31 @@ cookies, so return the object when an outcome sets one. See
 
 ## Handler Context
 
+Every handler receives a request-scoped `ctx.signal`. Pass it to operations that
+support cancellation, such as `fetch(url, { signal: ctx.signal })`. This route waits on a
+timer that stands in for a slow query:
+
+```ts title="src/routes/report/route.ts"
+import { setTimeout as delay } from "node:timers/promises";
+import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/report")({
+	get: createRoute({
+		responses: { success: { status: 200, schema: z.object({ ready: z.boolean() }) } },
+		run: async ({ ctx, response }) => {
+			await delay(2000, undefined, { signal: ctx.signal });
+			return response.success({ ready: true });
+		},
+	}),
+});
+```
+
+When the [shutdown deadline](/docs/reference/configuration/#lifecycle) expires, Routa aborts
+the signal for pending requests. `routa start` then exits, so code after the abort may not
+run. With [`startServer`](/docs/reference/core/#startserver), your executable decides when to
+exit, and a handler that ignores the signal can keep running.
+
 Every handler receives `ctx.logger`, the request logger of the configured
 [`createLogger`](/docs/reference/core/#createlogger) logger, regardless of configuration. Its
 events carry the request's `requestId`, which Routa generates and sends as `x-request-id`, and

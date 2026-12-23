@@ -355,7 +355,7 @@ export default createRouteRoot("/users")({});
 
 		expect(result.code).toBe(0);
 		expect(result.stdout).toContain(
-			"Generated .routa/routes.gen.ts and .routa/testing.gen.ts for 1 route file(s).",
+			"Generated .routa/routes.gen.ts, .routa/app.gen.ts, and .routa/testing.gen.ts for 1 route file(s).",
 		);
 		const metadata = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
 		expect(metadata).toContain('"/users"');
@@ -667,6 +667,7 @@ export default createRouteRoot("/status")({
 
 		const dev = await run(["dev", "--print"], { cwd });
 		writeCompiledRuntimeFiles(cwd, [
+			".routa/app.gen.ts",
 			"src/routa.ts",
 			".routa/routes.gen.ts",
 			"src/routes/status/route.ts",
@@ -742,6 +743,7 @@ export default createRouteRoot("/status")({
 
 		const dev = await run(["dev", "--print"], { cwd });
 		writeCompiledRuntimeFiles(cwd, [
+			".routa/app.gen.ts",
 			"src/routa.ts",
 			".routa/routes.gen.ts",
 			"src/routes/status/route.ts",

@@ -98,7 +98,13 @@ export default createRouteRoot("/users")({
 			"src/routes/middleware.ts": `import { createMiddleware } from "@routa-ts/core";
 
 export const audit = createMiddleware({
-\trequires: ["requestId", "correlationId", "logger"],
+\trequires: ["requestId", "correlationId", "logger", "signal"],
+\trun: ({ctx,next})=>{
+\t\tconst signal: AbortSignal = ctx.signal;
+\t\t// @ts-expect-error A requirement does not grant write access.
+\t\tctx.signal = signal;
+\t\treturn next();
+\t},
 });
 `,
 			"src/routes/status/route.ts": `import { createRoute, createRouteRoot } from "@routa-ts/core";

@@ -684,3 +684,30 @@ it.each([
 	expectPassed(await run(["check"], { cwd }));
 	expect(readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8")).toContain(reference);
 });
+
+it("generates a reusable Node definition without initializing the project", async () => {
+	const cwd = project({
+		"src/services.ts": clockServices,
+		"src/routa.ts": productionConfig.replace("logger: false", "port: 0, logger: false"),
+		"src/routes/time/route.ts": timeRoute,
+	});
+	const events = resetEvents();
+	expectPassed(await run(["generate"], { cwd }));
+	const file = join(cwd, ".routa/app.gen.ts");
+	const source = readFileSync(file, "utf8");
+	rmSync(file);
+	expectPassed(await run(["check"], { cwd }));
+	expect(readFileSync(file, "utf8")).toBe(source);
+	const { app } = await import(pathToFileURL(file).href);
+	expect(events).toEqual([]);
+	const { startServer } = await import("@routa-ts/core/node");
+	const server = startServer(app);
+	try {
+		const { port } = await server.started;
+		const response = await fetch("http://127.0.0.1:" + port + "/time");
+		expect(await response.json()).toEqual({ now: "production" });
+	} finally {
+		await server.shutdown();
+	}
+	expect(events).toEqual(["production clock built", "production clock released"]);
+}, 30000);

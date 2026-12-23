@@ -26,7 +26,7 @@ export type TestApplication = {
 };
 
 /**
- * Builds a test application for a project through the same path as `routa start`, with each
+ * Builds an in-memory application from generated project modules, with each
  * replaced scope's factory swapped before construction. A replaced scope's original factory never
  * runs; omitted scopes keep theirs and receive the replacements' services. The generated
  * `createTestApp` in `.routa/testing.gen.ts` calls it with the project's modules.

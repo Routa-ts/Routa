@@ -6,7 +6,7 @@ import * as ts from "../typescript.js";
 
 /**
  * Reports middleware context Routa cannot accept: `ctx.services`, `ctx.requestId`,
- * `ctx.correlationId`, and `ctx.logger`, which it reserves, whether provided or passed to
+ * `ctx.correlationId`, `ctx.signal`, and `ctx.logger`, which it reserves, whether provided or passed to
  * `next()`, `provides` it cannot read from source, and a requirement interface it cannot read.
  *
  * @param routes - Route metadata whose middleware chains are checked, each contract once
@@ -83,22 +83,21 @@ function nextPayloadKeys(contract: ts.ObjectLiteralExpression): string[] {
 
 	const keys: string[] = [];
 	const visit = (node: ts.Node): void => {
-		if (node !== run && isFunctionNode(node) && rebinds(node, continuation)) {
+		if (node !== run && isVarScope(node) && rebinds(node, continuation)) {
 			return;
 		}
 
-		// A block that declares its own binding of the name calls that binding, not the continuation.
+		const name = "binding" in continuation ? continuation.binding : continuation.member;
+		if (loopOrCatchBinds(node, name)) return;
 		if (
-			ts.isBlock(node)
+			(ts.isBlock(node) || ts.isCaseBlock(node))
 			&& node.parent !== run
-			&& "binding" in continuation
-			&& blockDeclares(node, continuation.binding)
-		) {
+			&& blockDeclares(node, name)
+		)
 			return;
-		}
 
 		if (ts.isCallExpression(node) && callsContinuation(node.expression, continuation)) {
-			keys.push(...payloadKeys(run, payloadObject(run, node.arguments[0]), 0));
+			keys.push(...payloadKeys(payloadObject(node.arguments[0]), 0));
 		}
 
 		ts.forEachChild(node, visit);
@@ -108,9 +107,27 @@ function nextPayloadKeys(contract: ts.ObjectLiteralExpression): string[] {
 	return keys;
 }
 
+function loopOrCatchBinds(scope: ts.Node, name: string): boolean {
+	if (ts.isCatchClause(scope))
+		return !!scope.variableDeclaration && bindsName(scope.variableDeclaration.name, name);
+	return (
+		(ts.isForOfStatement(scope) || ts.isForInStatement(scope) || ts.isForStatement(scope))
+		&& !!scope.initializer
+		&& ts.isVariableDeclarationList(scope.initializer)
+		&& scope.initializer.declarations.some((declaration) => bindsName(declaration.name, name))
+	);
+}
+
+// All clauses in a switch share a lexical scope.
+function statementsIn(scope: ts.Block | ts.CaseBlock | ts.SourceFile) {
+	return ts.isCaseBlock(scope)
+		? scope.clauses.flatMap((clause) => [...clause.statements])
+		: scope.statements;
+}
+
 /** Whether a block's own statements declare `name`, as a variable, function, or class. */
-function blockDeclares(block: ts.Block, name: string): boolean {
-	return block.statements.some((statement) =>
+function blockDeclares(block: ts.Block | ts.CaseBlock, name: string): boolean {
+	return statementsIn(block).some((statement) =>
 		ts.isVariableStatement(statement)
 			? statement.declarationList.declarations.some((declaration) =>
 					bindsName(declaration.name, name),
@@ -121,18 +138,14 @@ function blockDeclares(block: ts.Block, name: string): boolean {
 }
 
 /** The keys an object payload names, including those of spreads `payloadObject` can read. */
-function payloadKeys(
-	run: RunFunction,
-	payload: ts.ObjectLiteralExpression | undefined,
-	depth: number,
-): string[] {
+function payloadKeys(payload: ts.ObjectLiteralExpression | undefined, depth: number): string[] {
 	if (!payload || depth > 8) {
 		return [];
 	}
 
 	return payload.properties.flatMap((property) => {
 		if (ts.isSpreadAssignment(property)) {
-			return payloadKeys(run, payloadObject(run, property.expression), depth + 1);
+			return payloadKeys(payloadObject(property.expression), depth + 1);
 		}
 
 		const name =
@@ -219,11 +232,24 @@ function isFunctionNode(node: ts.Node): node is FunctionNode {
 	);
 }
 
+/** A function, accessor or constructor: each has its own parameters and `var` scope. */
+type VarScope =
+	| FunctionNode
+	| ts.GetAccessorDeclaration
+	| ts.SetAccessorDeclaration
+	| ts.ConstructorDeclaration;
+
+function isVarScope(node: ts.Node): node is VarScope {
+	return (
+		isFunctionNode(node)
+		|| ts.isGetAccessorDeclaration(node)
+		|| ts.isSetAccessorDeclaration(node)
+		|| ts.isConstructorDeclaration(node)
+	);
+}
+
 /** Whether a nested function's own name or parameters shadow the continuation's name. */
-function rebinds(
-	fn: FunctionNode,
-	continuation: { binding: string } | { member: string },
-): boolean {
+function rebinds(fn: VarScope, continuation: { binding: string } | { member: string }): boolean {
 	const name = "binding" in continuation ? continuation.binding : continuation.member;
 	const bound = (binding: ts.BindingName): boolean =>
 		ts.isIdentifier(binding)
@@ -233,7 +259,8 @@ function rebinds(
 				);
 
 	return (
-		(!ts.isArrowFunction(fn)
+		(isFunctionNode(fn)
+			&& !ts.isArrowFunction(fn)
 			&& fn.name !== undefined
 			&& ts.isIdentifier(fn.name)
 			&& fn.name.text === name)
@@ -241,9 +268,8 @@ function rebinds(
 	);
 }
 
-/** The object a continuation call passes, written in the call or named by a `const` in `run`. */
+/** The object a continuation call passes, written in the call or named by a visible `const`. */
 function payloadObject(
-	run: RunFunction,
 	argument: ts.Expression | undefined,
 ): ts.ObjectLiteralExpression | undefined {
 	const written = objectLiteral(argument);
@@ -258,44 +284,39 @@ function payloadObject(
 		return;
 	}
 
-	// The `const` the call can see: the one declared in the nearest enclosing block within `run`,
+	// The `const` the call can see: the one declared in the nearest enclosing block or module,
 	// so a same-named `const` in another block never stands in for the payload.
 	for (let scope: ts.Node | undefined = payload.parent; scope; scope = scope.parent) {
-		// A function between the call and `run` that binds the name as a parameter shadows any
-		// outer `const`; what that parameter holds is not statically known.
+		// An enclosing function that binds the name as a parameter, or as a `var` anywhere in its
+		// body, shadows any outer `const`; what that binding holds is not statically known.
 		if (
-			scope !== run
-			&& (ts.isArrowFunction(scope)
-				|| ts.isFunctionExpression(scope)
-				|| ts.isFunctionDeclaration(scope)
-				|| ts.isMethodDeclaration(scope))
-			&& scope.parameters.some((parameter) => bindsName(parameter.name, payload.text))
+			isVarScope(scope)
+			&& (scope.parameters.some((parameter) => bindsName(parameter.name, payload.text))
+				|| hoistsVar(scope, payload.text))
 		) {
 			return;
 		}
 
-		// A loop or catch binding between the call and `run` also shadows an outer `const`.
+		if (loopOrCatchBinds(scope, payload.text)) return;
+
+		// A named function or class expression binds its own name inside itself.
 		if (
-			(ts.isForOfStatement(scope) || ts.isForInStatement(scope) || ts.isForStatement(scope))
-			&& scope.initializer
-			&& ts.isVariableDeclarationList(scope.initializer)
-			&& scope.initializer.declarations.some((declaration) =>
-				bindsName(declaration.name, payload.text),
-			)
+			(ts.isFunctionExpression(scope) || ts.isClassExpression(scope))
+			&& scope.name?.text === payload.text
 		) {
 			return;
 		}
 
-		if (
-			ts.isCatchClause(scope)
-			&& scope.variableDeclaration
-			&& bindsName(scope.variableDeclaration.name, payload.text)
-		) {
-			return;
-		}
+		if (ts.isBlock(scope) || ts.isSourceFile(scope) || ts.isCaseBlock(scope)) {
+			for (const statement of statementsIn(scope)) {
+				// A nearer function or class of that name shadows any outer `const`.
+				if (
+					(ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement))
+					&& statement.name?.text === payload.text
+				) {
+					return;
+				}
 
-		if (ts.isBlock(scope)) {
-			for (const statement of scope.statements) {
 				if (ts.isVariableStatement(statement)) {
 					const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
 
@@ -310,13 +331,23 @@ function payloadObject(
 				}
 			}
 		}
-
-		if (scope === run) {
-			return;
-		}
 	}
 
 	return;
+}
+
+/** Whether a `var` in a function, outside the scopes and classes nested in it, declares `name`. */
+function hoistsVar(fn: VarScope, name: string): boolean {
+	const visit = (node: ts.Node): boolean =>
+		!isVarScope(node)
+		&& !ts.isClassDeclaration(node)
+		&& !ts.isClassExpression(node)
+		&& ((ts.isVariableDeclarationList(node)
+			&& (node.flags & ts.NodeFlags.BlockScoped) === 0
+			&& node.declarations.some((declaration) => bindsName(declaration.name, name)))
+			|| ts.forEachChild(node, visit) === true);
+
+	return fn.body !== undefined && visit(fn.body);
 }
 
 /** Whether a parameter's binding, destructured or not, declares `name`. */
