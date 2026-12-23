@@ -1753,6 +1753,19 @@ describe("custom authorization denials", () => {
 		expect(calls).toEqual(["user_1"]);
 	});
 
+	it("keeps a denial callback's own validation error private", async () => {
+		const guard = createAuthorizationMiddleware({
+			denial: {
+				rejects: hidden.rejects,
+				result: () => z.object({ tier: z.literal("gold") }).parse({ tier: "secret-tier" }) as never,
+			},
+			check: () => false,
+		});
+		const response = await withGuard(requireAuth(), guard).request("/whoami", signedIn);
+		expect(response.status).toBe(500);
+		expect(await response.text()).not.toMatch(/secret-tier|tier/);
+	});
+
 	it("fails safely when a denial callback returns an undeclared result or throws", async () => {
 		for (const result of [
 			() => ({ type: "other", data: { message: "Not found" } }),
