@@ -183,6 +183,8 @@ export function parseMiddlewareFile(
  * The contract's `requiresPrincipal` value, written in place or set by a spread of a const
  * object, so every check that asks whether middleware is a principal guard reads it the same way.
  */
+const principalValues = new WeakMap<ts.ObjectLiteralExpression, ts.Expression | undefined>();
+
 function principalValue(
 	cwd: string,
 	file: string,
@@ -190,6 +192,8 @@ function principalValue(
 	parser: ts.SourceFileParser,
 	path = new Set<ts.Node>(),
 ): ts.Expression | undefined {
+	// Completed objects are cached, so repeated spreads of one object are read once.
+	if (principalValues.has(contract)) return principalValues.get(contract);
 	// Entries apply in source order, as at runtime: the last one that sets the flag wins.
 	let value: ts.Expression | undefined;
 	for (const property of contract.properties) {
@@ -211,6 +215,7 @@ function principalValue(
 		)
 			value = property.name as ts.Identifier;
 	}
+	principalValues.set(contract, value);
 	return value;
 }
 
@@ -346,11 +351,14 @@ export function parseRouteFileMiddleware(
 	// "unknown": a spread Routa cannot read may set the list; "unreadable": it may replace a
 	// known list, so the effective chain cannot be read.
 	type Effective = MiddlewareList | "unknown" | "unreadable" | undefined;
+	const summaries = new Map<ts.ObjectLiteralExpression, Effective>();
 	const effectiveList = (
 		object: ts.ObjectLiteralExpression,
 		from: string,
 		path: Set<ts.Node>,
 	): Effective => {
+		// Completed objects are cached, so repeated spreads of one object are read once.
+		if (summaries.has(object)) return summaries.get(object);
 		let effective: Effective;
 		const after = (contributed: Effective): Effective => {
 			if (contributed === undefined) return effective;
@@ -377,7 +385,12 @@ export function parseRouteFileMiddleware(
 			let named = propertyName(property.name);
 			if (named === undefined && ts.isComputedPropertyName(property.name)) {
 				const key = resolveConstant(cwd, from, property.name.expression, parser)?.expression;
-				named = key && ts.isStringLiteralLike(key) ? key.text : undefined;
+				if (!key || !ts.isStringLiteralLike(key)) {
+					// A key Routa cannot read may be middleware.
+					effective = after("unknown");
+					continue;
+				}
+				named = key.text;
 			}
 			if (named !== "middleware") continue;
 			let value: ts.Expression | undefined;
@@ -393,6 +406,7 @@ export function parseRouteFileMiddleware(
 					? { list: found.expression, from: found.file }
 					: { list: value, from };
 		}
+		summaries.set(object, effective);
 		return effective;
 	};
 	const middlewareLists = (object: ts.ObjectLiteralExpression): MiddlewareList[] => {
@@ -537,20 +551,22 @@ function middlewareMetadata(
 				: "Write requiresPrincipal: true or omit it.",
 		);
 	}
-	// A guard's contract facts must be plain properties: Routa reads neither computed keys nor
-	// accessors, and treating them as absent would misdescribe the guard.
+	// A guard's contract facts must be plain properties. Routa reads none of computed keys,
+	// accessors or spreads as contract fields, and treating them as absent would misdescribe the
+	// guard, such as its requires. A spread that sets requiresPrincipal is still detected here.
 	if (
 		(principal || declaration.authorization)
 		&& contract.properties.some(
 			(p) =>
 				ts.isGetAccessorDeclaration(p)
 				|| ts.isSetAccessorDeclaration(p)
-				|| (!ts.isSpreadAssignment(p) && ts.isComputedPropertyName(p.name)),
+				|| ts.isSpreadAssignment(p)
+				|| ts.isComputedPropertyName(p.name),
 		)
 	)
 		report(
 			declaration.authorization ? "ROUTA_AUTHORIZATION_UNRESOLVED" : "ROUTA_MIDDLEWARE_UNRESOLVED",
-			`Cannot read every contract field of principal guard ${name}: it uses a computed key or an accessor.`,
+			`Cannot read every contract field of principal guard ${name}: it uses a computed key, an accessor or a spread.`,
 			"Write each field, such as action, requires and denial, as a plain property.",
 		);
 	const requiresValue = propertyValue(contract, "requires");

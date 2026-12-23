@@ -383,6 +383,11 @@ configured. Without authentication configured, that startup check does not run, 
 is left out of the chain. Ordinary middleware exports, including `export let` and aliases such as
 `export const legacy = audit`, are read as before.
 
+Routa also reports this code for a `requiresPrincipal: true` middleware whose contract uses a
+computed key, an accessor or a spread, and for a route or method whose `middleware` member it
+cannot read, such as a getter or a spread or computed key that could replace a list it already
+read.
+
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`
 
 A middleware `provides` is something `routa check` cannot read, such as a function call, a
@@ -435,7 +440,7 @@ plain or string-literal key.
 Routa cannot read a `createAuthorizationMiddleware` declaration. In a folder middleware file
 this covers options that are not an object literal, a guard built by a factory, and one
 exported through `let` or `export default`; in a route file those cases report
-`ROUTA_MIDDLEWARE_UNRESOLVED`. A field written with a computed key or an accessor reports
+`ROUTA_MIDDLEWARE_UNRESOLVED`. A field written with a computed key, an accessor or a spread reports
 `ROUTA_AUTHORIZATION_UNRESOLVED` in both.
 
 **Fix:** pass an object literal directly to `createAuthorizationMiddleware` and export the

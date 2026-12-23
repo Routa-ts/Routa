@@ -3015,24 +3015,19 @@ describe("authorization prerequisites", () => {
 		});
 	});
 
-	it("reads requiresPrincipal set through a spread of a const object", () => {
+	it("refuses a principal guard whose contract uses a spread", () => {
 		const spread =
 			"createMiddleware({ ...flags, rejects: denied.rejects, run: () => denied.result })";
 		const source = (chain: string) =>
 			routeWith(chain, imports).split("\n").slice(0, 2).join("\n")
-			+ "\nconst flags = { requiresPrincipal: true } as const;\n"
+			+ '\nconst flags = { requiresPrincipal: true, requires: ["order"] } as const;\n'
 			+ routeWith(chain, imports).split("\n").slice(2).join("\n");
-		expect(
-			diagnostics({ ...files(""), "src/routes/projects/route.ts": source(spread) }).map(
+		const codes = (chain: string) =>
+			diagnostics({ ...files(""), "src/routes/projects/route.ts": source(chain) }).map(
 				(d) => d.code,
-			),
-		).toContain("ROUTA_PRINCIPAL_REQUIRED");
-		const result = validateProject(
-			project({ ...files(""), "src/routes/projects/route.ts": source(`requireAuth(), ${spread}`) }),
-			{ write: false },
-		);
-		expect(result.diagnostics).toEqual([]);
-		expect(result.routes[0]?.methodMiddleware.get?.[1]?.requiresPrincipal).toBe(true);
+			);
+		expect(codes(spread)).toContain("ROUTA_PRINCIPAL_REQUIRED");
+		expect(codes(`requireAuth(), ${spread}`)).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
 	});
 
 	it("uses the effective middleware member, as the runtime does", () => {
@@ -3077,15 +3072,13 @@ describe("authorization prerequisites", () => {
 	it("treats a const alias of a spread-flag guard as a guard, and skips ordinary aliases entirely", () => {
 		const strict =
 			'import {createMiddleware, authorizationDenied, requireAuth} from "@routa-ts/core"; export const login = requireAuth(); const flags = { requiresPrincipal: true } as const; const guard = createMiddleware({ ...flags, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result });';
-		const alias = validateProject(
-			project({
+		// The alias is recognized as a guard, then refused because its contract uses a spread.
+		expect(
+			diagnostics({
 				...files("requireAuth()"),
 				"src/routes/middleware.ts": `${strict} export const protect = guard;`,
-			}),
-			{ write: false },
-		);
-		expect(alias.diagnostics).toEqual([]);
-		expect(alias.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toContain("protect");
+			}).map((d) => d.code),
+		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
 		expect(
 			diagnostics({
 				...files("requireAuth()"),
@@ -3099,16 +3092,13 @@ describe("authorization prerequisites", () => {
 					'import {createMiddleware} from "@routa-ts/core"; export const audit = createMiddleware({ run: ({ next }) => { void { requiresPrincipal: true }; return next(); } }); export const legacy = audit;',
 			}),
 		).toEqual([]);
-		const nested = validateProject(
-			project({
+		expect(
+			diagnostics({
 				...files("requireAuth()"),
 				"src/routes/middleware.ts":
-					'import {createMiddleware, authorizationDenied, requireAuth} from "@routa-ts/core"; export const login = requireAuth(); const flags = { requiresPrincipal: true } as const; const inherited = { ...flags }; const guard = createMiddleware({ ...inherited, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result }); export const protect = guard;',
-			}),
-			{ write: false },
-		);
-		expect(nested.diagnostics).toEqual([]);
-		expect(nested.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toContain("protect");
+					'import {createMiddleware, authorizationDenied, requireAuth} from "@routa-ts/core"; export const login = requireAuth(); const flags = { requiresPrincipal: true, requires: ["order"] } as const; const inherited = { ...flags }; const guard = createMiddleware({ ...inherited, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result }); export const protect = guard;',
+			}).map((d) => d.code),
+		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
 	});
 
 	it("follows spreads the way the runtime applies them", () => {
@@ -3125,6 +3115,18 @@ describe("authorization prerequisites", () => {
 				project({ ...files(""), "src/routes/projects/route.ts": route(member, extra) }),
 				{ write: false },
 			);
+		const deep = Array.from({ length: 24 }, (_, i) =>
+			i === 0 ? "const a0 = {};" : `const a${i} = { ...a${i - 1}, ...a${i - 1} };`,
+		).join("\n");
+		const started = performance.now();
+		expect(check("...a23, middleware: [requireAuth()]", deep).diagnostics).toEqual([]);
+		expect(performance.now() - started).toBeLessThan(2000);
+		expect(
+			check(
+				"middleware: [requireAuth()], ...hidden",
+				"declare const key: string; const hidden = { [key]: [] };",
+			).diagnostics.map((d) => d.code),
+		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
 		const defaults = "const defaults = { middleware: [requireAuth()] };";
 		const repeated = check("...defaults, ...defaults", defaults);
 		expect(repeated.diagnostics).toEqual([]);
