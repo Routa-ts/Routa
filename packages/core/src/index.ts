@@ -1243,7 +1243,7 @@ export function createAuthorizationMiddleware<
 	) => MaybePromise<boolean>;
 }): MiddlewareContract<TRequires, {}, typeof authorizationDenied.rejects, TInput, undefined, true> {
 	const { action, check, ...requirements } = options;
-	return {
+	return createMiddleware({
 		...requirements,
 		requiresPrincipal: true,
 		...(action !== undefined && { openapi: { permissions: [action] } }),
@@ -1254,5 +1254,5 @@ export function createAuthorizationMiddleware<
 				throw new TypeError("Authorization policy must return a boolean");
 			return allowed ? next() : authorizationDenied.result;
 		},
-	};
+	});
 }
