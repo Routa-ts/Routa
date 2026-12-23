@@ -1003,7 +1003,7 @@ export const mayExport = createAuthorizationMiddleware({
 ```
 
 Called with only a type argument, `createAuthorizationMiddleware<Requirements>()` returns an
-`AuthorizationHelper`. The helper takes the same options, typed as `AuthorizationOptions`, plus
+[`AuthorizationHelper`](#authorizationhelper). The helper takes the same options, typed as [`AuthorizationOptions`](#authorizationoptions), plus
 `requiresServices`, which must list each of the interface's names exactly once. The policy and a
 denial's result function then see `Requirements` as `ctx.services`. The rules match
 [`createMiddleware<Requirements>()`](#createmiddleware), and the direct form rejects
@@ -1130,6 +1130,59 @@ export const mayRead = createAuthorizationMiddleware({
 ```
 
 See [Choose a Custom Denial](/docs/concepts/middleware/#choose-a-custom-denial).
+
+## `AuthorizationOptions`
+
+```ts
+type AuthorizationOptions<TRequires, TInput, TRejects, TServices = undefined> = {
+	action?: string
+	requires?: TRequires
+	input?: TInput
+	denial?: AuthorizationDenial<TRejects, { input; ctx }>
+	check: (args: { input; ctx }) => boolean | Promise<boolean>
+}
+```
+
+The options [`createAuthorizationMiddleware`](#createauthorizationmiddleware) takes, described
+there. `TServices` types `ctx.services` in `check` and in a denial's result function; the direct
+form leaves it `undefined`. Use the type to accept a policy's options in your own code:
+
+```ts
+import type { authorizationDenied, AuthorizationOptions } from "@routa-ts/core";
+
+type DefaultDenialOptions = AuthorizationOptions<
+	readonly [],
+	undefined,
+	typeof authorizationDenied.rejects
+>;
+
+export const usersOnly: DefaultDenialOptions["check"] = ({ ctx }) =>
+	ctx.auth.principal.type === "user";
+```
+
+## `AuthorizationHelper`
+
+```ts
+type AuthorizationHelper<TServices extends object> = <TRequires, TInput, TRejects, TNames>(
+	options: AuthorizationOptions<TRequires, TInput, TRejects, TServices> & {
+		readonly requiresServices: TNames
+	},
+) => MiddlewareContract<TRequires, {}, TRejects, TInput, TServices, true>
+```
+
+What [`createAuthorizationMiddleware<Requirements>()`](#createauthorizationmiddleware) returns.
+`requiresServices` lists each name of `TServices` exactly once.
+
+```ts title="src/authorization.ts"
+import { type AuthorizationHelper, createAuthorizationMiddleware } from "@routa-ts/core";
+
+export interface OrderAccess {
+	orderAccess: { mayRead(actorId: string): Promise<boolean> };
+}
+
+export const defineOrderAuthorization: AuthorizationHelper<OrderAccess> =
+	createAuthorizationMiddleware<OrderAccess>();
+```
 
 ## `AuthContext`
 

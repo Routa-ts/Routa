@@ -641,9 +641,11 @@ function helperContract(
 
 	if (
 		!ts.isCallExpression(node)
+		// Only guards resolve through a renamed import. V0 matches the other factories by name, and
+		// recognizing more of them would start running folder middleware it leaves out.
 		|| (factory === "createAuthorizationMiddleware"
 			? !coreCall(node, factory)
-			: callName(node) !== factory && !coreCall(node, factory))
+			: callName(node) !== factory)
 		|| node.arguments.length > 0
 		|| node.typeArguments?.length !== 1
 	) {

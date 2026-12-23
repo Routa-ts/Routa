@@ -2196,10 +2196,36 @@ export default createRouteRoot("/orders/:id")({
 			return { orderAccess: { mayRead: async () => true, audit() {} } };
 		});
 		const replaced = await fake.request("/orders/8", { headers: { authorization: "Bearer t" } });
+		expect(replaced.status).toBe(200);
 		expect(await replaced.json()).toEqual({ id: "8" });
 		await fake.dispose();
 		expect(released).toEqual(["fake"]);
 	}, 30_000);
+
+	it("keeps ordinary middleware from a renamed typed helper out of the folder chain, as before", () => {
+		const result = validateProject(
+			project(
+				authzFiles({
+					"src/routes/middleware.ts": `import { createMiddleware as define, requireAuth } from "@routa-ts/core";
+
+export interface ClockRequirements {
+\tclock: { now(): string };
+}
+
+const helper = define<ClockRequirements>();
+
+export const signedIn = requireAuth();
+export const legacy = helper({ requiresServices: ["clock"], run: ({ next }) => next() });
+`,
+				}),
+			),
+			{ write: false },
+		);
+		expect(result.diagnostics).toEqual([]);
+		expect(
+			result.routes.flatMap((route) => (route.methodMiddleware.get ?? []).map((m) => m.name)),
+		).not.toContain("legacy");
+	});
 
 	it("reads the curried helper imported under the name createMiddleware", () => {
 		const aliased = authzFiles({
