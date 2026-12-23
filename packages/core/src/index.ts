@@ -1315,28 +1315,24 @@ export function createAuthorizationMiddleware<
 	TRequires extends readonly RegisteredCtxKey[],
 	TInput extends RouteInput | undefined,
 	TRejects extends MiddlewareRejectsSpec,
+	TNames extends readonly (keyof TServices & string)[],
 >(options?: AuthorizationOptions<TRequires, TInput, TRejects>): unknown {
 	if (options)
 		return createMiddleware<TRequires, {}, TRejects, TInput, true>(authorizationContract(options));
 
 	const define = createMiddleware<TServices>();
-	return function <
-		const TRequires extends readonly RegisteredCtxKey[],
-		const TInput extends RouteInput | undefined,
-		const TRejects extends MiddlewareRejectsSpec,
-		const TNames extends readonly (keyof TServices & string)[],
-	>(
+	return (
 		guard: AuthorizationOptions<TRequires, TInput, TRejects, TServices> & {
 			readonly requiresServices: RequiredServiceNames<TServices, TNames> & ServiceNames<TServices>;
 		},
-	) {
-		return define<TRequires, {}, TRejects, TInput, TNames, true>({
+	) =>
+		define<TRequires, {}, TRejects, TInput, TNames, true>({
 			...authorizationContract(guard),
 			requiresServices: guard.requiresServices,
 		});
-	};
 }
 
+/** Translate a policy decision into the run and rejects of an ordinary middleware contract. */
 function authorizationContract<
 	TRequires extends readonly RegisteredCtxKey[],
 	TInput extends RouteInput | undefined,
