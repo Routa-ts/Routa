@@ -5,10 +5,11 @@ import type {
 	reservedResponseHeaders,
 } from "@routa-ts/contract-rules";
 import { z } from "zod";
-import type {
-	AuthenticatedAuthContext,
-	AuthenticationChecks,
-	AuthenticationConfig,
+import {
+	type AuthenticatedAuthContext,
+	type AuthenticationChecks,
+	type AuthenticationConfig,
+	bodylessOutcome,
 } from "./authentication.js";
 import type { ReservedContextChecks, ReservedContextKeys } from "./context-checks.js";
 import type { RoutaLogger } from "./logger.js";
@@ -1064,24 +1065,16 @@ type FactoryCtxByScope<
 	TPath extends string,
 > = TPath extends keyof TFactoryCtxByPath ? TFactoryCtxByPath[TPath] : {};
 
+// Keep the registered maps in the emitted declarations so consumer augmentation selects the path.
 /**
  * Creates a route definition factory for a specific path.
  *
  * @param _path - The route path used to select the matching context type
  * @returns A function that accepts a route configuration for the selected path
  */
-export function createRouteRoot<const TPath extends keyof RegisteredRouteCtxByPath>(_path: TPath) {
-	return function routeRoot<
-		const TConfig extends RouteRootConfigForCtx<
-			RegisteredRouteCtxByPath[TPath],
-			FactoryCtxByScope<RegisteredFactoryCtxByPath, TPath>
-		>
-			& NoExtraRouteKeys<TConfig>
-			& MethodRules<TConfig>,
-	>(config: TConfig): TConfig {
-		return config;
-	};
-}
+export const createRouteRoot: ReturnType<
+	typeof createRouteRootFactory<RegisteredRouteCtxByPath, RegisteredFactoryCtxByPath>
+> = createRouteRootFactory<RegisteredRouteCtxByPath, RegisteredFactoryCtxByPath>();
 
 /**
  * Fixes the requirement interface for middleware that needs injected services. Name the result
@@ -1222,15 +1215,16 @@ export const authorizationDenied = Object.freeze({
 	} as const),
 });
 
+const { data: _body, ...bodylessResult } = authorizationDenied.result;
+
 /** The bodyless form of `authorizationDenied`, for guards an explicit HEAD operation reaches. */
 export const authorizationDeniedHead = Object.freeze({
 	rejects: Object.freeze({
-		authorizationDenied: Object.freeze({
-			status: 403,
-			headers: fixedObject({ "cache-control": z.literal("no-store") }),
-		} as const),
+		authorizationDenied: Object.freeze(
+			bodylessOutcome(authorizationDenied.rejects.authorizationDenied),
+		),
 	}),
-	result: Object.freeze({ type: "authorizationDenied", headers: noStore } as const),
+	result: Object.freeze(bodylessResult),
 });
 
 /** Only the default map can omit denial. A bodyless 403 also fits its status and headers. */

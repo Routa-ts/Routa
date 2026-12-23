@@ -1540,10 +1540,10 @@ function principalIdentity(value: unknown): Principal | undefined {
 }
 
 /**
- * An authentication outcome as an explicit HEAD operation declares it: the same status,
- * description, and challenge header, without a body schema, because HEAD responses have no body.
+ * An explicit HEAD response keeps the outcome’s status, headers and description
+ * and omits its body schema.
  */
-function bodylessOutcome<TOutcome extends { readonly schema?: unknown }>(
+export function bodylessOutcome<TOutcome extends { readonly schema?: unknown }>(
 	outcome: TOutcome,
 ): Omit<TOutcome, "schema"> {
 	const { schema: _schema, ...rest } = outcome;
