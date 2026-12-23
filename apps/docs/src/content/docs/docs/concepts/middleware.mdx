@@ -426,15 +426,12 @@ custom credentials, calls one authenticator, and enforces
 [Authentication](/docs/concepts/authentication/). Your application still owns
 credential verification, authorization rules, policy correctness, and secrets.
 
-The principal is your application's object. After authentication, Routa redefines its
-`id` and `type` as read-only on the object your principal schema produces, so later
-middleware cannot change who a policy sees. With `z.any()`, `z.custom()` or
-`z.instanceof()` that is the object your authenticator returned. Assigning to either field
-then throws a `TypeError`, and Routa fails the request with a server error if they no
-longer match before a policy runs. Routa cannot redefine `id` or `type` on a frozen
-principal, when the field is a non-configurable accessor, or when a sealed or non-extensible
-principal inherits it; for those it only compares the two before each policy, so a change
-made while an async policy runs reaches it.
+For a principal that is a plain object, which `z.object()` produces, Routa gives each request
+its own copy with read-only `id` and `type`. Later middleware cannot change who a policy sees,
+and assigning to either field throws a `TypeError`. A class instance is passed through as your
+schema returned it, because Routa never writes to an object your application may reuse for
+another caller. Routa compares its `id` and `type` before each policy and fails the request with
+a server error if they changed, but a change made while an async policy runs still reaches it.
 Routa does not freeze the principal's other fields, so earlier middleware you write can
 still change values such as roles. The default denials are frozen, but their Zod schemas keep their
 methods; replacing one breaks every denial with a server error when response validation

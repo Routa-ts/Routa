@@ -1258,6 +1258,62 @@ it("reports a policy's own validation error as a private server failure", async 
 	expect(reported).toHaveLength(2);
 });
 
+it("never writes to a principal object the application may reuse for the next caller", async () => {
+	class Session {
+		current = "";
+		readonly type = "user";
+		get id() {
+			return this.current;
+		}
+	}
+	const session = new Session();
+	const written = { id: "", type: "user" };
+	const reflected = { id: "", type: "user" };
+	const reuse: Array<(token: string) => { id: string; type: string }> = [
+		(token) => {
+			session.current = token;
+			return session;
+		},
+		(token) => {
+			written.id = token;
+			return written;
+		},
+		(token) => {
+			Reflect.set(reflected, "id", token);
+			return reflected;
+		},
+	];
+	for (const next of reuse) {
+		const seen: string[] = [];
+		const policy = createAuthorizationMiddleware({
+			check: ({ ctx }) => {
+				seen.push(ctx.auth.principal.id);
+				return true;
+			},
+		});
+		const app = createHonoApp(
+			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), policy] } }],
+			{
+				authentication: {
+					principal: z.any(),
+					schemes: {
+						userToken: bearer({
+							authenticate: (token) => ({ type: "authenticated", principal: next(token) }),
+						}),
+					},
+				},
+			},
+		);
+		for (const token of ["alice", "bob"]) {
+			const response = await app.request("/whoami", {
+				headers: { authorization: `Bearer ${token}` },
+			});
+			expect(response.status).toBe(200);
+		}
+		expect(seen).toEqual(["alice", "bob"]);
+	}
+});
+
 it("keeps principal errors private when locking or rechecking the identity throws", async () => {
 	const secret = () =>
 		new z.ZodError([{ code: "custom", path: ["id"], message: "provider-secret", input: 1 }]);
@@ -1266,24 +1322,22 @@ it("keeps principal errors private when locking or rechecking the identity throw
 			new Proxy(
 				{ type: "user", id: "user_1" },
 				{
-					defineProperty: () => {
+					ownKeys: () => {
 						throw secret();
 					},
 				},
 			),
 	);
 	let reads = 0;
-	const flaky = z.any().transform(() => {
-		const principal = { type: "user" } as { type: string; id: string };
-		Object.defineProperty(principal, "id", {
-			get: () => {
-				reads += 1;
-				if (reads > 1) throw secret();
-				return "user_1";
-			},
-		});
-		return principal;
-	});
+	class Flaky {
+		readonly type = "user";
+		get id(): string {
+			reads += 1;
+			if (reads > 1) throw secret();
+			return "user_1";
+		}
+	}
+	const flaky = z.any().transform(() => new Flaky());
 	const guard = createAuthorizationMiddleware({ check: () => true });
 	for (const principal of [proxied, flaky]) {
 		const app = createHonoApp(

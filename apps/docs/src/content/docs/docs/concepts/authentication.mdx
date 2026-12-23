@@ -170,14 +170,12 @@ export default createRouteRoot("/whoami")({
 like any discriminated union. Without `authentication` in `src/routa.ts`, `ctx.auth` does not
 exist and reading it is a type error.
 
-Routa makes the principal's `id` and `type` read-only after authentication, so later
-middleware and policies see who authenticated. A direct assignment to either is a type error,
-except for a class principal with private members, which keeps its declared type. At runtime
-an assignment throws a `TypeError`, unless Routa cannot redefine the field: on a frozen
-principal it stays unchanged, but a non-configurable accessor with a setter can still change
-it. For those principals Routa only compares `id` and `type` before each policy; see the
-[middleware limits](/docs/concepts/middleware/#limits). Normalize them in the principal schema instead, such as
-`id: z.string().trim()`. The principal's other fields stay yours.
+Each request gets its own copy of a plain-object principal, with `id` and `type` read-only, so
+later middleware and policies see who authenticated. A direct assignment to either is a type
+error and throws a `TypeError`. Normalize them in the principal schema instead, such as
+`id: z.string().trim()`. A class instance, such as one from `z.instanceof()`, is passed through
+unchanged and Routa only compares its `id` and `type` before each policy; see the
+[middleware limits](/docs/concepts/middleware/#limits). The principal's other fields stay yours.
 
 ### `requireAuth` and Narrowing
 

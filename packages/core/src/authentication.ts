@@ -1485,35 +1485,48 @@ async function authenticate(
 		);
 	}
 
+	let own: unknown;
+
 	try {
-		lockIdentity(parsed.data as object, principal);
+		own = requestPrincipal(parsed.data as object, principal);
 	} catch (error) {
 		// A proxy trap on the principal threw; its error may carry application or provider detail.
 		throw new AuthenticatorError(scheme.name, error, "result");
 	}
 
 	return {
-		auth: Object.freeze({ status: "authenticated", scheme: scheme.name, principal: parsed.data }),
+		auth: Object.freeze({
+			status: "authenticated",
+			scheme: scheme.name,
+			principal: own,
+		}) as AuthContext,
 		identity: principal,
 	};
 }
 
 /**
- * Makes the principal's `id` and `type` read-only, as `Principal` types them, so later
- * middleware cannot change who a policy sees. The rest of the object stays the application's.
- * Request execution still compares both before each principal-requiring middleware, which
- * covers a principal whose fields cannot be redefined.
+ * The principal this request exposes: a copy of a plain object whose `id` and `type` are
+ * read-only, as `Principal` types them, so later middleware cannot change who a policy sees.
+ *
+ * The object the schema produced is never written to. It can belong to the application, which may
+ * reuse it for the next caller, and a permanent lock on it would hand that caller this identity.
+ * A class instance cannot be copied faithfully, so it is exposed as is; request execution
+ * compares its identity before each principal-requiring middleware.
  */
-function lockIdentity(value: object, identity: Principal): void {
+function requestPrincipal(value: object, identity: Principal): object {
+	const prototype: unknown = Object.getPrototypeOf(value);
+	if (prototype !== null && prototype !== Object.prototype) return value;
+
+	const fields = Object.getOwnPropertyDescriptors(value) as PropertyDescriptorMap;
 	for (const key of ["id", "type"] as const) {
-		const enumerable = Object.getOwnPropertyDescriptor(value, key)?.enumerable ?? true;
-		Reflect.defineProperty(value, key, {
+		fields[key] = {
 			value: identity[key],
-			enumerable,
+			enumerable: fields[key]?.enumerable ?? true,
 			writable: false,
 			configurable: false,
-		});
+		};
 	}
+	return Object.create(prototype, fields) as object;
 }
 
 /** Capture the validated identity separately from the application-owned principal object. */

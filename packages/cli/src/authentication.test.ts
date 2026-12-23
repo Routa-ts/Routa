@@ -3166,6 +3166,40 @@ describe("authorization prerequisites", () => {
 		}
 	});
 
+	it("diagnoses principal keys hidden in a spread or a default export", () => {
+		const start =
+			'import {createMiddleware, requireAuth} from "@routa-ts/core"; export const login = requireAuth();';
+		const run = "run: ({ next }) => next()";
+		for (const [source, code] of [
+			[
+				`const flags = { ["requiresPrincipal"]: true } as const; const guard = createMiddleware({ ...flags, ${run} }); export const protect = guard;`,
+				"ROUTA_PRINCIPAL_UNRESOLVED",
+			],
+			[
+				`const flags = { get requiresPrincipal() { return true as const; } }; const outer = { ...flags }; const guard = createMiddleware({ ...outer, ${run} }); export const protect = guard;`,
+				"ROUTA_PRINCIPAL_UNRESOLVED",
+			],
+			[
+				`export default createMiddleware({ ["requiresPrincipal"]: true, ${run} });`,
+				"ROUTA_MIDDLEWARE_UNRESOLVED",
+			],
+		]) {
+			expect(
+				diagnostics({
+					...files("requireAuth()"),
+					"src/routes/middleware.ts": `${start} ${source}`,
+				}).map((d) => d.code),
+			).toContain(code);
+		}
+		// Ordinary middleware that spreads readable options is still an ignored alias.
+		expect(
+			diagnostics({
+				...files("requireAuth()"),
+				"src/routes/middleware.ts": `${start} const options = { requires: [] as const }; const audit = createMiddleware({ ...options, ${run} }); export const legacy = audit;`,
+			}),
+		).toEqual([]);
+	});
+
 	it("keeps renamed ordinary constructors in folder files out of the chain, as before", () => {
 		const result = validateProject(
 			project({

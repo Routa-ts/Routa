@@ -70,7 +70,9 @@ export function parseMiddlewareFile(
 		const plain = notMiddleware(cwd, file, statement.expression, parser);
 		if (
 			declaration?.authorization
-			|| (declaration && principalValue(cwd, target.file, declaration.contract, parser))
+			|| (declaration
+				&& (principalValue(cwd, target.file, declaration.contract, parser)
+					|| mayHidePrincipal(cwd, target.file, declaration.contract, parser)))
 			|| (!plain
 				&& (referencesGuard(cwd, file, shape, parser, "requiresPrincipal")
 					|| referencesGuard(cwd, file, shape, parser, "createAuthorizationMiddleware")))
@@ -108,7 +110,7 @@ export function parseMiddlewareFile(
 			// constructors were never part of the chain, so they do not start running now.
 			const excluded =
 				!guard
-				&& !(found && mayHidePrincipal(found.contract))
+				&& !(found && mayHidePrincipal(cwd, resolved.file, found.contract, parser))
 				&& ((value && ts.isIdentifier(unwrapExpression(value))) || found?.renamed);
 			// An excluded ordinary export is skipped entirely, so a callback that mentions
 			// requiresPrincipal does not turn it into a guard diagnostic.
@@ -186,13 +188,26 @@ export function parseMiddlewareFile(
  * object, so every check that asks whether middleware is a principal guard reads it the same way.
  */
 /**
- * Whether a contract has a member that could set requiresPrincipal without Routa reading it:
- * a computed key other than a different string literal, or an accessor named requiresPrincipal.
- * Such a contract is diagnosed instead of being skipped as ordinary middleware.
+ * Whether a contract, or a const object it spreads, has a member that could set
+ * requiresPrincipal without Routa reading it: a computed key other than a different string
+ * literal, or an accessor named requiresPrincipal. Such a contract is diagnosed instead of being
+ * skipped as ordinary middleware.
  */
-function mayHidePrincipal(contract: ts.ObjectLiteralExpression): boolean {
+function mayHidePrincipal(
+	cwd: string,
+	file: string,
+	contract: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+	seen = new Set<ts.Node>(),
+): boolean {
+	if (seen.has(contract)) return false;
+	seen.add(contract);
 	return contract.properties.some((property) => {
-		if (ts.isSpreadAssignment(property)) return false;
+		if (ts.isSpreadAssignment(property)) {
+			const spread = resolveConstant(cwd, file, property.expression, parser);
+			const inner = spread && objectLiteral(spread.expression);
+			return inner ? mayHidePrincipal(cwd, spread.file, inner, parser, seen) : false;
+		}
 		if (ts.isComputedPropertyName(property.name)) {
 			const key = unwrapExpression(property.name.expression);
 			return !ts.isStringLiteralLike(key) || key.text === "requiresPrincipal";
@@ -548,14 +563,9 @@ function middlewareMetadata(
 	const diagnostics: Diagnostic[] = [...requirement.diagnostics];
 	const report = (code: string, message: string, suggestion: string) =>
 		diagnostics.push({ code, message, suggestion, file: declarationFile, severity: "error" });
-	// A computed key Routa cannot read might be requiresPrincipal; a literal other key is not.
-	const computed = contract.properties.some((p) => {
-		if (ts.isSpreadAssignment(p) || !ts.isComputedPropertyName(p.name)) return false;
-		const key = unwrapExpression(p.name.expression);
-		return !ts.isStringLiteralLike(key) || key.text === "requiresPrincipal";
-	});
+	const hidden = mayHidePrincipal(cwd, declarationFile, contract, parser);
 	if (
-		computed
+		hidden
 		|| (principal && unwrapExpression(principal).kind !== ts.SyntaxKind.TrueKeyword)
 		|| (!principal
 			&& contract.properties.some(
@@ -564,11 +574,11 @@ function middlewareMetadata(
 	) {
 		report(
 			"ROUTA_PRINCIPAL_UNRESOLVED",
-			computed
-				? `${name} uses a computed key Routa cannot read, which could set requiresPrincipal.`
+			hidden
+				? `${name} uses a computed key or an accessor Routa cannot read, which could set requiresPrincipal.`
 				: `requiresPrincipal on ${name} must be literal true.`,
-			computed
-				? "Write each contract field with a plain or string-literal key."
+			hidden
+				? "Write each contract field as a plain property."
 				: "Write requiresPrincipal: true or omit it.",
 		);
 	}
