@@ -1237,25 +1237,55 @@ it("types the authenticated principal's id and type as read-only", () => {
 
 it("reports a policy's own validation error as a private server failure", async () => {
 	const reported: unknown[] = [];
-	for (const check of [
-		() => z.object({ tier: z.literal("gold") }).parse({ tier: "secret-tier" }),
+	for (const policy of [
+		() => {
+			z.object({ tier: z.literal("gold") }).parse({ tier: "secret-tier" });
+			return true;
+		},
 		async () => {
 			z.string().parse(42);
 			return true;
 		},
 	]) {
-		const guard = createAuthorizationMiddleware({ check: check as unknown as () => boolean });
-		const app = createHonoApp(
-			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
-			{ authentication, onRequestError: (error) => void reported.push(error) },
-		);
-		const response = await app.request("/whoami", {
-			headers: { authorization: "Bearer valid-user" },
-		});
-		expect(response.status).toBe(500);
-		expect(await response.text()).not.toMatch(/secret-tier|tier|expected/);
+		for (const guard of [
+			createAuthorizationMiddleware({ check: policy }),
+			createMiddleware({
+				requiresPrincipal: true,
+				run: async ({ next }) => {
+					await policy();
+					return next();
+				},
+			}),
+		]) {
+			const app = createHonoApp(
+				[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+				{ authentication, onRequestError: (error) => void reported.push(error) },
+			);
+			const response = await app.request("/whoami", {
+				headers: { authorization: "Bearer valid-user" },
+			});
+			expect(response.status).toBe(500);
+			expect(await response.text()).not.toMatch(/secret-tier|tier|expected/);
+		}
 	}
-	expect(reported).toHaveLength(2);
+	expect(reported).toHaveLength(4);
+});
+
+it("keeps downstream request validation failures as 400 through a principal guard", async () => {
+	const guard = createMiddleware({ requiresPrincipal: true, run: ({ next }) => next() });
+	const validate = createMiddleware({
+		input: { query: z.object({ page: z.string() }) },
+		run: ({ next }) => next(),
+	});
+	const app = createHonoApp(
+		[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard, validate] } }],
+		{ authentication },
+	);
+	const response = await app.request("/whoami", {
+		headers: { authorization: "Bearer valid-user" },
+	});
+	expect(response.status).toBe(400);
+	expect(await response.text()).toContain("page");
 });
 
 it("never writes to a principal object the application may reuse for the next caller", async () => {

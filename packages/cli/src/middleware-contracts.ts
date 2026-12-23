@@ -28,7 +28,7 @@ import {
 import type { Diagnostic, MiddlewareMetadata, MiddlewareRejectMetadata } from "./project.js";
 import { numericValue } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
-import { middlewareRequirement, requirementContract } from "./services.js";
+import { callsCoreFactory, middlewareRequirement, requirementContract } from "./services.js";
 import * as ts from "./typescript.js";
 import { typeForExpression, zodObjectShape, zodType } from "./zod-types.js";
 
@@ -940,7 +940,7 @@ function middlewareReader(
 			return;
 		}
 
-		if (coreCall(unwrapped, "createAuthorizationMiddleware"))
+		if (callsCoreFactory(cwd, parser, file, unwrapped, "createAuthorizationMiddleware"))
 			return { contract, authorization: true };
 		if (coreCall(unwrapped, "createMiddleware")) {
 			return callName(unwrapped) === "createMiddleware"

@@ -2973,6 +2973,21 @@ describe("authorization prerequisites", () => {
 			"x-routa-authz": ["orders.edit"],
 		});
 	});
+	it("retains a direct folder policy imported from a relative barrel", () => {
+		const cwd = project({
+			...files(""),
+			"src/policy.ts": 'export { createAuthorizationMiddleware as policy } from "@routa-ts/core";',
+			"src/routes/middleware.ts": `import { requireAuth } from "@routa-ts/core";
+import { policy } from "../policy.js";
+export const login = requireAuth();
+export const protect = policy({ action: "orders.list", check: () => true });`,
+		});
+		expect(generateOpenApi(cwd).paths?.["/projects"]?.get).toMatchObject({
+			"x-routa-authz": ["orders.list"],
+			responses: { "403": {} },
+		});
+	});
+
 	it("refuses guard contracts with computed keys or accessors", () => {
 		for (const guard of [
 			'allow({ ["action"]: "probe.read", check: () => false })',

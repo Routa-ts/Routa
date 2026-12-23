@@ -1216,20 +1216,6 @@ export const authorizationDenied = Object.freeze({
 	} as const),
 });
 
-/**
- * Calls an application policy callback. Its own Zod validation error is a server failure, not a
- * request validation problem, so it is reported to the operator and its issues stay private.
- */
-async function policyCall<T>(call: () => MaybePromise<T>): Promise<T> {
-	try {
-		return await call();
-	} catch (error) {
-		if (error instanceof z.ZodError)
-			throw new Error("Authorization policy failed", { cause: error });
-		throw error;
-	}
-}
-
 /** Run an application policy after requireAuth(), using ordinary middleware outcomes. */
 export function createAuthorizationMiddleware<
 	const TRequires extends readonly RegisteredCtxKey[] = readonly [],
@@ -1249,7 +1235,7 @@ export function createAuthorizationMiddleware<
 		...(action !== undefined && { openapi: { permissions: [action] } }),
 		rejects: authorizationDenied.rejects,
 		async run({ input, ctx, next }) {
-			const allowed = await policyCall(() => check({ input, ctx }));
+			const allowed = await check({ input, ctx });
 			if (typeof allowed !== "boolean")
 				throw new TypeError("Authorization policy must return a boolean");
 			return allowed ? next() : authorizationDenied.result;

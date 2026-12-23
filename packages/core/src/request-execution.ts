@@ -473,6 +473,12 @@ async function runWithMiddleware(
 				&& typeof result.then === "function"
 			)
 				result = await result;
+		} catch (error) {
+			// A guard's own validation failure is private. Failures from next() already
+			// have a stage, including downstream request input that must still answer 400.
+			if (item.requiresPrincipal && failures.of(error) === undefined && error instanceof ZodError)
+				throw new Error("Authorization policy failed", { cause: error });
+			throw error;
 		} finally {
 			finished = true;
 			// Promise.all([next(), audit()]) can reject while next() still uses services.
