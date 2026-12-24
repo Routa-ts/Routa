@@ -722,14 +722,17 @@ function mayReplaceRejects(record: ts.ObjectLiteralExpression): boolean {
 
 /**
  * `X.rejects` where X is a core default denial, or a `const` object, possibly imported or
- * aliased, whose `rejects` is written in place, such as a custom denial an ordinary middleware
- * shares with a guard.
+ * aliased, whose `rejects` is written in place or is another such reference, such as a custom
+ * denial an ordinary middleware shares with a guard.
+ *
+ * @param seen - The objects already followed, so consts that refer to each other end
  */
 function sharedRejects(
 	cwd: string,
 	file: string,
 	value: ts.Expression,
 	parser: ts.SourceFileParser,
+	seen: ReadonlySet<ts.Node> = new Set(),
 ): Denial | undefined {
 	const found = resolveConstant(cwd, file, value, parser);
 	const reference = found?.expression;
@@ -751,13 +754,10 @@ function sharedRejects(
 	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
 	const record = objectLiteral(owner?.expression);
 	const rejects = record && objectProperty(record, "rejects");
-	return owner
-		&& record
-		&& rejects
-		&& objectLiteral(rejects.initializer)
-		&& !mayReplaceRejects(record)
+	if (!owner || !record || !rejects || mayReplaceRejects(record) || seen.has(record)) return;
+	return objectLiteral(rejects.initializer)
 		? { file: owner.file, record, name: owner.name }
-		: undefined;
+		: sharedRejects(cwd, owner.file, rejects.initializer, parser, new Set([...seen, record]));
 }
 
 /** The denial an ordinary middleware's `rejects` shares, when it names one. */

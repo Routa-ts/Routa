@@ -3765,6 +3765,36 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 		);
 	});
 
+	it("follows a custom denial whose rejects reuse another denial's, from guards and ordinary middleware", () => {
+		const ordinary = (name: string) =>
+			`createMiddleware({ requiresPrincipal: true, rejects: ${name}.rejects, run: ({ next }) => next() })`;
+		const guard = "createAuthorizationMiddleware({ denial: twice, check: () => false })";
+		const again = (name: string, of: string) =>
+			`const ${name} = { rejects: ${of}.rejects, result: { type: "projectNotFound", data: { message: "Not found" } } } as const;`;
+		const cwd = project(
+			files(
+				{ get: `requireAuth(), ${guard}, ${ordinary("once")}, ${ordinary("twice")}` },
+				`${again("once", "hidden")}\n${again("twice", "once")}`,
+			),
+		);
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(
+			result.routes[0]!.methodMiddleware.get!.slice(1).map((m) => m.rejects[0]?.source),
+		).toEqual(Array(3).fill("src/denials.ts#hidden.rejects.projectNotFound"));
+		expect(generateOpenApi(cwd).paths?.["/projects"]?.get?.responses).toHaveProperty("404");
+
+		const cycle = project(
+			files(
+				{ get: `requireAuth(), ${ordinary("left")}` },
+				`${again("left", "right")}\n${again("right", "left")}`,
+			),
+		);
+		expect(validateProject(cycle, { write: false }).diagnostics.map((d) => d.code)).toContain(
+			"ROUTA_SCHEMA_UNSUPPORTED",
+		);
+	});
+
 	it("explains how to reuse the default denial when ordinary middleware mixes it with others", () => {
 		const own = "own: { status: 409 }";
 		for (const rejects of [
