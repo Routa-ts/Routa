@@ -28,7 +28,12 @@ import {
 import type { Diagnostic, MiddlewareMetadata, MiddlewareRejectMetadata } from "./project.js";
 import { numericValue } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
-import { callsCoreFactory, middlewareRequirement, requirementContract } from "./services.js";
+import {
+	resolvedCoreName,
+	callsCoreFactory,
+	middlewareRequirement,
+	requirementContract,
+} from "./services.js";
 import * as ts from "./typescript.js";
 import { typeForExpression, zodObjectShape, zodType } from "./zod-types.js";
 
@@ -731,7 +736,7 @@ function sharedRejects(
 	const reference = found?.expression;
 	if (!reference || !ts.isPropertyAccessExpression(reference) || reference.name.text !== "rejects")
 		return;
-	const core = coreExportName(reference.expression);
+	const core = resolvedCoreName(cwd, parser, found.file, reference.expression);
 	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
 	const owner = resolveConstant(cwd, found.file, reference.expression, parser);
 	const aliased = owner && coreExportName(owner.expression);
@@ -784,7 +789,7 @@ function authorizationDenial(
 		return undefined;
 	}
 	const found = resolveConstant(cwd, file, value, parser);
-	const core = found && coreExportName(found.expression);
+	const core = resolvedCoreName(cwd, parser, found?.file ?? file, found?.expression ?? value);
 	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
 	const record = objectLiteral(found?.expression);
 	const rejects = record && objectProperty(record, "rejects");

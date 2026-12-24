@@ -3631,6 +3631,28 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 	const detailed = (input: Record<string, string>) =>
 		validateProject(project(input), { write: false }).diagnostics;
 
+	it("keeps the identity of both default denials re-exported through a barrel", () => {
+		const cwd = project({
+			...files(
+				{
+					get: "requireAuth(), createAuthorizationMiddleware({ denial: forbidden, check: () => false }), createMiddleware({ requiresPrincipal: true, rejects: forbidden.rejects, run: () => forbidden.result })",
+					head: "requireAuth(), createAuthorizationMiddleware({ denial: empty, check: () => false })",
+				},
+				'import { forbidden, empty } from "../../defaults.js";',
+			),
+			"src/defaults.ts":
+				'export { authorizationDenied as forbidden, authorizationDeniedHead as empty } from "@routa-ts/core";',
+		});
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		const chain = result.routes[0]!.methodMiddleware;
+		expect(chain.get?.slice(1).map((m) => m.rejects[0]?.source)).toEqual([
+			"@routa-ts/core#authorizationDenied",
+			"@routa-ts/core#authorizationDenied",
+		]);
+		expect(chain.head?.[1]?.rejects[0]?.source).toBe("@routa-ts/core#authorizationDeniedHead");
+	});
+
 	it("projects a shared custom denial once for every guard that selects it", async () => {
 		const guard = (denial: string) =>
 			`createAuthorizationMiddleware({ denial: ${denial}, check: () => { throw Error("must not run"); } })`;
