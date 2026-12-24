@@ -13,6 +13,7 @@ import {
 import {
 	apiKey,
 	authorizationDenied,
+	authorizationDeniedHead,
 	createAuthorizationMiddleware,
 	bearer,
 	createMiddleware,
@@ -1684,4 +1685,254 @@ it("protects the shared denial's public field definitions and fixed result", () 
 	expect(Reflect.deleteProperty(denial.headers.shape, "cache-control")).toBe(false);
 	expect(Reflect.set(authorizationDenied.result.headers, "cache-control", "public")).toBe(false);
 	expect(denial.schema.safeParse(authorizationDenied.result.data).success).toBe(true);
+});
+
+describe("custom authorization denials", () => {
+	const signedIn = { headers: { authorization: "Bearer valid-user" } };
+	const hidden = {
+		rejects: {
+			orderNotFound: { status: 404, schema: z.object({ message: z.literal("Not found") }) },
+		},
+		result: { type: "orderNotFound", data: { message: "Not found" } },
+	} as const;
+	const withGuard = (...middleware: HonoRoute["contract"]["middleware"] & unknown[]) =>
+		createHonoApp([{ ...whoami, contract: { ...whoami.contract, middleware } }], {
+			authentication,
+			responseValidation: "always",
+		});
+
+	it("returns a fixed custom rejection only after false", async () => {
+		const guard = (allowed: boolean) =>
+			createAuthorizationMiddleware({ denial: hidden, check: () => allowed });
+		const denied = await withGuard(requireAuth(), guard(false)).request("/whoami", signedIn);
+		expect(denied.status).toBe(404);
+		expect(denied.headers.has("cache-control")).toBe(false);
+		expect(await denied.json()).toEqual({ message: "Not found" });
+		expect((await withGuard(requireAuth(), guard(true)).request("/whoami", signedIn)).status).toBe(
+			200,
+		);
+	});
+
+	it("evaluates a denial callback once, with the guard's arguments, and never on true or a throw", async () => {
+		const calls: string[] = [];
+		const guard = (outcome: boolean | "throw") =>
+			createAuthorizationMiddleware({
+				denial: {
+					rejects: {
+						locked: {
+							status: 423,
+							schema: z.object({ owner: z.string() }),
+							headers: z.object({ "retry-after": z.string() }),
+						},
+					},
+					result: async ({ ctx }) => {
+						calls.push(ctx.auth.principal.id);
+						return {
+							type: "locked",
+							data: { owner: ctx.auth.principal.id },
+							headers: { "retry-after": "60" },
+						};
+					},
+				},
+				check: () => {
+					if (outcome === "throw") throw new Error("policy backend down");
+					return outcome;
+				},
+			});
+		const denied = await withGuard(requireAuth(), guard(false)).request("/whoami", signedIn);
+		expect(denied.status).toBe(423);
+		expect(denied.headers.get("retry-after")).toBe("60");
+		expect(await denied.json()).toEqual({ owner: "user_1" });
+		expect(calls).toEqual(["user_1"]);
+		expect((await withGuard(requireAuth(), guard(true)).request("/whoami", signedIn)).status).toBe(
+			200,
+		);
+		expect(
+			(await withGuard(requireAuth(), guard("throw")).request("/whoami", signedIn)).status,
+		).toBe(500);
+		expect(calls).toEqual(["user_1"]);
+	});
+
+	it("keeps a denial callback's own validation error private", async () => {
+		const guard = createAuthorizationMiddleware({
+			denial: {
+				rejects: hidden.rejects,
+				result: () => z.object({ tier: z.literal("gold") }).parse({ tier: "secret-tier" }) as never,
+			},
+			check: () => false,
+		});
+		const response = await withGuard(requireAuth(), guard).request("/whoami", signedIn);
+		expect(response.status).toBe(500);
+		expect(await response.text()).not.toMatch(/secret-tier|tier/);
+	});
+
+	it("fails safely when a denial callback returns an undeclared result or throws", async () => {
+		for (const result of [
+			() => ({ type: "other", data: { message: "Not found" } }),
+			() => ({ type: "orderNotFound", data: { message: "leak" } }),
+			() => {
+				throw new Error("mapper failed");
+			},
+		]) {
+			const guard = createAuthorizationMiddleware({
+				// @ts-expect-error A denial result keeps its declared outcome and values.
+				denial: { rejects: hidden.rejects, result },
+				check: () => false,
+			});
+			const response = await withGuard(requireAuth(), guard).request("/whoami", signedIn);
+			expect(response.status).toBe(500);
+			expect(await response.text()).not.toMatch(/leak|mapper failed/);
+		}
+	});
+
+	it("types a denial as exactly one declared rejection with its own result", () => {
+		const declarations = () => {
+			const defineHead = createAuthorizationMiddleware<
+				readonly [],
+				undefined,
+				typeof authorizationDeniedHead.rejects
+			>;
+			// @ts-expect-error The default has a body even though the status and headers match.
+			defineHead({ check: () => false });
+			defineHead({ denial: authorizationDeniedHead, check: () => false });
+			// @ts-expect-error A custom rejection cannot be promised by the default 403.
+			createAuthorizationMiddleware<readonly [], undefined, { hidden: { status: 404 } }>({
+				check: () => false,
+			});
+			createAuthorizationMiddleware({
+				denial: {
+					// @ts-expect-error A denial declares exactly one named rejection.
+					rejects: { a: { status: 404 }, b: { status: 410 } },
+					result: { type: "a" },
+				},
+				check: () => false,
+			});
+			createAuthorizationMiddleware({
+				denial: {
+					rejects: { gone: { status: 410 } },
+					// @ts-expect-error The result names the declared rejection.
+					result: { type: "missing" },
+				},
+				check: () => false,
+			});
+			createAuthorizationMiddleware({
+				denial: {
+					// @ts-expect-error A denial follows ordinary response rules: 204 has no body.
+					rejects: { empty: { status: 204, schema: z.object({ a: z.string() }) } },
+					result: { type: "empty", data: { a: "x" } },
+				},
+				check: () => false,
+			});
+			createAuthorizationMiddleware({
+				denial: {
+					// @ts-expect-error A denial cannot declare a header Routa reserves.
+					rejects: { gone: { status: 410, headers: z.object({ "set-cookie": z.string() }) } },
+					result: { type: "gone", headers: { "set-cookie": "a=b" } },
+				},
+				check: () => false,
+			});
+			createAuthorizationMiddleware({
+				denial: {
+					rejects: { gone: { status: 410 } },
+					// @ts-expect-error A bodyless denial carries no data.
+					result: { type: "gone", data: {} },
+				},
+				check: () => false,
+			});
+		};
+		expect(declarations).toThrow("exactly one rejection");
+	});
+
+	it("parses the guard's own input independently of the handler's", async () => {
+		const seen: unknown[] = [];
+		const guard = createAuthorizationMiddleware({
+			input: { query: z.object({ id: z.string().transform(Number) }) },
+			denial: hidden,
+			check: ({ input }) => {
+				const id: number = input.query.id;
+				seen.push(id);
+				return id === 7;
+			},
+		});
+		const app = createHonoApp(
+			[
+				{
+					method: "get",
+					path: "/orders",
+					contract: createRoute({
+						middleware: [requireAuth(), guard],
+						input: { query: z.object({ id: z.string() }) },
+						responses: { ok: { status: 200, schema: z.object({ id: z.string() }) } },
+						run: ({ input }) => ({ type: "ok", data: { id: input.query.id } }),
+					}),
+				},
+			],
+			{ authentication, responseValidation: "always" },
+		);
+		const allowed = await app.request("/orders?id=7", signedIn);
+		expect(await allowed.json()).toEqual({ id: "7" });
+		expect((await app.request("/orders?id=8", signedIn)).status).toBe(404);
+		expect(seen).toEqual([7, 8]);
+	});
+
+	it("runs GET's guard and denial for implicit HEAD and leaves generated OPTIONS alone", async () => {
+		let calls = 0;
+		const guard = createAuthorizationMiddleware({
+			check: () => {
+				calls += 1;
+				return false;
+			},
+		});
+		const app = withGuard(requireAuth(), guard);
+		const head = await app.request("/whoami", { method: "HEAD", ...signedIn });
+		expect(head.status).toBe(403);
+		expect(head.headers.get("cache-control")).toBe("no-store");
+		expect(await head.text()).toBe("");
+		expect(calls).toBe(1);
+		const options = await app.request("/whoami", { method: "OPTIONS" });
+		expect(options.status).not.toBe(403);
+		expect(calls).toBe(1);
+	});
+
+	it("exposes a frozen bodyless default denial for explicit HEAD operations", async () => {
+		expect(Object.isFrozen(authorizationDeniedHead)).toBe(true);
+		expect(Object.isFrozen(authorizationDeniedHead.rejects.authorizationDenied)).toBe(true);
+		expect(Object.isFrozen(authorizationDeniedHead.result)).toBe(true);
+		expect("schema" in authorizationDeniedHead.rejects.authorizationDenied).toBe(false);
+		expect(
+			Reflect.deleteProperty(
+				authorizationDeniedHead.rejects.authorizationDenied.headers.shape,
+				"cache-control",
+			),
+		).toBe(false);
+		const helper = createAuthorizationMiddleware({
+			denial: authorizationDeniedHead,
+			check: () => false,
+		});
+		const ordinary = createMiddleware({
+			requiresPrincipal: true,
+			rejects: authorizationDeniedHead.rejects,
+			run: () => authorizationDeniedHead.result,
+		});
+		for (const guard of [helper, ordinary]) {
+			const app = createHonoApp(
+				[
+					{
+						method: "head",
+						path: "/files",
+						contract: createRoute({
+							middleware: [requireAuth(), guard],
+							responses: { ok: { status: 200 } },
+							run: () => ({ type: "ok" }),
+						}),
+					},
+				],
+				{ authentication, responseValidation: "always" },
+			);
+			const response = await app.request("/files", { method: "HEAD", ...signedIn });
+			expect(response.status).toBe(403);
+			expect(response.headers.get("cache-control")).toBe("no-store");
+			expect(await response.text()).toBe("");
+		}
+	});
 });

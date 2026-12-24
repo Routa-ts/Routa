@@ -314,6 +314,10 @@ const middlewareContracts = new WeakMap<MiddlewareMetadata, MiddlewareSource>();
 type MiddlewareSource = {
 	file: string;
 	contract: ts.ObjectLiteralExpression;
+	/** Whether it was declared with createAuthorizationMiddleware. */
+	authorization?: boolean;
+	/** Where its rejects come from, when not the contract's own `rejects`. */
+	denial?: Denial;
 	providesUnresolved: boolean;
 	/** Why its requirement interface cannot be read, when it has one. */
 	requirementDiagnostics: Diagnostic[];
@@ -658,17 +662,9 @@ function middlewareMetadata(
 			`Authorization action on ${name} needs a nonblank literal.`,
 			"Write a public action string or omit action.",
 		);
-	const rejects = propertyValue(contract, "rejects");
-	const found = rejects && resolveConstant(cwd, declarationFile, rejects, parser);
-	const reference = found?.expression;
-	const owner =
-		reference && ts.isPropertyAccessExpression(reference) && reference.name.text === "rejects"
-			? resolveConstant(cwd, found.file, reference.expression, parser, "preserve-reference")
-			: undefined;
-	const defaultDenial =
-		declaration.authorization
-		|| (owner
-			&& resolvedCoreName(cwd, parser, owner.file, owner.expression) === "authorizationDenied");
+	const denial = declaration.authorization
+		? authorizationDenial(cwd, declarationFile, contract, parser, report)
+		: ordinaryDenial(cwd, declarationFile, contract, parser);
 	const metadata: MiddlewareMetadata = {
 		...((principal || declaration.authorization) && { requiresPrincipal: true, declarationFile }),
 		file,
@@ -682,9 +678,16 @@ function middlewareMetadata(
 				provides.types[provided] ?? inferred[provided] ?? "unknown",
 			]),
 		),
-		rejects: defaultDenial
-			? [{ type: "authorizationDenied", status: 403, source: "@routa-ts/core#authorizationDenied" }]
-			: middlewareRejects(cwd, declarationFile, contract, parser),
+		rejects:
+			typeof denial === "string"
+				? [{ type: "authorizationDenied", status: 403, source: `@routa-ts/core#${denial}` }]
+				: middlewareRejects(
+						cwd,
+						denial?.file ?? declarationFile,
+						denial?.record ?? contract,
+						parser,
+						typeof denial === "object" ? denial.name : undefined,
+					),
 		security: middlewareSecurity(contract),
 		permissions: declaration.authorization
 			? label
@@ -696,10 +699,124 @@ function middlewareMetadata(
 	middlewareContracts.set(metadata, {
 		file: declarationFile,
 		contract,
+		...(declaration.authorization && { authorization: true }),
+		...(denial && { denial }),
 		providesUnresolved: provides.unresolved,
 		requirementDiagnostics: diagnostics,
 	});
 	return metadata;
+}
+
+/** A core default denial, or the object, and its file, whose `rejects` a guard declares. */
+export type Denial =
+	| "authorizationDenied"
+	| "authorizationDeniedHead"
+	| { file: string; record: ts.ObjectLiteralExpression; name?: string | undefined };
+
+/** Whether a denial object has a spread or computed member, which can replace its `rejects`. */
+function mayReplaceRejects(record: ts.ObjectLiteralExpression): boolean {
+	return record.properties.some(
+		(property) => ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name),
+	);
+}
+
+/**
+ * `X.rejects` where X is a core default denial, or a `const` object, possibly imported or
+ * aliased, whose `rejects` is written in place or is another such reference, such as a custom
+ * denial an ordinary middleware shares with a guard.
+ *
+ * @param seen - The objects already followed, so consts that refer to each other end
+ */
+function sharedRejects(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+	seen: ReadonlySet<ts.Node> = new Set(),
+): Denial | undefined {
+	const found = resolveConstant(cwd, file, value, parser);
+	const reference = found?.expression;
+	if (!reference || !ts.isPropertyAccessExpression(reference) || reference.name.text !== "rejects")
+		return;
+	const owner = resolveConstant(
+		cwd,
+		found.file,
+		reference.expression,
+		parser,
+		"preserve-reference",
+	);
+	const core = resolvedCoreName(
+		cwd,
+		parser,
+		owner?.file ?? found.file,
+		owner?.expression ?? reference.expression,
+	);
+	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
+	const record = objectLiteral(owner?.expression);
+	const rejects = record && objectProperty(record, "rejects");
+	if (!owner || !record || !rejects || mayReplaceRejects(record) || seen.has(record)) return;
+	return objectLiteral(rejects.initializer)
+		? { file: owner.file, record, name: owner.name }
+		: sharedRejects(cwd, owner.file, rejects.initializer, parser, new Set([...seen, record]));
+}
+
+/** The denial an ordinary middleware's `rejects` shares, when it names one. */
+function ordinaryDenial(
+	cwd: string,
+	file: string,
+	contract: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+): Denial | undefined {
+	const rejects = propertyValue(contract, "rejects");
+	return rejects && sharedRejects(cwd, file, rejects, parser);
+}
+
+/**
+ * Reads a helper's `denial`: omitted or a core default, or an object literal, written in place or
+ * a const it names, with a `rejects` object declaring exactly one rejection. The result is opaque.
+ */
+function authorizationDenial(
+	cwd: string,
+	file: string,
+	contract: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+	report: (code: string, message: string, suggestion: string) => void,
+): Denial | undefined {
+	const value = propertyValue(contract, "denial");
+	// A getter, method or other member Routa cannot read is not an omitted denial.
+	const declared = contract.properties.some(
+		(property) => !ts.isSpreadAssignment(property) && propertyName(property.name) === "denial",
+	);
+	if (!value && !declared) return "authorizationDenied";
+	if (!value) {
+		report(
+			"ROUTA_AUTHORIZATION_DENIAL",
+			"Authorization denial must be a property Routa can read.",
+			"Write denial: as a property with a value, not a getter or method.",
+		);
+		return undefined;
+	}
+	const found = resolveConstant(cwd, file, value, parser, "preserve-reference");
+	const core = resolvedCoreName(cwd, parser, found?.file ?? file, found?.expression ?? value);
+	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
+	const record = objectLiteral(found?.expression);
+	const rejects = record && objectProperty(record, "rejects");
+	const shared =
+		found && rejects && !objectLiteral(rejects.initializer)
+			? sharedRejects(cwd, found.file, rejects.initializer, parser)
+			: undefined;
+	if (found && record && !mayReplaceRejects(record)) {
+		if (typeof shared === "string") return shared;
+		const owner = shared ?? { file: found.file, record, name: found.name };
+		const entries = objectLiteral(objectProperty(owner.record, "rejects")?.initializer)?.properties;
+		if (entries?.length === 1 && !ts.isSpreadAssignment(entries[0]!)) return owner;
+	}
+	report(
+		"ROUTA_AUTHORIZATION_DENIAL",
+		"Authorization denial must be authorizationDenied, authorizationDeniedHead, or an object whose rejects declares exactly one rejection in place.",
+		"Pass authorizationDenied or authorizationDeniedHead itself, or write the denial as an object literal, or a const naming one, with rejects: { name: { status, ... } } or the rejects of such a const, and result.",
+	);
+	return undefined;
 }
 
 function middlewareOpenApi(
@@ -748,6 +865,8 @@ function middlewareRejects(
 	file: string,
 	contract: ts.ObjectLiteralExpression,
 	parser: ts.SourceFileParser,
+	/** The `const` that declares `contract`, which identifies rejects written in place in it. */
+	owner?: string,
 ): MiddlewareRejectMetadata[] {
 	const item = objectProperty(contract, "rejects");
 	const rejects = item ? objectLiteral(item.initializer) : undefined;
@@ -776,7 +895,9 @@ function middlewareRejects(
 			return [
 				{
 					type,
-					...(declaration && { source: declaration }),
+					...((declaration ?? owner) && {
+						source: declaration ?? `${file}#${owner}.rejects.${type}`,
+					}),
 					status,
 					...(description && ts.isStringLiteralLike(description)
 						? { description: description.text }

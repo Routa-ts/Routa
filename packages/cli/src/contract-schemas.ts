@@ -8,6 +8,7 @@ import {
 	reservedResponseHeaders,
 } from "@routa-ts/contract-rules";
 import {
+	coreExportName,
 	objectLiteral,
 	propertyName,
 	propertyValue,
@@ -200,16 +201,35 @@ export function projectContractSchemas(
 	};
 }
 
-function projectedAuthorizationDenial(middleware: string): ProjectedOutcome {
+const defaultDenialReuse =
+	"Use a core default denial whole, as rejects: authorizationDenied.rejects or rejects: authorizationDeniedHead.rejects, and declare other rejects on a separate middleware.";
+
+/** Whether a node refers to authorizationDenied or authorizationDeniedHead from core. */
+function mentionsDefaultDenial(node: ts.Node): boolean {
+	if (ts.isIdentifier(node)) {
+		const name = coreExportName(node);
+		return name === "authorizationDenied" || name === "authorizationDeniedHead";
+	}
+	return ts.forEachChild(node, (child) => mentionsDefaultDenial(child) || undefined) ?? false;
+}
+
+function projectedAuthorizationDenial(
+	middleware: string,
+	denial: "authorizationDenied" | "authorizationDeniedHead",
+): ProjectedOutcome {
 	const name = authorizationProblem.code;
-	return {
+	const outcome = {
 		name,
 		status: authorizationProblem.status,
 		description: authorizationProblem.title,
-		rejectionSource: "@routa-ts/core#authorizationDenied",
+		rejectionSource: `@routa-ts/core#${denial}`,
 		producer: `middleware ${middleware}`,
 		label: `"${name}" (a reject of middleware ${middleware})`,
 		headers: { "cache-control": { required: true, schema: { type: "string", const: "no-store" } } },
+	} satisfies ProjectedOutcome;
+	if (denial === "authorizationDeniedHead") return outcome;
+	return {
+		...outcome,
 		schema: {
 			type: "object",
 			required: Object.keys(authorizationProblem),
@@ -678,25 +698,36 @@ class SchemaProjector {
 					spread,
 					{ source, io: "output" },
 					"middleware contracts need a static rejects property; a spread can hide or replace rejects",
+					mentionsDefaultDenial(spread) ? defaultDenialReuse : undefined,
 				);
 				continue;
 			}
 
-			const value = propertyValue(contract, "rejects");
-
+			const { denial } = declaration;
+			const value =
+				typeof denial === "object"
+					? propertyValue(denial.record, "rejects")
+					: propertyValue(contract, "rejects");
 			const outcomes =
-				item.rejects[0]?.source === "@routa-ts/core#authorizationDenied"
-					? [projectedAuthorizationDenial(item.name)]
+				typeof denial === "string"
+					? [projectedAuthorizationDenial(item.name, denial)]
 					: value
-						? this.outcomes(value, source, lifecycle, item.name)
+						? this.outcomes(
+								value,
+								typeof denial === "object" ? this.source(denial.file) : source,
+								lifecycle,
+								item.name,
+							)
 						: [];
+			const guard = declaration.authorization || denial !== undefined;
 			for (const reject of outcomes) {
 				if (site.method === "head" && reject.schema) {
 					this.operationProblem(site, {
 						code: "ROUTA_RESPONSE_BODYLESS_SCHEMA",
 						message: `${reject.producer} reject "${reject.name}" declares a schema, but HEAD responses have no body`,
-						suggestion:
-							"Remove the reject's schema, or keep the middleware off the HEAD route. A reject reachable from a HEAD route cannot have a body.",
+						suggestion: guard
+							? "Select a bodyless denial for every authorization guard an explicit HEAD reaches: authorizationDeniedHead, or a custom denial without a schema. Inherited guards apply too; a chain shared with GET may use the bodyless denial for both."
+							: "Remove the reject's schema, or keep the middleware off the HEAD route. A reject reachable from a HEAD route cannot have a body.",
 					});
 				}
 
@@ -763,11 +794,15 @@ class SchemaProjector {
 					continue;
 				}
 
+				const defaults = [previous, outcome].every((item) =>
+					item.rejectionSource?.startsWith("@routa-ts/core#authorizationDenied"),
+				);
 				this.operationProblem(site, {
 					code: "ROUTA_OUTCOME_NAME_COLLISION",
 					message: `Outcome "${taken}" is declared by ${previous.producer} and by ${outcome.producer}`,
-					suggestion:
-						"Every outcome that can end an operation needs its own name, because the handler result names its outcome. Rename one of them.",
+					suggestion: defaults
+						? "authorizationDenied and authorizationDeniedHead are different declarations of one outcome. Select the same default denial for every guard in the chain, such as authorizationDeniedHead for a chain an explicit HEAD reaches."
+						: "Every outcome that can end an operation needs its own name, because the handler result names its outcome. Rename one of them.",
 				});
 				continue;
 			}
@@ -1166,7 +1201,9 @@ class SchemaProjector {
 		const file = context.source.file;
 		const status = outcome && numericLiteral(propertyValue(outcome, "status"));
 		const label = kind === "route" ? "route outcome" : "middleware reject";
-		const suggestion = `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
+		const suggestion = mentionsDefaultDenial(response)
+			? defaultDenialReuse
+			: `Write the outcome in place, such as notFound: { status: 404, schema: Problem }, or name a const object declared in this project, such as notFound or missing: notFound with export const notFound = { status: 404, schema: Problem } as const.`;
 
 		if (!outcome && entry.name !== undefined && entry.reference !== undefined) {
 			const problem = this.unreadableReference(entry.name, entry.reference, file, label);
@@ -1231,7 +1268,7 @@ class SchemaProjector {
 					: "middleware rejects need an inline object of outcomes",
 				kind === "route"
 					? undefined
-					: "Write rejects in place or use rejects: authorizationDenied.rejects directly or through a const alias.",
+					: "Use rejects: authorizationDenied.rejects directly or through a const alias. For custom outcomes, write rejects in place or use the rejects of a project const.",
 			);
 		}
 

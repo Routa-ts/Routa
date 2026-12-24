@@ -964,26 +964,27 @@ or the guards allow no scheme in common.
 ## `createAuthorizationMiddleware`
 
 ```ts
-function createAuthorizationMiddleware<TRequires, TInput>(options: {
+function createAuthorizationMiddleware<TRequires, TInput, TRejects>(options: {
 	action?: string
 	requires?: TRequires
 	input?: TInput
+	denial?: AuthorizationDenial<TRejects, { input; ctx }>
 	check: (args: { input; ctx }) => boolean | Promise<boolean>
-}): MiddlewareContract<TRequires, {}, typeof authorizationDenied.rejects, TInput, undefined, true>
+}): MiddlewareContract<TRequires, {}, TRejects, TInput, undefined, true>
 ```
 
 A middleware guard that runs an application policy for an authenticated principal. Place it after
 [`requireAuth()`](#requireauth).
 
-| Field      | Type                                              | Purpose                                                       |
-| ---------- | ------------------------------------------------- | ------------------------------------------------------------- |
-| `action`   | `string`                                          | Public label emitted into `x-routa-authz`; a nonblank literal |
-| `requires` | `readonly string[]`                               | Context keys an earlier middleware must provide               |
-| `input`    | Same shape as a route `input`                     | Request data the policy needs, parsed for the policy alone    |
-| `check`    | `({ input, ctx }) => boolean \| Promise<boolean>` | The policy. `ctx.auth` is authenticated                       |
+| Field      | Type                                              | Purpose                                                                                     |
+| ---------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `action`   | `string`                                          | Public label emitted into `x-routa-authz`; a nonblank literal                               |
+| `requires` | `readonly string[]`                               | Context keys an earlier middleware must provide                                             |
+| `input`    | Same shape as a route `input`                     | Request data the policy needs, parsed for the policy alone                                  |
+| `denial`   | [`AuthorizationDenial`](#authorizationdenial)     | The rejection returned on `false`; [`authorizationDenied`](#authorizationdenied) by default |
+| `check`    | `({ input, ctx }) => boolean \| Promise<boolean>` | The policy. `ctx.auth` is authenticated                                                     |
 
-Only `true` continues. `false` skips later middleware and the handler and returns
-[`authorizationDenied`](#authorizationdenied).
+Only `true` continues. `false` skips later middleware and the handler and returns the denial.
 
 **Errors:** a `check` that throws, or returns anything but a boolean, fails the request with the
 standard `500` problem. `routa check` reports `ROUTA_PRINCIPAL_REQUIRED` when no `requireAuth()`
@@ -1026,6 +1027,83 @@ export const activeOnly = createMiddleware({
 		ctx.auth.principal.id === "usr_1" ? next() : authorizationDenied.result,
 });
 ```
+
+## `authorizationDeniedHead`
+
+```ts
+const authorizationDeniedHead: {
+	readonly rejects: { readonly authorizationDenied: { status: 403; headers } }
+	readonly result: { type: "authorizationDenied"; headers }
+}
+```
+
+[`authorizationDenied`](#authorizationdenied) without a body, for every guard an explicit `HEAD`
+operation reaches. It declares the same outcome name, so use one of the two throughout a chain.
+
+```ts title="src/routes/exports/route.ts"
+import {
+	authorizationDeniedHead,
+	createAuthorizationMiddleware,
+	createRoute,
+	createRouteRoot,
+	requireAuth,
+} from "@routa-ts/core";
+
+export default createRouteRoot("/exports")({
+	head: createRoute({
+		middleware: [
+			requireAuth(),
+			createAuthorizationMiddleware({
+				denial: authorizationDeniedHead,
+				check: ({ ctx }) => ctx.auth.principal.type === "user",
+			}),
+		],
+		responses: { ready: { status: 204 } },
+		run: () => ({ type: "ready" }),
+	}),
+});
+```
+
+## `AuthorizationDenial`
+
+```ts
+type AuthorizationDenial<TRejects extends MiddlewareRejectsSpec, TArgs> = {
+	readonly rejects: TRejects
+	readonly result:
+		| MiddlewareRejectResult<TRejects>
+		| ((args: TArgs) => MiddlewareRejectResult<TRejects> | Promise<MiddlewareRejectResult<TRejects>>)
+}
+```
+
+The `denial` option of [`createAuthorizationMiddleware`](#createauthorizationmiddleware). `rejects`
+declares exactly one rejection. `result` is that outcome, or a function that receives the policy's
+`{ input, ctx }` and returns it; Routa calls the function once, only after the policy returns
+`false`.
+
+```ts
+import { createAuthorizationMiddleware } from "@routa-ts/core";
+import { z } from "zod";
+
+export const mayRead = createAuthorizationMiddleware({
+	denial: {
+		rejects: {
+			reportNotFound: {
+				status: 404,
+				schema: z.object({ message: z.string() }),
+				headers: z.object({ "cache-control": z.string() }),
+			},
+		},
+		result: {
+			type: "reportNotFound",
+			data: { message: "Not found" },
+			headers: { "cache-control": "no-store" },
+		},
+	},
+	check: ({ ctx }) => ctx.auth.principal.type === "user",
+});
+```
+
+See [Choose a Custom Denial](/docs/concepts/middleware/#choose-a-custom-denial).
 
 ## `AuthContext`
 
@@ -2347,7 +2425,7 @@ export function findItem(id: string): ItemResult {
 `AnyMiddlewareContract`, `MiddlewareRun`,
 `MiddlewareRunArgs`, `MiddlewareNext`, `MiddlewareContinuation`, `MiddlewareProvidesSpec`, `MiddlewareProvidesKeys`,
 `MiddlewareProvidedCtx`, `MiddlewareProvides`, `MiddlewareRejectsSpec`,
-`MiddlewareRejectResult`, `MiddlewareOpenApi`, `InferMiddlewareCtx`, `CookieConfig`,
+`MiddlewareRejectResult`, `AuthorizationDenial`, `MiddlewareOpenApi`, `InferMiddlewareCtx`, `CookieConfig`,
 `CookieHandle`, `CookieEffect`, `CookieSameSite`, `RequiredCookie`, `AnyCookie`,
 `AuthenticationConfig`, `AuthenticationResult`, `Authenticator`, `AuthenticatorContext`,
 `CredentialChallenge`, `BearerOptions`, `BearerScheme`, `ApiKeyOptions`, `ApiKeyScheme`,

@@ -452,6 +452,15 @@ An authorization `action` is blank or not a string literal Routa can read.
 
 **Fix:** write a nonblank string literal, or a `const` naming one, or omit `action`.
 
+### `ROUTA_AUTHORIZATION_DENIAL`
+
+Routa cannot read an authorization guard's `denial`, or it declares other than exactly one
+rejection.
+
+**Fix:** pass `authorizationDenied` or `authorizationDeniedHead` itself, or an object
+literal, or a `const` naming one, whose `rejects` declares one rejection in place, or names
+the in-place `rejects` of such a `const`, with its `result`.
+
 ## Environment
 
 ### `ROUTA_ENV_LOAD_FAILED`

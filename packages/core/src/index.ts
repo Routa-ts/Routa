@@ -1217,29 +1217,81 @@ export const authorizationDenied = Object.freeze({
 	} as const),
 });
 
+/** The bodyless form of `authorizationDenied`, for guards an explicit HEAD operation reaches. */
+export const authorizationDeniedHead = Object.freeze({
+	rejects: Object.freeze({
+		authorizationDenied: Object.freeze({
+			status: 403,
+			headers: fixedObject({ "cache-control": z.literal("no-store") }),
+		} as const),
+	}),
+	result: Object.freeze({ type: "authorizationDenied", headers: noStore } as const),
+});
+
+/** Only the default map can omit denial. A bodyless 403 also fits its status and headers. */
+type DenialRequirement<T, Default = typeof authorizationDenied.rejects> = [T, Default] extends [
+	Default,
+	T,
+]
+	? unknown
+	: { denial: { rejects: T } };
+
+/** A record with exactly one named rejection. */
+type OneRejection<T> = {
+	[K in keyof T]: { readonly [P in K]: T[P] } & { readonly [P in Exclude<keyof T, K>]?: never };
+}[keyof T];
+
+/**
+ * The rejection an authorization guard returns after its check is false: one declared rejection
+ * and either its fixed result or a callback, given the check's arguments, that returns it.
+ */
+export type AuthorizationDenial<TRejects extends MiddlewareRejectsSpec, TArgs> = {
+	readonly rejects: TRejects & OneRejection<TRejects> & ResponseChecks<NoInfer<TRejects>>;
+	readonly result:
+		| MiddlewareRejectResult<TRejects>
+		| ((args: TArgs) => MaybePromise<MiddlewareRejectResult<TRejects>>);
+};
+
 /** Run an application policy after requireAuth(), using ordinary middleware outcomes. */
 export function createAuthorizationMiddleware<
 	const TRequires extends readonly RegisteredCtxKey[] = readonly [],
 	const TInput extends RouteInput | undefined = undefined,
->(options: {
-	action?: string;
-	requires?: TRequires;
-	input?: TInput;
-	check: (
-		args: Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">,
-	) => MaybePromise<boolean>;
-}): MiddlewareContract<TRequires, {}, typeof authorizationDenied.rejects, TInput, undefined, true> {
-	const { action, check, ...requirements } = options;
-	return createMiddleware({
-		...requirements,
+	const TRejects extends MiddlewareRejectsSpec = typeof authorizationDenied.rejects,
+>(
+	options: {
+		action?: string;
+		requires?: TRequires;
+		input?: TInput;
+		denial?: AuthorizationDenial<
+			TRejects,
+			Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">
+		>;
+		check: (
+			args: Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">,
+		) => MaybePromise<boolean>;
+	} & DenialRequirement<TRejects>,
+): MiddlewareContract<TRequires, {}, TRejects, TInput, undefined, true> {
+	const { action, check, denial = authorizationDenied, requires, input } = options;
+	const { rejects, result } = denial as {
+		rejects: TRejects & ResponseChecks<NoInfer<TRejects>>;
+		result: MiddlewareRejectResult<TRejects> | ((args: unknown) => unknown);
+	};
+	if (Object.keys(rejects).length !== 1)
+		throw new TypeError("An authorization denial declares exactly one rejection");
+	return createMiddleware<TRequires, {}, TRejects, TInput, true>({
+		...(requires && { requires }),
+		...(input && { input }),
 		requiresPrincipal: true,
 		...(action !== undefined && { openapi: { permissions: [action] } }),
-		rejects: authorizationDenied.rejects,
+		rejects,
 		async run({ input, ctx, next }) {
 			const allowed = await check({ input, ctx });
 			if (typeof allowed !== "boolean")
 				throw contractViolation(new TypeError("Authorization policy must return a boolean"));
-			return allowed ? next() : authorizationDenied.result;
+			if (allowed) return next();
+			return (
+				typeof result === "function" ? await result({ input, ctx }) : result
+			) as MiddlewareRejectResult<TRejects>;
 		},
 	});
 }
