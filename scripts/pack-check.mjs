@@ -616,6 +616,22 @@ async function checkAuthentication({ port, signal, output }) {
 	const user = ok('{"scheme":"userToken","id":"usr_1"}');
 	// Each case: path, request headers, expected response, and the authenticators expected to run.
 	const cases = {
+		"allowed export": [
+			"/exports",
+			bearer("smoke-token"),
+			{ status: 204, challenge: null, body: "" },
+			["userToken"],
+		],
+		"denied export": [
+			"/exports",
+			key,
+			{
+				status: 403,
+				challenge: null,
+				body: '{"type":"https://routa-ts.dev/problems/authorization-denied","title":"Forbidden","status":403,"code":"authorizationDenied"}',
+			},
+			["serviceKey"],
+		],
 		"anonymous public": ["/whoami", {}, ok('{"status":"anonymous"}'), []],
 		"valid Bearer public": [
 			"/whoami",

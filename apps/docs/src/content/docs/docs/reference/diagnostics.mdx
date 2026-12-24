@@ -373,6 +373,21 @@ Suggestion: Declare the createMiddleware contract in this project, such as in sr
 Declare the contract in the project and call the package from its `run`, as the
 [monorepo guide](/docs/guides/monorepos/) shows.
 
+In a folder middleware file, Routa also refuses a principal guard exported through `let`,
+`var` or `export default`, and one reached through a binding or property it cannot follow,
+because each could run something other than what Routa reads. Earlier versions left some of
+these exports out of the chain without an error, so they never ran. Export them by name with
+`const`. Routa refuses guards static analysis cannot recognize, such as ones produced by a
+package or a wrapper call it cannot follow, at startup instead, when authentication is
+configured. Without authentication configured, that startup check does not run, so such a guard
+is left out of the chain. Ordinary middleware exports, including `export let` and aliases such as
+`export const legacy = audit`, are read as before.
+
+Routa also reports this code for a `requiresPrincipal: true` middleware whose contract uses a
+computed key, an accessor or a spread, and for a route or method whose `middleware` member it
+cannot read, such as a getter or a spread or computed key that could replace a list it already
+read.
+
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`
 
 A middleware `provides` is something `routa check` cannot read, such as a function call, a
@@ -400,6 +415,42 @@ as an application service instead. Remove the request-ID handling from a middlew
 generated or copied a request ID, and keep anything else it does, such as authorization:
 every middleware, route-file and method services factory, and handler already reads
 `ctx.requestId`, and `correlation` accepts a caller's ID as `ctx.correlationId`.
+
+## Authorization
+
+### `ROUTA_PRINCIPAL_REQUIRED`
+
+A middleware with `requiresPrincipal: true`, or a `createAuthorizationMiddleware` guard,
+runs where no earlier `requireAuth()` has established an authenticated principal.
+
+**Fix:** place `requireAuth()` before it, in the same chain or an inherited folder. A later
+`requireAuth()` or `requires: ["auth"]` does not satisfy it. Configure `authentication` in
+`createRouta` first.
+
+### `ROUTA_PRINCIPAL_UNRESOLVED`
+
+`requiresPrincipal` is not the literal `true`, or a middleware contract uses a computed key
+Routa cannot read, which could set it.
+
+**Fix:** write `requiresPrincipal: true` or leave it out, and write each contract field with a
+plain or string-literal key.
+
+### `ROUTA_AUTHORIZATION_UNRESOLVED`
+
+Routa cannot read a `createAuthorizationMiddleware` declaration. In a folder middleware file
+this covers options that are not an object literal, a guard built by a factory, and one
+exported through `let` or `export default`; in a route file those cases report
+`ROUTA_MIDDLEWARE_UNRESOLVED`. A field written with a computed key, an accessor or a spread reports
+`ROUTA_AUTHORIZATION_UNRESOLVED` in both.
+
+**Fix:** pass an object literal directly to `createAuthorizationMiddleware` and export the
+guard, or a `const` alias of it, with `const`.
+
+### `ROUTA_AUTHORIZATION_ACTION`
+
+An authorization `action` is blank or not a string literal Routa can read.
+
+**Fix:** write a nonblank string literal, or a `const` naming one, or omit `action`.
 
 ## Environment
 

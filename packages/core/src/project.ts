@@ -1,4 +1,8 @@
-import { isAuthenticationGuard, type RuntimeAuthentication } from "./authentication.js";
+import {
+	guardRequirement,
+	isAuthenticationGuard,
+	type RuntimeAuthentication,
+} from "./authentication.js";
 import type { HonoRoute, RoutaApplication } from "./hono.js";
 import type { RequestErrorReporter, RoutaConfig } from "./index.js";
 import { createLogger, type RoutaLogger } from "./logger.js";
@@ -53,7 +57,16 @@ export type ProjectApplication = {
 
 type ServiceNamesMetadata = { readonly names: readonly string[] };
 
-type MiddlewareReference = { readonly file: string; readonly name: string };
+type MiddlewareReference = {
+	readonly file: string;
+	readonly name: string;
+	/** On a principal guard. */
+	readonly requiresPrincipal?: boolean;
+	readonly permissions?: readonly string[];
+	readonly rejects?: readonly { readonly type: string; readonly status: number }[];
+	/** On a `requireAuth` guard, with the schemes it allows. */
+	readonly authentication?: { readonly schemes: readonly string[] };
+};
 
 /** The parts of a `routaRoutes` entry that building the application reads. */
 type RouteMetadata = {
@@ -127,7 +140,7 @@ export async function loadProject(
 	// The metadata declares schemes exactly when src/routa.ts configures authentication, which
 	// assertAuthenticationMetadata confirms. Without it, no guard can run, so none is checked.
 	const routes = await loadRoutes(load, metadata.routaRoutes, replacements, {
-		checkFolderGuards: metadata.routaAuthenticationSchemes !== undefined,
+		authenticationSchemes: metadata.routaAuthenticationSchemes,
 		onInvalidExport: definition?.onInvalidExport,
 	});
 	const config =
@@ -367,8 +380,8 @@ function pairServices(
  * Assembles the Hono route list: each route module's method contracts, with the filesystem,
  * route-file, and method middleware chained in order and each scope's services paired.
  *
- * @param options - Whether to refuse folder `requireAuth` guards the metadata does not list,
- *   which matters only when the project configures authentication
+ * @param options - The schemes the metadata declares. Folder guards are checked only when it
+ *   declares some, because no guard can run without authentication.
  * @throws If a route file does not export a default route config or is missing a method contract
  */
 async function loadRoutes(
@@ -376,7 +389,7 @@ async function loadRoutes(
 	metadata: readonly RouteMetadata[],
 	replacements: ServiceReplacements,
 	options: {
-		readonly checkFolderGuards: boolean;
+		readonly authenticationSchemes: readonly string[] | undefined;
 		readonly onInvalidExport: ((file: string) => void) | undefined;
 	},
 ): Promise<HonoRoute[]> {
@@ -416,10 +429,17 @@ async function loadRoutes(
 				chainMetadata,
 				options.onInvalidExport,
 			);
-			if (options.checkFolderGuards) {
+			const routeMiddleware = routeConfig.middleware ?? [];
+			if (options.authenticationSchemes) {
 				await assertFolderGuardsListed(load, route, chainMetadata, options.onInvalidExport);
 			}
-			const routeMiddleware = routeConfig.middleware ?? [];
+			assertRouteMiddlewarePresent(
+				[...routeMiddleware, ...(contract.middleware ?? [])],
+				chainMetadata.filter((item) => item.file === route.file),
+				options.authenticationSchemes ?? [],
+				`${method} ${route.path} in ${route.file}`,
+				() => options.onInvalidExport?.(route.file),
+			);
 			const middleware = [...fileMiddleware, ...routeMiddleware, ...(contract.middleware ?? [])];
 			const methodServices = pairServices(
 				contract.services,
@@ -485,16 +505,80 @@ async function assertFolderGuardsListed(
 			if (
 				typeof value === "object"
 				&& value !== null
-				&& isAuthenticationGuard(value)
+				&& (isAuthenticationGuard(value)
+					|| ("requiresPrincipal" in value
+						&& value.requiresPrincipal === true
+						&& "run" in value
+						&& typeof value.run === "function"))
 				&& !chain.some((item) => item.file === file && item.name === name)
 			) {
 				onInvalidExport?.(file);
+				if (!isAuthenticationGuard(value)) {
+					throw new Error(
+						`${file} exports ${name}, a principal guard absent from .routa/routes.gen.ts. Export it by name with export const, declared directly, and run routa generate.`,
+					);
+				}
 				const declared = name === "default" ? "signedIn" : name;
 				throw new Error(
 					`${file} exports ${name}, a requireAuth() guard .routa/routes.gen.ts does not list, so it would not run and the routes below would be public. Write it as export const ${declared} = requireAuth({ ... }), or re-export a const declared that way, then run routa generate.`,
 				);
 			}
 		}
+	}
+}
+
+/**
+ * Refuses a route whose own middleware no longer holds everything the metadata lists, in order.
+ * `routa generate` reads a middleware list where it is declared, so application code that changes
+ * the list afterwards would serve the route without middleware its contract and OpenAPI declare.
+ * Middleware the metadata does not list is allowed.
+ *
+ * Middleware is recognized by its rejections, permissions and principal requirement, so another
+ * one that declares the same counts as the listed one.
+ *
+ * @param live - The route-level then method-level middleware the runtime will register
+ * @param listed - The same part of the chain, as the metadata lists it
+ * @param schemes - Every configured scheme, which a `requireAuth` without its own list accepts
+ * @throws When listed middleware is missing, moved, or accepts a scheme the metadata does not list
+ */
+function assertRouteMiddlewarePresent(
+	live: readonly Middleware[],
+	listed: readonly MiddlewareReference[],
+	schemes: readonly string[],
+	label: string,
+	onMissing: () => void,
+): void {
+	const matches = (item: MiddlewareReference, candidate: Middleware): boolean => {
+		if (item.authentication) {
+			if (!isAuthenticationGuard(candidate)) return false;
+			const requirement = guardRequirement(candidate, `A guard on ${label}`);
+			const allowed = item.authentication.schemes;
+			return (requirement === "any" ? schemes : requirement).every((name) =>
+				allowed.includes(name),
+			);
+		}
+		const permissions = candidate.openapi?.permissions ?? [];
+		return (
+			(!item.requiresPrincipal || candidate.requiresPrincipal === true)
+			&& (item.permissions ?? []).every((permission) => permissions.includes(permission))
+			&& (item.rejects ?? []).every(
+				({ type, status }) => candidate.rejects?.[type]?.status === status,
+			)
+		);
+	};
+	let next = 0;
+
+	for (const item of listed) {
+		while (next < live.length && !matches(item, live[next]!)) next++;
+
+		if (next === live.length) {
+			onMissing();
+			throw new Error(
+				`${label} does not run ${item.name} as .routa/routes.gen.ts lists it, so the route would not enforce what its contract declares. Do not change a middleware list after declaring it. If the source changed, run routa generate.`,
+			);
+		}
+
+		next++;
 	}
 }
 

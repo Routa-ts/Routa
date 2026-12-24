@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
 	authenticationOutcomes,
+	authorizationProblem,
 	isHeaderName,
 	requestIdHeader,
 	reservedResponseHeaders,
@@ -78,6 +79,8 @@ type DeclaredCookie = ProjectedCookie & { declaration: string };
 
 /** One named outcome that can end an operation: a route outcome or a middleware reject. */
 type ProjectedOutcome = ProjectedResponse & {
+	/** Resolved middleware declaration, independent of the local import name. */
+	rejectionSource?: string;
 	name: string;
 	/** Every outcome a merged response stands for, when it stands for more than one. */
 	names?: readonly string[];
@@ -194,6 +197,29 @@ export function projectContractSchemas(
 		components: projector.componentSchemas(),
 		diagnostics: projector.diagnostics.filter((item) => item.severity === "error"),
 		warnings: projector.diagnostics.filter((item) => item.severity === "warning"),
+	};
+}
+
+function projectedAuthorizationDenial(middleware: string): ProjectedOutcome {
+	const name = authorizationProblem.code;
+	return {
+		name,
+		status: authorizationProblem.status,
+		description: authorizationProblem.title,
+		rejectionSource: "@routa-ts/core#authorizationDenied",
+		producer: `middleware ${middleware}`,
+		label: `"${name}" (a reject of middleware ${middleware})`,
+		headers: { "cache-control": { required: true, schema: { type: "string", const: "no-store" } } },
+		schema: {
+			type: "object",
+			required: Object.keys(authorizationProblem),
+			properties: Object.fromEntries(
+				Object.entries(authorizationProblem).map(([key, value]) => [
+					key,
+					{ type: typeof value, const: value },
+				]),
+			),
+		},
 	};
 }
 
@@ -658,11 +684,13 @@ class SchemaProjector {
 
 			const value = propertyValue(contract, "rejects");
 
-			if (!value) {
-				continue;
-			}
-
-			for (const reject of this.outcomes(value, source, lifecycle, item.name)) {
+			const outcomes =
+				item.rejects[0]?.source === "@routa-ts/core#authorizationDenied"
+					? [projectedAuthorizationDenial(item.name)]
+					: value
+						? this.outcomes(value, source, lifecycle, item.name)
+						: [];
+			for (const reject of outcomes) {
 				if (site.method === "head" && reject.schema) {
 					this.operationProblem(site, {
 						code: "ROUTA_RESPONSE_BODYLESS_SCHEMA",
@@ -722,14 +750,22 @@ class SchemaProjector {
 		const byName = new Map<string, ProjectedOutcome>();
 		const byStatus = new Map<number, ProjectedOutcome[]>();
 
-		for (const outcome of outcomes) {
+		for (const declaration of outcomes) {
+			const outcome = { ...declaration };
 			const names = outcome.names ?? [outcome.name];
 			const taken = names.find((name) => byName.has(name));
 
 			if (taken !== undefined) {
+				const previous = byName.get(taken)!;
+				if (outcome.rejectionSource && outcome.rejectionSource === previous.rejectionSource) {
+					previous.producer += ` and ${outcome.producer}`;
+					previous.label += ` and ${outcome.label}`;
+					continue;
+				}
+
 				this.operationProblem(site, {
 					code: "ROUTA_OUTCOME_NAME_COLLISION",
-					message: `Outcome "${taken}" is declared by ${byName.get(taken)!.producer} and by ${outcome.producer}`,
+					message: `Outcome "${taken}" is declared by ${previous.producer} and by ${outcome.producer}`,
 					suggestion:
 						"Every outcome that can end an operation needs its own name, because the handler result names its outcome. Rename one of them.",
 				});
@@ -768,6 +804,7 @@ class SchemaProjector {
 				names: _names,
 				status: _status,
 				producer: _producer,
+				rejectionSource: _rejectionSource,
 				label: _label,
 				...response
 			} = alternatives[0]!;
@@ -1192,6 +1229,9 @@ class SchemaProjector {
 				kind === "route"
 					? "route responses need an inline object of outcomes"
 					: "middleware rejects need an inline object of outcomes",
+				kind === "route"
+					? undefined
+					: "Write rejects in place or use rejects: authorizationDenied.rejects directly or through a const alias.",
 			);
 		}
 
@@ -1234,6 +1274,9 @@ class SchemaProjector {
 				name,
 				status,
 				producer,
+				...(middleware === undefined
+					? {}
+					: { rejectionSource: entry.declaration ?? `${entry.file}:${outcome.pos}` }),
 				label:
 					middleware === undefined
 						? `"${name}"`

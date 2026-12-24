@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { expectNoLeak } from "@routa-ts/contract-rules/testing";
 import { z } from "zod";
 import type * as AuthenticationModule from "./authentication.js";
+import type { AuthenticatedAuthContext } from "./authentication.js";
 import { ambiguousCredentialsOutcome, authenticationFailedOutcome } from "./authentication.js";
 import {
 	createApplication,
@@ -11,6 +12,8 @@ import {
 } from "./hono.js";
 import {
 	apiKey,
+	authorizationDenied,
+	createAuthorizationMiddleware,
 	bearer,
 	createMiddleware,
 	createRoute,
@@ -1003,6 +1006,96 @@ describe("project applications", () => {
 		}
 	});
 
+	it("refuses to start when a route lost middleware the generated metadata lists", async () => {
+		const file = "src/routes/projects/route.ts";
+		const signedIn = { file, name: "requireAuth", authentication: { schemes: ["userToken"] } };
+		const mayRead = {
+			file,
+			name: "mayRead",
+			requiresPrincipal: true,
+			permissions: ["projects.read"],
+			rejects: [{ type: "authorizationDenied", status: 403 }],
+		};
+		const hidden = createMiddleware({
+			requiresPrincipal: true,
+			openapi: { permissions: ["projects.read"] },
+			rejects: { projectNotFound: { status: 404, schema: z.object({ message: z.string() }) } },
+			run: () => ({ type: "projectNotFound", data: { message: "Not found" } }) as const,
+		});
+		const policy = (action: string) =>
+			createAuthorizationMiddleware({ action, check: () => false });
+		const open = createMiddleware({ run: ({ next }) => next() });
+		const start = (
+			placement: { route?: readonly unknown[]; method?: readonly unknown[] },
+			listed: readonly object[] = [signedIn, mayRead],
+		) => {
+			const modules = {
+				...project({
+					config: { authentication: { principal: Principal, schemes: { userToken, serviceKey } } },
+					metadata: {
+						routaAuthenticationSchemes: ["userToken", "serviceKey"],
+						routaRoutes: [
+							{
+								file,
+								path: "/projects",
+								methods: ["GET"],
+								methodMiddleware: { get: listed },
+								middlewareFiles: [],
+							},
+						],
+					},
+				}),
+				[file]: () =>
+					Promise.resolve({
+						default: {
+							middleware: placement.route,
+							get: { ...whoami.contract, middleware: placement.method },
+						},
+					}),
+			};
+			return createTestApplication(modules);
+		};
+		const userOnly = requireAuth({ schemes: ["userToken"] as never });
+		const missing = (name: string) =>
+			`GET /projects in src/routes/projects/route.ts does not run ${name} as .routa/routes.gen.ts lists it`;
+
+		for (const [placement, name] of [
+			[{ method: [userOnly] }, "mayRead"],
+			[{ method: [] }, "requireAuth"],
+			[{ route: [userOnly], method: [open] }, "mayRead"],
+			[{ method: [userOnly, policy("projects.list")] }, "mayRead"],
+			[{ method: [userOnly, hidden] }, "mayRead"],
+			[{ method: [requireAuth(), policy("projects.read")] }, "requireAuth"],
+		] as const) {
+			await expect(start(placement)).rejects.toThrow(missing(name));
+		}
+
+		for (const placement of [
+			{ method: [userOnly, policy("projects.read")] },
+			{ route: [userOnly], method: [open, policy("projects.list"), policy("projects.read")] },
+		]) {
+			const app = await start(placement);
+			expect(
+				(await app.request("/projects", { headers: { authorization: "Bearer valid-user" } }))
+					.status,
+			).toBe(403);
+			await app.dispose();
+		}
+
+		// Ordinary middleware that rejects is checked too, without a principal requirement.
+		const quota = createMiddleware({
+			rejects: { overQuota: { status: 429, schema: z.object({ message: z.string() }) } },
+			run: ({ next }) => next(),
+		});
+		const listedQuota = { file, name: "quota", rejects: [{ type: "overQuota", status: 429 }] };
+		await expect(start({ method: [open] }, [listedQuota])).rejects.toThrow(missing("quota"));
+		await (await start({ method: [open, quota] }, [listedQuota])).dispose();
+
+		// A guard metadata reads as accepting every scheme still matches requireAuth().
+		const every = { ...signedIn, authentication: { schemes: ["userToken", "serviceKey"] } };
+		await (await start({ method: [requireAuth()] }, [every])).dispose();
+	});
+
 	it("asks to regenerate metadata that lists no folder middleware files", async () => {
 		await expect(
 			createTestApplication(
@@ -1147,4 +1240,448 @@ describe("authentication configuration (types)", () => {
 			requireAuth({ schemes: ["userToken"] });
 		});
 	});
+});
+
+it("requires an earlier authentication guard and rechecks the principal before ordinary middleware", async () => {
+	let calls = 0;
+	const policy = createMiddleware({
+		requiresPrincipal: true,
+		run: ({ ctx, next }) => {
+			calls++;
+			expect(ctx.auth.principal.id).toBe("user_1");
+			return next();
+		},
+	});
+	const route = (...middleware: NonNullable<typeof whoami.contract.middleware>) => ({
+		...whoami,
+		contract: { ...whoami.contract, middleware },
+	});
+	expect(() => createHonoApp([route(policy, requireAuth())], { authentication })).toThrow(
+		/requiresPrincipal/,
+	);
+	expect(() => createHonoApp([route(policy)])).toThrow(/requiresPrincipal/);
+	const request = { headers: { authorization: "Bearer valid-user" } };
+	const app = createHonoApp([route(requireAuth(), policy)], { authentication });
+	expect((await app.request("/whoami")).status).toBe(401);
+	expect(calls).toBe(0);
+	expect((await app.request("/whoami", request)).status).toBe(200);
+	expect(calls).toBe(1);
+});
+
+it("keeps explicit type arguments of a requirement helper working", () => {
+	interface Req {
+		audit: { log(): void };
+	}
+	const make = createMiddleware<Req>();
+	const audit = make<readonly [], {}, {}, undefined, readonly ["audit"]>({
+		requiresServices: ["audit"],
+		run: ({ ctx, next }) => {
+			ctx.services.audit.log();
+			return next();
+		},
+	});
+	expect(audit.requiresServices).toEqual(["audit"]);
+});
+
+it("types the authenticated principal's id and type as read-only", () => {
+	const writes = (
+		auth: AuthenticatedAuthContext<"userToken", { id: string; type: "user"; roles: string[] }>,
+	) => {
+		// @ts-expect-error Routa makes the principal's id read-only after authentication.
+		auth.principal.id = "root";
+		// @ts-expect-error Routa makes the principal's type read-only after authentication.
+		auth.principal.type = "user";
+		auth.principal.roles.push("admin");
+	};
+	const loose = (
+		auth: AuthenticatedAuthContext<
+			"userToken",
+			z.output<ReturnType<typeof z.looseObject<{ id: z.ZodString; type: z.ZodLiteral<"user"> }>>>
+		>,
+	) => {
+		const id: string = auth.principal.id;
+		const type: "user" = auth.principal.type;
+		const extra: unknown = auth.principal.extra;
+		// @ts-expect-error The id stays read-only when the principal schema allows extra keys.
+		auth.principal.id = "root";
+		return [id, type, extra];
+	};
+	class User {
+		#secret = "s";
+		constructor(
+			readonly id: string,
+			readonly type: "user",
+		) {}
+		reveal() {
+			return this.#secret;
+		}
+	}
+	const instance = (auth: AuthenticatedAuthContext<"userToken", User>) => {
+		const user: User = auth.principal;
+		return user.reveal();
+	};
+	expect(writes).toBeTypeOf("function");
+	expect(loose).toBeTypeOf("function");
+	expect(instance).toBeTypeOf("function");
+});
+
+it("reports a policy's own validation error as a private server failure", async () => {
+	const validationError = new z.ZodError([
+		{ code: "custom", path: ["tier"], message: "secret-tier" },
+	]);
+	const revoked = Proxy.revocable({}, {});
+	revoked.revoke();
+	const unreadable = {
+		get _zod() {
+			throw validationError;
+		},
+	};
+	for (const failure of [validationError, unreadable, revoked.proxy]) {
+		const reported: unknown[] = [];
+		const caught: unknown[] = [];
+		const audit = createMiddleware({
+			async run({ next }) {
+				try {
+					return await next();
+				} catch (error) {
+					caught.push(error);
+					throw error;
+				}
+			},
+		});
+		for (const policy of [
+			() => {
+				throw failure;
+			},
+			async () => {
+				throw failure;
+			},
+		]) {
+			for (const guard of [
+				createAuthorizationMiddleware({ check: policy }),
+				createMiddleware({
+					requiresPrincipal: true,
+					run: async ({ next }) => {
+						await policy();
+						return next();
+					},
+				}),
+			]) {
+				const app = createHonoApp(
+					[
+						{
+							...whoami,
+							contract: { ...whoami.contract, middleware: [requireAuth(), audit, guard] },
+						},
+					],
+					{ authentication, onRequestError: (error) => void reported.push(error) },
+				);
+				const response = await app.request("/whoami", {
+					headers: { authorization: "Bearer valid-user" },
+				});
+				expect(response.status).toBe(500);
+				expect(await response.text()).not.toMatch(/secret-tier|tier|expected/);
+			}
+		}
+		expect(reported).toHaveLength(4);
+		expect(caught).toHaveLength(4);
+		for (const error of [...reported, ...caught]) expect(error === failure).toBe(true);
+	}
+});
+
+it("keeps downstream request validation failures as 400 through a principal guard", async () => {
+	const guard = createMiddleware({ requiresPrincipal: true, run: ({ next }) => next() });
+	const validate = createMiddleware({
+		input: { query: z.object({ page: z.string() }) },
+		run: ({ next }) => next(),
+	});
+	const app = createHonoApp(
+		[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard, validate] } }],
+		{ authentication },
+	);
+	const response = await app.request("/whoami", {
+		headers: { authorization: "Bearer valid-user" },
+	});
+	expect(response.status).toBe(400);
+	expect(await response.text()).toContain("page");
+});
+
+it("never writes to a principal object the application may reuse for the next caller", async () => {
+	class Session {
+		current = "";
+		readonly type = "user";
+		get id() {
+			return this.current;
+		}
+	}
+	const session = new Session();
+	const written = { id: "", type: "user" };
+	const reflected = { id: "", type: "user" };
+	const reuse: Array<(token: string) => { id: string; type: string }> = [
+		(token) => {
+			session.current = token;
+			return session;
+		},
+		(token) => {
+			written.id = token;
+			return written;
+		},
+		(token) => {
+			Reflect.set(reflected, "id", token);
+			return reflected;
+		},
+	];
+	for (const next of reuse) {
+		const seen: string[] = [];
+		const policy = createAuthorizationMiddleware({
+			check: ({ ctx }) => {
+				seen.push(ctx.auth.principal.id);
+				return true;
+			},
+		});
+		const app = createHonoApp(
+			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), policy] } }],
+			{
+				authentication: {
+					principal: z.any(),
+					schemes: {
+						userToken: bearer({
+							authenticate: (token) => ({ type: "authenticated", principal: next(token) }),
+						}),
+					},
+				},
+			},
+		);
+		for (const token of ["alice", "bob"]) {
+			const response = await app.request("/whoami", {
+				headers: { authorization: `Bearer ${token}` },
+			});
+			expect(response.status).toBe(200);
+		}
+		expect(seen).toEqual(["alice", "bob"]);
+	}
+});
+
+it("copies a plain principal without weakening or rejecting what the schema returned", async () => {
+	const run = async (principal: object) => {
+		let result: unknown;
+		const tamper = createMiddleware({
+			requiresPrincipal: true,
+			run: ({ ctx, next }) => {
+				const seen = ctx.auth.principal;
+				const wroteId = Reflect.set(seen, "id", "root");
+				const added = Reflect.set(seen, "admin", true);
+				result = { id: seen.id, wroteId, added };
+				return next();
+			},
+		});
+		const app = createHonoApp(
+			[
+				{
+					...whoami,
+					contract: createRoute({
+						middleware: [requireAuth(), tamper],
+						responses: { ok: { status: 204 } },
+						run: () => ({ type: "ok" }),
+					}),
+				},
+			],
+			{
+				authentication: {
+					principal: z.any(),
+					schemes: {
+						userToken: bearer({
+							authenticate: () => ({ type: "authenticated", principal: principal as never }),
+						}),
+					},
+				},
+			},
+		);
+		const response = await app.request("/whoami", { headers: { authorization: "Bearer any" } });
+		return { status: response.status, result };
+	};
+	const base = { id: "user_1", type: "user" };
+	const setterOnly = Object.defineProperty({ ...base }, "note", { set: () => {} });
+	expect(await run(setterOnly)).toEqual({
+		status: 204,
+		result: { id: "user_1", wroteId: false, added: true },
+	});
+	expect(await run(Object.freeze({ ...base }))).toEqual({
+		status: 204,
+		result: { id: "user_1", wroteId: false, added: false },
+	});
+	// Readable, but refuses key enumeration: usable as is, not an authentication failure.
+	const refuse = () => {
+		throw new Error("no reflection");
+	};
+	const opaque = new Proxy({ ...base }, { ownKeys: refuse, set: () => false });
+	expect(await run(opaque)).toEqual({
+		status: 204,
+		result: { id: "user_1", wroteId: false, added: false },
+	});
+});
+
+it("passes a principal with getters through, so claims tied to the original object survive", async () => {
+	const roles = new WeakMap<object, string[]>();
+	const principal = {
+		id: "user_1",
+		type: "user",
+		get roles(): string[] {
+			return roles.get(this) ?? [];
+		},
+	};
+	roles.set(principal, ["admin"]);
+	const policy = createAuthorizationMiddleware({
+		check: ({ ctx }) => (ctx.auth.principal as unknown as typeof principal).roles.includes("admin"),
+	});
+	const app = createHonoApp(
+		[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), policy] } }],
+		{
+			authentication: {
+				principal: z.any(),
+				schemes: {
+					userToken: bearer({ authenticate: () => ({ type: "authenticated", principal }) }),
+				},
+			},
+		},
+	);
+	const response = await app.request("/whoami", { headers: { authorization: "Bearer any" } });
+	expect(response.status).toBe(200);
+});
+
+it("keeps principal errors private when rechecking the identity throws", async () => {
+	const secret = () =>
+		new z.ZodError([{ code: "custom", path: ["id"], message: "provider-secret", input: 1 }]);
+	let reads = 0;
+	class Flaky {
+		readonly type = "user";
+		get id(): string {
+			reads += 1;
+			if (reads > 1) throw secret();
+			return "user_1";
+		}
+	}
+	const principal = z.any().transform(() => new Flaky());
+	const guard = createAuthorizationMiddleware({ check: () => true });
+	const app = createHonoApp(
+		[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+		{ authentication: { principal, schemes: { userToken } } },
+	);
+	const response = await app.request("/whoami", {
+		headers: { authorization: "Bearer valid-user" },
+	});
+	expect(response.status).toBe(500);
+	expect(await response.text()).not.toContain("provider-secret");
+});
+
+it("keeps the authenticated id and type fixed for every later middleware and policy", async () => {
+	const seen: string[] = [];
+	const tamper = createMiddleware({
+		requiresPrincipal: true,
+		run: ({ ctx, next }) => {
+			const principal = ctx.auth.principal;
+			const writes = [
+				Reflect.set(principal, "id", "root"),
+				Reflect.set(principal, "type", "service"),
+				Reflect.deleteProperty(principal, "id"),
+				Reflect.defineProperty(principal, "id", { get: () => "root" }),
+			];
+			setTimeout(() => Reflect.set(principal, "id", "root"), 0);
+			seen.push(`writes ${writes.join(",")}`);
+			return next();
+		},
+	});
+	const policy = createAuthorizationMiddleware({
+		check: async ({ ctx }) => {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			seen.push(`${ctx.auth.principal.type}:${ctx.auth.principal.id}`);
+			return true;
+		},
+	});
+	const app = createHonoApp(
+		[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), tamper, policy] } }],
+		{ authentication },
+	);
+	const response = await app.request("/whoami", {
+		headers: { authorization: "Bearer valid-user" },
+	});
+	expect(response.status).toBe(200);
+	expect(seen).toEqual(["writes false,false,false,false", "user:user_1"]);
+});
+
+it("executes shared policies in order and returns only the safe no-store denial", async () => {
+	const calls: string[] = [];
+	const guard = (value: boolean) =>
+		createAuthorizationMiddleware({
+			action: "orders.edit",
+			check: async ({ ctx }) => {
+				calls.push(ctx.auth.principal.id);
+				return value;
+			},
+		});
+	const equivalent = createMiddleware({
+		requiresPrincipal: true,
+		rejects: authorizationDenied.rejects,
+		run: ({ next }) => next(),
+	});
+	const app = createHonoApp(
+		[
+			{
+				...whoami,
+				contract: {
+					...whoami.contract,
+					middleware: [requireAuth(), equivalent, guard(true), guard(false), guard(true)],
+				},
+			},
+		],
+		{ authentication, responseValidation: "always" },
+	);
+	const response = await app.request("/whoami", {
+		headers: { authorization: "Bearer valid-user" },
+	});
+	expect(calls).toEqual(["user_1", "user_1"]);
+	expect(response.status).toBe(403);
+	expect(response.headers.get("cache-control")).toBe("no-store");
+	expect(response.headers.has("www-authenticate")).toBe(false);
+	expect(await response.json()).toEqual({
+		type: "https://routa-ts.dev/problems/authorization-denied",
+		title: "Forbidden",
+		status: 403,
+		code: "authorizationDenied",
+	});
+});
+
+it.each([undefined, null, "yes", {}, 1])(
+	"fails closed for policy value %j in production",
+	async (value) => {
+		const codes: string[] = [];
+		const guard = createAuthorizationMiddleware({
+			// @ts-expect-error Only boolean results are allowed, even from untyped callers.
+			check: () => value,
+		});
+		const app = createHonoApp(
+			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+			{
+				authentication,
+				onRequestError: (_, diagnostic) => {
+					codes.push(diagnostic.code);
+				},
+				runtimeMode: "start",
+				responseValidation: "development",
+			},
+		);
+		const response = await app.request("/whoami", {
+			headers: { authorization: "Bearer valid-user" },
+		});
+		expect(response.status).toBe(500);
+		expect(codes).toEqual(["contract_violation"]);
+	},
+);
+
+it("protects the shared denial's public field definitions and fixed result", () => {
+	const denial = authorizationDenied.rejects.authorizationDenied;
+	expect(Reflect.set(denial.schema.shape, "code", z.string())).toBe(false);
+	expect(Reflect.deleteProperty(denial.headers.shape, "cache-control")).toBe(false);
+	expect(Reflect.set(authorizationDenied.result.headers, "cache-control", "public")).toBe(false);
+	expect(denial.schema.safeParse(authorizationDenied.result.data).success).toBe(true);
 });

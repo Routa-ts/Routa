@@ -214,11 +214,29 @@ export type AuthenticationConfig = {
 /** `ctx.auth` for a request that presented no credential. */
 export type AnonymousAuthContext = { readonly status: "anonymous" };
 
+/**
+ * A principal whose `id` and `type` are read-only, as Routa makes them after authentication.
+ * Its other fields stay the application's.
+ */
+export type AuthenticatedPrincipal<TPrincipal> = TPrincipal extends object
+	? ReadonlyIdentity<TPrincipal> extends TPrincipal
+		? ReadonlyIdentity<TPrincipal>
+		: // A class with private members cannot be rebuilt as a mapped type; keep it as declared.
+			TPrincipal
+	: TPrincipal;
+
+// Key remapping keeps named fields next to an index signature, which Omit would drop.
+type ReadonlyIdentity<TPrincipal> = {
+	[K in keyof TPrincipal as K extends "id" | "type" ? never : K]: TPrincipal[K];
+} & {
+	readonly [K in keyof TPrincipal as K extends "id" | "type" ? K : never]: TPrincipal[K];
+};
+
 /** `ctx.auth` for a request whose credential the scheme's authenticator accepted. */
 export type AuthenticatedAuthContext<TScheme extends string = string, TPrincipal = Principal> = {
 	readonly status: "authenticated";
 	readonly scheme: TScheme;
-	readonly principal: TPrincipal;
+	readonly principal: AuthenticatedPrincipal<TPrincipal>;
 };
 
 /** `ctx.auth`: anonymous, or authenticated through one scheme with a parsed principal. */
@@ -694,7 +712,7 @@ function markRequirement<T extends object>(contract: T, requirement: Requirement
  * @param where - Names the middleware in the message, such as `middleware[0] on GET /orders`
  * @throws {TypeError} When the mark holds anything `requireAuth` does not write
  */
-function guardRequirement(item: object, where: string): Requirement {
+export function guardRequirement(item: object, where: string): Requirement {
 	const { value } = Object.getOwnPropertyDescriptor(item, requirementKey) ?? {};
 
 	if (value === "any") {
@@ -1054,6 +1072,18 @@ export function routeAuthentication<TItem extends object>(
 			? guardRequirement(item, `middleware[${index}] on ${label}`)
 			: undefined,
 	);
+	let enforced = false;
+	for (const [index, item] of middleware.entries()) {
+		if (
+			"requiresPrincipal" in item
+			&& (item.requiresPrincipal !== true || !authentication || !enforced)
+		) {
+			throw new Error(
+				`requiresPrincipal: true on ${label} middleware[${index}] needs configured authentication and an earlier requireAuth().`,
+			);
+		}
+		if (requirements[index]) enforced = true;
+	}
 	const guarded = requirements.filter((requirement) => requirement !== undefined);
 
 	if (!authentication) {
@@ -1269,7 +1299,7 @@ function challengeAll(schemes: readonly RuntimeScheme[]): string {
 
 /** The result of credential orchestration for one request. */
 export type ResolvedAuthentication =
-	| { readonly auth: AuthContext }
+	| { readonly auth: AuthContext; readonly identity?: Principal }
 	| { readonly failed: { readonly challenge: string } }
 	| { readonly ambiguous: true };
 
@@ -1440,10 +1470,10 @@ async function authenticate(
 	}
 
 	// A schema typed through `any`, such as z.any(), can output a value without the base fields.
-	let principal: boolean;
+	let principal: Principal | undefined;
 
 	try {
-		principal = isPrincipal(parsed.data);
+		principal = principalIdentity(parsed.data);
 	} catch (error) {
 		// A getter on the parsed value threw; its error may carry application or provider detail.
 		throw new AuthenticatorError(scheme.name, error, "result");
@@ -1456,17 +1486,57 @@ async function authenticate(
 	}
 
 	return {
-		auth: Object.freeze({ status: "authenticated", scheme: scheme.name, principal: parsed.data }),
+		auth: Object.freeze({
+			status: "authenticated",
+			scheme: scheme.name,
+			principal: requestPrincipal(parsed.data as object, principal),
+		}) as AuthContext,
+		identity: principal,
 	};
 }
 
-/** Whether a value carries the string `id` and `type` every principal has. */
-function isPrincipal(value: unknown): boolean {
+/**
+ * The principal this request exposes: a copy of a plain object whose `id` and `type` are
+ * read-only, as `Principal` types them, so later middleware cannot change who a policy sees.
+ *
+ * The object the schema produced is never written to. It can belong to the application, which may
+ * reuse it for the next caller, and a permanent lock on it would hand that caller this identity.
+ * What cannot be copied faithfully is exposed as is: a class instance, an object with getters, or
+ * a proxy that refuses reflection. Request execution compares its identity before each
+ * principal-requiring middleware.
+ */
+function requestPrincipal(value: object, identity: Principal): object {
+	try {
+		const prototype: unknown = Object.getPrototypeOf(value);
+		if (prototype !== null && prototype !== Object.prototype) return value;
+
+		const fields = Object.getOwnPropertyDescriptors(value) as PropertyDescriptorMap;
+		// A getter may read state tied to the original object, which a copy would lose.
+		if (Reflect.ownKeys(fields).some((key) => fields[key as string]?.get)) return value;
+
+		for (const key of ["id", "type"] as const) {
+			fields[key] = {
+				value: identity[key],
+				enumerable: fields[key]?.enumerable ?? true,
+				writable: false,
+				configurable: false,
+			};
+		}
+		const copy = Object.create(prototype, fields) as object;
+		return Object.isExtensible(value) ? copy : Object.preventExtensions(copy);
+	} catch {
+		// A proxy trap threw. The principal already parsed, so this is not an authentication failure.
+		return value;
+	}
+}
+
+/** Capture the validated identity separately from the application-owned principal object. */
+function principalIdentity(value: unknown): Principal | undefined {
 	const { id, type } = (typeof value === "object" && value !== null ? value : {}) as {
 		id?: unknown;
 		type?: unknown;
 	};
-	return typeof id === "string" && typeof type === "string";
+	return typeof id === "string" && typeof type === "string" ? { id, type } : undefined;
 }
 
 /**

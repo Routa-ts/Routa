@@ -4,6 +4,7 @@ import { ZodError, type z } from "zod";
 import {
 	type AuthContext,
 	authenticationFailure,
+	type Principal,
 	resolveAuthentication,
 	type RouteAuthentication,
 } from "./authentication.js";
@@ -127,6 +128,7 @@ type Stage = {
 	readonly services: ServiceMapping | undefined;
 	/** The request's `ctx.auth`, the same in every stage; absent without authentication. */
 	readonly auth?: AuthContext | undefined;
+	readonly principalIdentity: Principal | undefined;
 	readonly signal: AbortSignal;
 	/** The request's identity, the same in every stage. */
 	readonly identity: RequestIdentity;
@@ -212,6 +214,7 @@ export function createRequestExecutor(
 			ctx: middlewareContext(ctx, options.env),
 			services: options.services,
 			auth: resolved?.auth,
+			principalIdentity: resolved?.identity,
 			signal: requestLifetimes.get(request)?.signal ?? new AbortController().signal,
 			identity: identityOf(state),
 			logger: state.logger,
@@ -242,7 +245,8 @@ export function createRequestExecutor(
 		} catch (error) {
 			if (requestLifetimes.get(request)?.isCancellation(thrownValue(error)))
 				return stoppingResponse();
-			response = failedResponse(error);
+			const stage = failures.of(error);
+			response = failedResponse(error, stage === "policy");
 
 			// Only a failure Routa answers with a server error is unexpected. Rejected input answers
 			// 4xx; declared outcomes and rejects never reach this catch.
@@ -253,7 +257,7 @@ export function createRequestExecutor(
 					// Classified by what was thrown, so a body's own throw is unexpected, not a violation.
 					code: requestErrorCode(thrown),
 					// Every part of the chain records its stage; `handler` is never reached.
-					stage: failures.of(error) ?? "handler",
+					stage: stage === "policy" ? "middleware" : (stage ?? "handler"),
 					...identityOf(state),
 					method: loggedMethod(request.method),
 					route: options.path,
@@ -415,7 +419,7 @@ async function runWithMiddleware(
 		run: NonNullable<RuntimeMiddlewareContract["run"]>,
 		stages: readonly Stage[],
 	): Promise<Response> {
-		const { ctx, services } = stages.at(-1) as Stage;
+		const { ctx, services, auth, principalIdentity } = stages.at(-1) as Stage;
 		assertMiddlewareRequires(item.requires, ctx);
 		assertMiddlewareServices(item.requiresServices, services, label(index));
 
@@ -437,7 +441,11 @@ async function runWithMiddleware(
 			return continuation;
 		}
 		let result: unknown;
+		const requiresPrincipal = item.requiresPrincipal;
 		try {
+			if (requiresPrincipal && !sameIdentity(auth, ctx.auth, principalIdentity)) {
+				throw new InvalidHandlerOutputError("Middleware requires an authenticated principal.");
+			}
 			result = Reflect.apply(run, item, [
 				{
 					input,
@@ -467,6 +475,11 @@ async function runWithMiddleware(
 				&& typeof result.then === "function"
 			)
 				result = await result;
+		} catch (error) {
+			// A guard's own validation failure is private. Failures from next() already
+			// have a stage, including downstream request input that must still answer 400.
+			if (requiresPrincipal) failures.mark(error, "policy");
+			throw error;
 		} finally {
 			finished = true;
 			// Promise.all([next(), audit()]) can reject while next() still uses services.
@@ -739,6 +752,24 @@ function servicesChanged(
 	services: ServiceMapping | undefined,
 ): boolean {
 	return services === undefined ? Object.hasOwn(ctx, "services") : ctx.services !== services;
+}
+
+/**
+ * Whether `ctx.auth` is still the request's authenticated context with the identity
+ * authentication produced. A principal getter that throws counts as a mismatch, so its error,
+ * which may carry provider detail, never reaches the response.
+ */
+function sameIdentity(
+	auth: AuthContext | undefined,
+	current: unknown,
+	identity: Principal | undefined,
+): boolean {
+	if (auth?.status !== "authenticated" || current !== auth || !identity) return false;
+	try {
+		return auth.principal.id === identity.id && auth.principal.type === identity.type;
+	} catch {
+		return false;
+	}
 }
 
 /**
@@ -1407,9 +1438,9 @@ export function isBodylessStatus(status: number): boolean {
  * Converts a failure into its HTTP response, without letting the failure break the conversion: a
  * value whose type cannot be checked, such as a revoked Proxy, is answered with the generic `500`.
  */
-function failedResponse(error: unknown): Response {
+function failedResponse(error: unknown, policy: boolean): Response {
 	try {
-		return errorResponse(error);
+		return errorResponse(error, policy);
 	} catch {
 		return internalErrorResponse();
 	}
@@ -1420,7 +1451,7 @@ function failedResponse(error: unknown): Response {
  *
  * @returns A response that maps known error types to problem JSON responses.
  */
-function errorResponse(error: unknown): Response {
+function errorResponse(error: unknown, policy: boolean): Response {
 	if (error instanceof InvalidHandlerOutputError) {
 		return problem("https://routa-ts.dev/problems/handler-output", "Invalid handler output", 500);
 	}
@@ -1437,7 +1468,7 @@ function errorResponse(error: unknown): Response {
 		);
 	}
 
-	if (error instanceof ZodError) {
+	if (!policy && error instanceof ZodError) {
 		return problem("https://routa-ts.dev/problems/validation", "Validation failed", 400, {
 			issues: error.issues.map((issue) => ({
 				path: issue.path,
@@ -1522,7 +1553,7 @@ function outputCodeError(
  * wrapped, so middleware that catches `next()` still sees what was thrown.
  */
 class FailureStages {
-	private readonly stages = new Map<unknown, RequestErrorStage>();
+	private readonly stages = new Map<unknown, RequestErrorStage | "policy">();
 
 	/** Runs `step`, marking a failure it throws or rejects with as happening in `stage`. */
 	async at<T>(stage: RequestErrorStage, step: () => T | Promise<T>): Promise<T> {
@@ -1545,11 +1576,11 @@ class FailureStages {
 	}
 
 	/** The stage where `error` was first seen, if it was. */
-	of(error: unknown): RequestErrorStage | undefined {
+	of(error: unknown): RequestErrorStage | "policy" | undefined {
 		return this.stages.get(error);
 	}
 
-	private mark(error: unknown, stage: RequestErrorStage): void {
+	mark(error: unknown, stage: RequestErrorStage | "policy"): void {
 		// The value application code threw shares the stage of the error Routa wrapped it in, so
 		// middleware that unwraps one from `next()` and rethrows it keeps the original stage.
 		for (const value of [error, thrownValue(error)]) {

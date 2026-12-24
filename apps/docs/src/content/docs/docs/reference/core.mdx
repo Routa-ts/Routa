@@ -525,28 +525,34 @@ type MiddlewareHelper<TServices extends object> = <
 	const TRejects extends MiddlewareRejectsSpec = Record<never, never>,
 	const TInput extends RouteInput | undefined = undefined,
 	const TNames extends readonly (keyof TServices & string)[] = readonly (keyof TServices & string)[],
+	const TPrincipal extends true | undefined = undefined,
 >(
-	contract: MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices> & {
+	contract: MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices, TPrincipal> & {
 		readonly requiresServices: TNames & RequirementListChecks<TServices, NoInfer<TNames>>
 		readonly rejects?: ResponseChecks<NoInfer<TRejects>>
 		readonly provides?: ReservedContextChecks<NoInfer<TProvides>>
 	},
-) => MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices>
+) => MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices, TPrincipal>
 ```
 
 `RequirementListChecks` fails a `requiresServices` list that is not a literal list, leaves out
 a name the requirement interface declares, or repeats one. `ResponseChecks` and
 `ReservedContextChecks` apply the same rules as the contract form.
 
-| Field              | Type                                                                    | Purpose                                        |
-| ------------------ | ----------------------------------------------------------------------- | ---------------------------------------------- |
-| `requires`         | `readonly string[]`                                                     | Context keys that must already exist           |
-| `requiresServices` | `readonly (keyof Requirements)[]`                                       | Helper form only: every requirement name, once |
-| `provides`         | `Record<string, ZodType>`                                               | Context keys this middleware adds              |
-| `rejects`          | `Record<string, { status; description?; schema?; headers?; cookies? }>` | Early responses it can return                  |
-| `input`            | Same shape as a route `input`                                           | Request data the middleware needs              |
-| `openapi`          | `{ security?, permissions? }`                                           | Metadata emitted into generated OpenAPI        |
-| `run`              | `({ input, ctx, next }) => …`                                           | The implementation                             |
+| Field               | Type                                                                    | Purpose                                              |
+| ------------------- | ----------------------------------------------------------------------- | ---------------------------------------------------- |
+| `requires`          | `readonly string[]`                                                     | Context keys that must already exist                 |
+| `requiresServices`  | `readonly (keyof Requirements)[]`                                       | Helper form only: every requirement name, once       |
+| `requiresPrincipal` | `true`                                                                  | Needs an earlier `requireAuth()`; narrows `ctx.auth` |
+| `provides`          | `Record<string, ZodType>`                                               | Context keys this middleware adds                    |
+| `rejects`           | `Record<string, { status; description?; schema?; headers?; cookies? }>` | Early responses it can return                        |
+| `input`             | Same shape as a route `input`                                           | Request data the middleware needs                    |
+| `openapi`           | `{ security?, permissions? }`                                           | Metadata emitted into generated OpenAPI              |
+| `run`               | `({ input, ctx, next }) => …`                                           | The implementation                                   |
+
+With `requiresPrincipal: true`, a `ZodError` thrown by the middleware's own policy returns a
+generic `500`. Outer middleware and `onRequestError` receive the original error. Invalid request
+input still returns `400`, including input parsed downstream of `next()`.
 
 `run` either returns one of its own reject outcomes or returns `next(providedCtx)`. `next()`
 resolves to an opaque `MiddlewareContinuation`, the outcome the rest of the chain selected;
@@ -955,6 +961,72 @@ with `ROUTA_AUTH_REQUIREMENT_WIDENED` when a guard lists a scheme an earlier gua
 Registration throws when authentication is not configured, a guard names an undeclared scheme,
 or the guards allow no scheme in common.
 
+## `createAuthorizationMiddleware`
+
+```ts
+function createAuthorizationMiddleware<TRequires, TInput>(options: {
+	action?: string
+	requires?: TRequires
+	input?: TInput
+	check: (args: { input; ctx }) => boolean | Promise<boolean>
+}): MiddlewareContract<TRequires, {}, typeof authorizationDenied.rejects, TInput, undefined, true>
+```
+
+A middleware guard that runs an application policy for an authenticated principal. Place it after
+[`requireAuth()`](#requireauth).
+
+| Field      | Type                                              | Purpose                                                       |
+| ---------- | ------------------------------------------------- | ------------------------------------------------------------- |
+| `action`   | `string`                                          | Public label emitted into `x-routa-authz`; a nonblank literal |
+| `requires` | `readonly string[]`                               | Context keys an earlier middleware must provide               |
+| `input`    | Same shape as a route `input`                     | Request data the policy needs, parsed for the policy alone    |
+| `check`    | `({ input, ctx }) => boolean \| Promise<boolean>` | The policy. `ctx.auth` is authenticated                       |
+
+Only `true` continues. `false` skips later middleware and the handler and returns
+[`authorizationDenied`](#authorizationdenied).
+
+**Errors:** a `check` that throws, or returns anything but a boolean, fails the request with the
+standard `500` problem. `routa check` reports `ROUTA_PRINCIPAL_REQUIRED` when no `requireAuth()`
+runs first.
+
+```ts title="src/routes/exports/middleware.ts"
+import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";
+
+export const signedIn = requireAuth();
+export const mayExport = createAuthorizationMiddleware({
+	action: "exports.read",
+	check: ({ ctx }) => ctx.auth.principal.type === "user",
+});
+```
+
+See [Authorize an Authenticated Principal](/docs/concepts/middleware/#authorize-an-authenticated-principal).
+
+## `authorizationDenied`
+
+```ts
+const authorizationDenied: {
+	readonly rejects: { readonly authorizationDenied: { status: 403; schema; headers } }
+	readonly result: { type: "authorizationDenied"; data; headers }
+}
+```
+
+The denial [`createAuthorizationMiddleware`](#createauthorizationmiddleware) returns by default: a
+`403` problem with `Cache-Control: no-store`. Ordinary middleware uses it whole, declaring
+`rejects` and returning `result`, and then shares one outcome with the guards in its chain. Both
+objects are frozen.
+
+```ts title="src/routes/exports/middleware.ts"
+import { authorizationDenied, createMiddleware, requireAuth } from "@routa-ts/core";
+
+export const signedIn = requireAuth();
+export const activeOnly = createMiddleware({
+	requiresPrincipal: true,
+	rejects: authorizationDenied.rejects,
+	run: ({ ctx, next }) =>
+		ctx.auth.principal.id === "usr_1" ? next() : authorizationDenied.result,
+});
+```
+
 ## `AuthContext`
 
 ```ts
@@ -976,8 +1048,10 @@ otherwise `ctx.auth` exists only when application middleware provides it, with t
 middleware's type. `.routa/routes.gen.ts` types it for each
 operation: an operation without `requireAuth` gets `AuthContext`, and an operation behind
 `requireAuth`, inline or inherited from a folder, gets `AuthenticatedAuthContext` with the
-schemes it accepts. `TPrincipal` is the principal schema's output.
-Middleware reads `ctx.auth` by declaring `requires: ["auth"]` and sees `AuthContext`.
+schemes it accepts. `TPrincipal` is the principal schema's output, whose `id` and `type` are
+read-only in `AuthenticatedAuthContext`.
+Middleware reads `ctx.auth` by declaring `requires: ["auth"]` and sees `AuthContext`, or
+`requiresPrincipal: true` and sees `AuthenticatedAuthContext`.
 
 ```ts title="src/routes/me/route.ts"
 import { createRoute, createRouteRoot } from "@routa-ts/core";

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import {
 	callName,
-	coreCall,
+	coreExportName,
 	objectLiteral,
 	propertyName,
 	resolveImportFile,
@@ -237,7 +237,7 @@ export function routaConfigMember(
  * spread, to the value it stands for: through `const` bindings, imports, and re-exports, and into
  * the argument of each `createRouta` call, which returns its argument unchanged. The checker
  * resolves bindings without running any module. A call is `createRouta` when it calls the one
- * `@routa-ts/core` declares, as {@link callsCreateRouta} decides; an application function that
+ * `@routa-ts/core` declares, as {@link callsCoreFactory} decides; an application function that
  * shares the name is read by its type.
  *
  * @param file - The module containing `node`, relative to `cwd`
@@ -262,7 +262,7 @@ function configValue(
 	if (
 		!ts.isCallExpression(value)
 		|| depth >= maxBindingDepth
-		|| !callsCreateRouta(cwd, parser, bound.file, value)
+		|| !callsCoreFactory(cwd, parser, bound.file, value, "createRouta")
 	) {
 		return bound;
 	}
@@ -272,7 +272,7 @@ function configValue(
 }
 
 /**
- * Whether a call calls the `createRouta` that `@routa-ts/core` declares: imported from core under
+ * Whether a call uses a factory that `@routa-ts/core` declares: imported from core under
  * any name or called on a namespace import of it, as in `core.createRouta()`, or reached through
  * a module that re-exports it, such as a local `export { createRouta } from "@routa-ts/core"`.
  * The checker follows the imports and re-exports to the declaration without running any module,
@@ -280,29 +280,41 @@ function configValue(
  *
  * @param file - The module containing `call`, relative to `cwd`
  */
-function callsCreateRouta(
+export function callsCoreFactory(
 	cwd: string,
 	parser: ts.SourceFileParser,
 	file: string,
 	call: ts.CallExpression,
+	factory: "createRouta" | "createAuthorizationMiddleware",
 ): boolean {
-	if (coreCall(call, "createRouta")) {
-		return true;
-	}
+	return resolvedCoreName(cwd, parser, file, call.expression) === factory;
+}
 
-	const callee = unwrapExpression(call.expression);
+/** Follow re-exports to a declaration in the core package without executing the module. */
+export function resolvedCoreName(
+	cwd: string,
+	parser: ts.SourceFileParser,
+	file: string,
+	expression: ts.Expression,
+): string | undefined {
+	const callee = unwrapExpression(expression);
+	const direct = coreExportName(callee);
+	if (direct || (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee))) return direct;
 	const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
-	const declaredIn = parser.withChecker(join(cwd, file), (checker) => {
+	return parser.withChecker(join(cwd, file), (checker) => {
 		const symbol = checker.getSymbolAtLocation(name);
 		const resolved =
 			symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 		const [declaration, ...others] = resolved?.declarations ?? [];
-		return resolved?.name === "createRouta" && others.length === 0
-			? declaration?.resolve()?.getSourceFile().fileName
+		if (!declaration || !resolved) return;
+		// Overloads on the authorization factory share a single core module.
+		const source = declaration.resolve()?.getSourceFile().fileName;
+		return source
+			&& packageName(source) === coreModule
+			&& others.every((other) => other.resolve()?.getSourceFile().fileName === source)
+			? resolved.name
 			: undefined;
 	});
-
-	return declaredIn !== undefined && packageName(declaredIn) === coreModule;
 }
 
 const coreModule = "@routa-ts/core";

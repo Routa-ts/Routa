@@ -258,6 +258,16 @@ file when available. Run `routa dev` locally to identify the guard. Both
 src/routes/(staff)/middleware.ts exports signedIn, a requireAuth() guard .routa/routes.gen.ts does not list, so it would not run and the routes below would be public. Write it as export const signedIn = requireAuth({ ... }), or re-export a const declared that way, then run routa generate.
 ```
 
+Startup also checks each route's own middleware. `routa check` reads a `const` middleware list
+where it is declared, so code that changes the list afterwards, such as `chain.pop()`, could
+drop middleware the contract and OpenAPI still describe. When a listed middleware no longer runs
+in its place, Routa refuses to start. It recognizes middleware by its rejections, permissions,
+principal requirement and accepted schemes, so it cannot tell apart two that declare the same:
+
+```text
+GET /projects in src/routes/projects/route.ts does not run mayRead as .routa/routes.gen.ts lists it, so the route would not enforce what its contract declares. Do not change a middleware list after declaring it. If the source changed, run routa generate.
+```
+
 ## Security Visibility
 
 Middleware can describe what an operation requires without Routa implementing any of it:
@@ -321,10 +331,67 @@ What changes with the move:
 - Routa's authentication outcomes set no cookies, so a guard that cleared a stale session
   cookie on `401` no longer does.
 
+## Authorize an Authenticated Principal
+
+After you [configure authentication](/docs/concepts/authentication/), place a policy
+after `requireAuth()`. In a folder, each exported middleware runs in order. This example
+allows one account to read exports. Replace the account check with your application rule.
+
+```ts title="src/routes/exports/middleware.ts"
+import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";
+
+export const signedIn = requireAuth();
+export const mayExport = createAuthorizationMiddleware({
+	action: "exports.read",
+	check: ({ ctx }) => ctx.auth.principal.id === "usr_1",
+});
+```
+
+A policy can return a boolean or a promise of one. Only `true` continues. On `false`,
+Routa skips later middleware and the handler and sends `403` with `Cache-Control: no-store`
+and this JSON body.
+
+```json
+{
+	"type": "https://routa-ts.dev/problems/authorization-denied",
+	"title": "Forbidden",
+	"status": 403,
+	"code": "authorizationDenied"
+}
+```
+
+A thrown error or a nonboolean result follows the server-error path. The optional
+`action` is a public, nonblank literal that appears alongside `openapi.permissions`
+in `x-routa-authz`. Repeated labels appear once in OpenAPI. Each policy still runs
+when the request reaches it. Existing permissions remain documentation only.
+
+You can replace the policy above with ordinary middleware. Keep the earlier
+`signedIn` guard. This equivalent file uses the same denial and declares the same
+authenticated prerequisite.
+
+```ts title="src/routes/exports/middleware.ts"
+import { authorizationDenied, createMiddleware, requireAuth } from "@routa-ts/core";
+
+export const signedIn = requireAuth();
+export const mayExport = createMiddleware({
+	requiresPrincipal: true,
+	openapi: { permissions: ["exports.read"] },
+	rejects: authorizationDenied.rejects,
+	run: ({ ctx, next }) =>
+		ctx.auth.principal.id === "usr_1" ? next() : authorizationDenied.result,
+});
+```
+
+An inherited `requireAuth()` satisfies either declaration. A later guard or
+`requires: ["auth"]` alone leaves the prerequisite unmet and `routa check` reports
+`ROUTA_PRINCIPAL_REQUIRED`. Your application owns the policy, including strict
+boolean checks in hand-written middleware. Keep the default denial off explicit
+`HEAD` operations because it declares a body.
+
 ## Rules
 
-- Every outcome name must be unique across a method's `responses` and its whole chain.
-  A route outcome or a second middleware reusing a reject name such as `forbidden` fails
+- Middleware can reuse a named rejection by referencing the same declaration, including
+  through an import or `const` alias. A route outcome or a distinct rejection with that name fails
   `routa check` (`ROUTA_OUTCOME_NAME_COLLISION`) and app registration. TypeScript also
   flags a route outcome named like a reject of the route's own `middleware`.
 - A reject reachable from a `HEAD` route cannot declare a `schema`
@@ -339,8 +406,9 @@ What changes with the move:
   the middleware error cannot reach the client or `onRequestError`. Apply timeouts to the underlying
   operation and forward `ctx.signal` to cancellable work.
 - `next()` may be called at most once per middleware invocation.
-- Middleware must be referenced as a direct identifier of a `createMiddleware` export, or of
-  a typed helper's, such as `defineRateLimitMiddleware({ ... })`. Spreading an array or
+- Middleware must be referenced as an identifier of a `createMiddleware` declaration, or of
+  a typed helper's, such as `defineRateLimitMiddleware({ ... })`, directly or through `const`
+  aliases. Spreading an array or
   computing the value at runtime produces `ROUTA_MIDDLEWARE_UNRESOLVED`, because Routa could
   not check the contract.
 - A middleware that requires services must run where each service exists with a compatible
@@ -367,6 +435,17 @@ custom credentials, calls one authenticator, and enforces
 [`requireAuth`](/docs/reference/core/#requireauth) inline and in folders; see
 [Authentication](/docs/concepts/authentication/). Your application still owns
 credential verification, authorization rules, policy correctness, and secrets.
+
+For a principal that is a plain object, which `z.object()` produces, Routa gives each request
+its own copy with read-only `id` and `type`. Later middleware cannot change who a policy sees,
+and assigning to either field throws a `TypeError`. A class instance, or an object with
+getters, is passed through as your schema returned it, because Routa never writes to an object your application may reuse for
+another caller. Routa compares its `id` and `type` before each policy and fails the request with
+a server error if they changed, but a change made while an async policy runs still reaches it.
+Routa does not freeze the principal's other fields, so earlier middleware you write can
+still change values such as roles. The default denials are frozen, but their Zod schemas keep their
+methods; replacing one breaks every denial with a server error when response validation
+runs.
 
 <Aside type="caution" title="v0 status">
 	The typed middleware surface described here is implemented in v0. Built-in auth provider
