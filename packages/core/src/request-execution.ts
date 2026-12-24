@@ -246,7 +246,7 @@ export function createRequestExecutor(
 			if (requestLifetimes.get(request)?.isCancellation(thrownValue(error)))
 				return stoppingResponse();
 			const stage = failures.of(error);
-			response = stage === "policy" ? internalErrorResponse() : failedResponse(error);
+			response = failedResponse(error, stage === "policy");
 
 			// Only a failure Routa answers with a server error is unexpected. Rejected input answers
 			// 4xx; declared outcomes and rejects never reach this catch.
@@ -441,8 +441,9 @@ async function runWithMiddleware(
 			return continuation;
 		}
 		let result: unknown;
+		const requiresPrincipal = item.requiresPrincipal;
 		try {
-			if (item.requiresPrincipal && !sameIdentity(auth, ctx.auth, principalIdentity)) {
+			if (requiresPrincipal && !sameIdentity(auth, ctx.auth, principalIdentity)) {
 				throw new InvalidHandlerOutputError("Middleware requires an authenticated principal.");
 			}
 			result = Reflect.apply(run, item, [
@@ -477,7 +478,7 @@ async function runWithMiddleware(
 		} catch (error) {
 			// A guard's own validation failure is private. Failures from next() already
 			// have a stage, including downstream request input that must still answer 400.
-			if (item.requiresPrincipal && error instanceof ZodError) failures.mark(error, "policy");
+			if (requiresPrincipal) failures.mark(error, "policy");
 			throw error;
 		} finally {
 			finished = true;
@@ -1437,9 +1438,9 @@ export function isBodylessStatus(status: number): boolean {
  * Converts a failure into its HTTP response, without letting the failure break the conversion: a
  * value whose type cannot be checked, such as a revoked Proxy, is answered with the generic `500`.
  */
-function failedResponse(error: unknown): Response {
+function failedResponse(error: unknown, policy: boolean): Response {
 	try {
-		return errorResponse(error);
+		return errorResponse(error, policy);
 	} catch {
 		return internalErrorResponse();
 	}
@@ -1450,7 +1451,7 @@ function failedResponse(error: unknown): Response {
  *
  * @returns A response that maps known error types to problem JSON responses.
  */
-function errorResponse(error: unknown): Response {
+function errorResponse(error: unknown, policy: boolean): Response {
 	if (error instanceof InvalidHandlerOutputError) {
 		return problem("https://routa-ts.dev/problems/handler-output", "Invalid handler output", 500);
 	}
@@ -1467,7 +1468,7 @@ function errorResponse(error: unknown): Response {
 		);
 	}
 
-	if (error instanceof ZodError) {
+	if (!policy && error instanceof ZodError) {
 		return problem("https://routa-ts.dev/problems/validation", "Validation failed", 400, {
 			issues: error.issues.map((issue) => ({
 				path: issue.path,

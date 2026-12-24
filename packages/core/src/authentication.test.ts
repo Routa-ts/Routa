@@ -1236,56 +1236,67 @@ it("types the authenticated principal's id and type as read-only", () => {
 });
 
 it("reports a policy's own validation error as a private server failure", async () => {
-	const failure = new z.ZodError([{ code: "custom", path: ["tier"], message: "secret-tier" }]);
-	const reported: unknown[] = [];
-	const caught: unknown[] = [];
-	const audit = createMiddleware({
-		async run({ next }) {
-			try {
-				return await next();
-			} catch (error) {
-				caught.push(error);
-				throw error;
-			}
+	const validationError = new z.ZodError([
+		{ code: "custom", path: ["tier"], message: "secret-tier" },
+	]);
+	const revoked = Proxy.revocable({}, {});
+	revoked.revoke();
+	const unreadable = {
+		get _zod() {
+			throw validationError;
 		},
-	});
-	for (const policy of [
-		() => {
-			throw failure;
-		},
-		async () => {
-			throw failure;
-		},
-	]) {
-		for (const guard of [
-			createAuthorizationMiddleware({ check: policy }),
-			createMiddleware({
-				requiresPrincipal: true,
-				run: async ({ next }) => {
-					await policy();
-					return next();
-				},
-			}),
+	};
+	for (const failure of [validationError, unreadable, revoked.proxy]) {
+		const reported: unknown[] = [];
+		const caught: unknown[] = [];
+		const audit = createMiddleware({
+			async run({ next }) {
+				try {
+					return await next();
+				} catch (error) {
+					caught.push(error);
+					throw error;
+				}
+			},
+		});
+		for (const policy of [
+			() => {
+				throw failure;
+			},
+			async () => {
+				throw failure;
+			},
 		]) {
-			const app = createHonoApp(
-				[
-					{
-						...whoami,
-						contract: { ...whoami.contract, middleware: [requireAuth(), audit, guard] },
+			for (const guard of [
+				createAuthorizationMiddleware({ check: policy }),
+				createMiddleware({
+					requiresPrincipal: true,
+					run: async ({ next }) => {
+						await policy();
+						return next();
 					},
-				],
-				{ authentication, onRequestError: (error) => void reported.push(error) },
-			);
-			const response = await app.request("/whoami", {
-				headers: { authorization: "Bearer valid-user" },
-			});
-			expect(response.status).toBe(500);
-			expect(await response.text()).not.toMatch(/secret-tier|tier|expected/);
+				}),
+			]) {
+				const app = createHonoApp(
+					[
+						{
+							...whoami,
+							contract: { ...whoami.contract, middleware: [requireAuth(), audit, guard] },
+						},
+					],
+					{ authentication, onRequestError: (error) => void reported.push(error) },
+				);
+				const response = await app.request("/whoami", {
+					headers: { authorization: "Bearer valid-user" },
+				});
+				expect(response.status).toBe(500);
+				expect(await response.text()).not.toMatch(/secret-tier|tier|expected/);
+			}
 		}
+		expect(reported).toHaveLength(4);
+		expect(caught).toHaveLength(4);
+		for (const error of [...reported, ...caught]) expect(error === failure).toBe(true);
 	}
-	expect(reported).toHaveLength(4);
-	expect(caught).toHaveLength(4);
-	for (const error of [...reported, ...caught]) expect(error).toBe(failure);
 });
 
 it("keeps downstream request validation failures as 400 through a principal guard", async () => {
