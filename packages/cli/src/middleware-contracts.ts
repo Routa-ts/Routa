@@ -189,8 +189,8 @@ export function parseMiddlewareFile(
  */
 /**
  * Whether a contract, or a const object it spreads, has a member that could set
- * requiresPrincipal without Routa reading it: a computed key other than a different string
- * literal, or an accessor named requiresPrincipal. Such a contract is diagnosed instead of being
+ * requiresPrincipal without Routa reading it: a computed key that cannot be resolved to a
+ * different string literal, or an accessor named requiresPrincipal. Such a contract is diagnosed instead of being
  * skipped as ordinary middleware.
  */
 function mayHidePrincipal(
@@ -209,8 +209,8 @@ function mayHidePrincipal(
 			return inner ? mayHidePrincipal(cwd, spread.file, inner, parser, seen) : false;
 		}
 		if (ts.isComputedPropertyName(property.name)) {
-			const key = unwrapExpression(property.name.expression);
-			return !ts.isStringLiteralLike(key) || key.text === "requiresPrincipal";
+			const key = resolveConstant(cwd, file, property.name.expression, parser)?.expression;
+			return !key || !ts.isStringLiteralLike(key) || key.text === "requiresPrincipal";
 		}
 		return (
 			(ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property))

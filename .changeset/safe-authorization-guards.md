@@ -9,7 +9,8 @@ Add `createAuthorizationMiddleware` and the ordinary middleware prerequisite `re
 
 Migration:
 
+- When you add `requiresPrincipal: true`, a `ZodError` from the policy itself produces a private `500` instead of a validation `400`. Declare request validation in `input` to keep returning `400` for invalid input.
 - If middleware or a handler assigns to `ctx.auth.principal.id` or `.type`, normalize the value in the principal schema instead, such as `id: z.string().trim()`, or keep the derived value in your own context key.
-- If your principal schema returns your own plain object, such as through `z.any()`, `ctx.auth.principal` is a copy of it. Code that looks the principal up by object identity, or a proxy that computes claims, should use a class instance or put those claims in the schema's output.
+- If your principal schema returns your own plain object, such as through `z.any()`, `ctx.auth.principal` is a copy of it. Code that looks the principal up by object identity, or a proxy that computes claims, should use a class instance or put those claims in the schema's output. A copy of a plain object preserves property descriptors but loses proxy write traps. If a proxy blocks changes to a claim, make the property non-writable on the schema output or freeze that output before returning it. Freeze nested values separately if they also need protection.
 - If a folder `middleware.ts` exports a principal guard with `let`, `var` or `export default`, export it by name with `const`.
 - If `routa check` now reports `ROUTA_MIDDLEWARE_ORDER` for middleware with `requires: [...] as const`, provide that context key before the middleware on every route that uses it.

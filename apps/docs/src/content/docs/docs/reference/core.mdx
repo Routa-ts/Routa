@@ -550,6 +550,10 @@ a name the requirement interface declares, or repeats one. `ResponseChecks` and
 | `openapi`           | `{ security?, permissions? }`                                           | Metadata emitted into generated OpenAPI              |
 | `run`               | `({ input, ctx, next }) => …`                                           | The implementation                                   |
 
+With `requiresPrincipal: true`, a `ZodError` thrown by the middleware's own policy returns a
+generic `500`. Outer middleware and `onRequestError` receive the original error. Invalid request
+input still returns `400`, including input parsed downstream of `next()`.
+
 `run` either returns one of its own reject outcomes or returns `next(providedCtx)`. `next()`
 resolves to an opaque `MiddlewareContinuation`, the outcome the rest of the chain selected;
 return it unchanged. `ctx` always holds the readonly

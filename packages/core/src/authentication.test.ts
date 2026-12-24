@@ -1236,15 +1236,25 @@ it("types the authenticated principal's id and type as read-only", () => {
 });
 
 it("reports a policy's own validation error as a private server failure", async () => {
+	const failure = new z.ZodError([{ code: "custom", path: ["tier"], message: "secret-tier" }]);
 	const reported: unknown[] = [];
+	const caught: unknown[] = [];
+	const audit = createMiddleware({
+		async run({ next }) {
+			try {
+				return await next();
+			} catch (error) {
+				caught.push(error);
+				throw error;
+			}
+		},
+	});
 	for (const policy of [
 		() => {
-			z.object({ tier: z.literal("gold") }).parse({ tier: "secret-tier" });
-			return true;
+			throw failure;
 		},
 		async () => {
-			z.string().parse(42);
-			return true;
+			throw failure;
 		},
 	]) {
 		for (const guard of [
@@ -1258,7 +1268,12 @@ it("reports a policy's own validation error as a private server failure", async 
 			}),
 		]) {
 			const app = createHonoApp(
-				[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+				[
+					{
+						...whoami,
+						contract: { ...whoami.contract, middleware: [requireAuth(), audit, guard] },
+					},
+				],
 				{ authentication, onRequestError: (error) => void reported.push(error) },
 			);
 			const response = await app.request("/whoami", {
@@ -1269,6 +1284,8 @@ it("reports a policy's own validation error as a private server failure", async 
 		}
 	}
 	expect(reported).toHaveLength(4);
+	expect(caught).toHaveLength(4);
+	for (const error of [...reported, ...caught]) expect(error).toBe(failure);
 });
 
 it("keeps downstream request validation failures as 400 through a principal guard", async () => {
@@ -1536,18 +1553,27 @@ it("executes shared policies in order and returns only the safe no-store denial"
 it.each([undefined, null, "yes", {}, 1])(
 	"fails closed for policy value %j in production",
 	async (value) => {
+		const codes: string[] = [];
 		const guard = createAuthorizationMiddleware({
 			// @ts-expect-error Only boolean results are allowed, even from untyped callers.
 			check: () => value,
 		});
 		const app = createHonoApp(
 			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
-			{ authentication, runtimeMode: "start", responseValidation: "development" },
+			{
+				authentication,
+				onRequestError: (_, diagnostic) => {
+					codes.push(diagnostic.code);
+				},
+				runtimeMode: "start",
+				responseValidation: "development",
+			},
 		);
 		const response = await app.request("/whoami", {
 			headers: { authorization: "Bearer valid-user" },
 		});
 		expect(response.status).toBe(500);
+		expect(codes).toEqual(["contract_violation"]);
 	},
 );
 

@@ -3366,6 +3366,21 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 		).not.toContain("ROUTA_PRINCIPAL_UNRESOLVED");
 	});
 
+	it("distinguishes a constant middleware key from a computed principal prerequisite", () => {
+		for (const key of ["run", "requiresPrincipal"]) {
+			const input = files(
+				"createMiddleware({ [key]: "
+					+ (key === "run" ? "({ next }) => next()" : "true, run: ({ next }) => next()")
+					+ " })",
+			);
+			const route = "src/routes/projects/route.ts";
+			input[route] = `const key = "${key}";\n` + input[route];
+			expect(diagnostics(input).some((d) => d.code === "ROUTA_PRINCIPAL_UNRESOLVED")).toBe(
+				key === "requiresPrincipal",
+			);
+		}
+	});
+
 	it("reads guard requirements written as const and refuses ones it cannot read", () => {
 		const load =
 			'createMiddleware({ provides: { order: z.string() }, run: ({ next }) => next({ order: "one" }) })';

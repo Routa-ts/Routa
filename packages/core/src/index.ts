@@ -12,6 +12,7 @@ import type {
 } from "./authentication.js";
 import type { ReservedContextChecks, ReservedContextKeys } from "./context-checks.js";
 import type { RoutaLogger } from "./logger.js";
+import { contractViolation } from "./request-errors.js";
 import { defineCookie } from "./response-cookies.js";
 
 export type {
@@ -1237,7 +1238,7 @@ export function createAuthorizationMiddleware<
 		async run({ input, ctx, next }) {
 			const allowed = await check({ input, ctx });
 			if (typeof allowed !== "boolean")
-				throw new TypeError("Authorization policy must return a boolean");
+				throw contractViolation(new TypeError("Authorization policy must return a boolean"));
 			return allowed ? next() : authorizationDenied.result;
 		},
 	});

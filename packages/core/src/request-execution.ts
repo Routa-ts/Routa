@@ -245,7 +245,8 @@ export function createRequestExecutor(
 		} catch (error) {
 			if (requestLifetimes.get(request)?.isCancellation(thrownValue(error)))
 				return stoppingResponse();
-			response = failedResponse(error);
+			const stage = failures.of(error);
+			response = stage === "policy" ? internalErrorResponse() : failedResponse(error);
 
 			// Only a failure Routa answers with a server error is unexpected. Rejected input answers
 			// 4xx; declared outcomes and rejects never reach this catch.
@@ -256,7 +257,7 @@ export function createRequestExecutor(
 					// Classified by what was thrown, so a body's own throw is unexpected, not a violation.
 					code: requestErrorCode(thrown),
 					// Every part of the chain records its stage; `handler` is never reached.
-					stage: failures.of(error) ?? "handler",
+					stage: stage === "policy" ? "middleware" : (stage ?? "handler"),
 					...identityOf(state),
 					method: loggedMethod(request.method),
 					route: options.path,
@@ -476,8 +477,7 @@ async function runWithMiddleware(
 		} catch (error) {
 			// A guard's own validation failure is private. Failures from next() already
 			// have a stage, including downstream request input that must still answer 400.
-			if (item.requiresPrincipal && failures.of(error) === undefined && error instanceof ZodError)
-				throw new Error("Authorization policy failed", { cause: error });
+			if (item.requiresPrincipal && error instanceof ZodError) failures.mark(error, "policy");
 			throw error;
 		} finally {
 			finished = true;
@@ -1552,7 +1552,7 @@ function outputCodeError(
  * wrapped, so middleware that catches `next()` still sees what was thrown.
  */
 class FailureStages {
-	private readonly stages = new Map<unknown, RequestErrorStage>();
+	private readonly stages = new Map<unknown, RequestErrorStage | "policy">();
 
 	/** Runs `step`, marking a failure it throws or rejects with as happening in `stage`. */
 	async at<T>(stage: RequestErrorStage, step: () => T | Promise<T>): Promise<T> {
@@ -1575,11 +1575,11 @@ class FailureStages {
 	}
 
 	/** The stage where `error` was first seen, if it was. */
-	of(error: unknown): RequestErrorStage | undefined {
+	of(error: unknown): RequestErrorStage | "policy" | undefined {
 		return this.stages.get(error);
 	}
 
-	private mark(error: unknown, stage: RequestErrorStage): void {
+	mark(error: unknown, stage: RequestErrorStage | "policy"): void {
 		// The value application code threw shares the stage of the error Routa wrapped it in, so
 		// middleware that unwraps one from `next()` and rethrows it keeps the original stage.
 		for (const value of [error, thrownValue(error)]) {
