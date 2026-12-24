@@ -1228,6 +1228,14 @@ export const authorizationDeniedHead = Object.freeze({
 	result: Object.freeze({ type: "authorizationDenied", headers: noStore } as const),
 });
 
+/** Only the default map can omit denial. A bodyless 403 also fits its status and headers. */
+type DenialRequirement<T, Default = typeof authorizationDenied.rejects> = [T, Default] extends [
+	Default,
+	T,
+]
+	? unknown
+	: { denial: { rejects: T } };
+
 /** A record with exactly one named rejection. */
 type OneRejection<T> = {
 	[K in keyof T]: { readonly [P in K]: T[P] } & { readonly [P in Exclude<keyof T, K>]?: never };
@@ -1261,9 +1269,7 @@ export function createAuthorizationMiddleware<
 		check: (
 			args: Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">,
 		) => MaybePromise<boolean>;
-	} & (typeof authorizationDenied.rejects extends TRejects
-		? unknown
-		: { denial: { rejects: TRejects } }),
+	} & DenialRequirement<TRejects>,
 ): MiddlewareContract<TRequires, {}, TRejects, TInput, undefined, true> {
 	const { action, check, denial = authorizationDenied, requires, input } = options;
 	const { rejects, result } = denial as {

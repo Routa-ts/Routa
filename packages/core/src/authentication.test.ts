@@ -1787,6 +1787,14 @@ describe("custom authorization denials", () => {
 
 	it("types a denial as exactly one declared rejection with its own result", () => {
 		const declarations = () => {
+			const defineHead = createAuthorizationMiddleware<
+				readonly [],
+				undefined,
+				typeof authorizationDeniedHead.rejects
+			>;
+			// @ts-expect-error The default has a body even though the status and headers match.
+			defineHead({ check: () => false });
+			defineHead({ denial: authorizationDeniedHead, check: () => false });
 			// @ts-expect-error A custom rejection cannot be promised by the default 403.
 			createAuthorizationMiddleware<readonly [], undefined, { hidden: { status: 404 } }>({
 				check: () => false,
