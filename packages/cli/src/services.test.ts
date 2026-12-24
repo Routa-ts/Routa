@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { configValidator, project } from "../test/project.js";
 import { run } from "./index.js";
@@ -2059,4 +2060,293 @@ describe("middleware service requirements (TypeScript placement checks)", () => 
 			'\tRoutaServicesSatisfy<"withUnit on /numbers", Readonly<import("../src/units.js").NumberUnit>, import("../src/units.js").NumberUnit>,',
 		);
 	}, 30_000);
+});
+
+describe("authorization guards with service requirements", () => {
+	const authzFiles = (overrides: Record<string, string> = {}) => ({
+		"src/services.ts": `import { defineServices } from "@routa-ts/core";
+
+export interface AppServices {
+\torderAccess: { mayRead(actorId: string, orderId: string): Promise<boolean>; audit(): void };
+}
+
+export const defineAppServices = defineServices<AppServices>();
+`,
+		"src/routa.ts": `import { bearer, createRouta } from "@routa-ts/core";
+import { z } from "zod";
+import { defineAppServices } from "./services.js";
+
+export default createRouta({
+\tservices: defineAppServices(() => ({
+\t\torderAccess: { mayRead: async (actor, order) => actor === "u1" && order === "7", audit() {} },
+\t})),
+\tauthentication: {
+\t\tprincipal: z.object({ type: z.literal("user"), id: z.string() }),
+\t\tschemes: {
+\t\t\tuserToken: bearer({
+\t\t\t\tauthenticate: (token) =>
+\t\t\t\t\ttoken === "t" ? { type: "authenticated", principal: { type: "user", id: "u1" } } : { type: "rejected" },
+\t\t\t}),
+\t\t},
+\t},
+});
+`,
+		"src/authz.ts": `import { createAuthorizationMiddleware } from "@routa-ts/core";
+
+export interface OrderAccess {
+\torderAccess: { mayRead(actorId: string, orderId: string): Promise<boolean> };
+}
+
+export const defineAuthorization = createAuthorizationMiddleware<OrderAccess>();
+`,
+		"src/routes/middleware.ts": `import { requireAuth } from "@routa-ts/core";
+import { defineAuthorization } from "../authz.js";
+
+export const signedIn = requireAuth();
+export const mayList = defineAuthorization({
+\taction: "orders.list",
+\trequiresServices: ["orderAccess"],
+\tcheck: ({ ctx }) => ctx.services.orderAccess.mayRead(ctx.auth.principal.id, "7"),
+});
+`,
+		"src/routes/orders/$id/route.ts": `import { createAuthorizationMiddleware, createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+import type { OrderAccess } from "../../../authz.js";
+
+const mayRead = createAuthorizationMiddleware<OrderAccess>()({
+\taction: "orders.read",
+\trequiresServices: ["orderAccess"],
+\tinput: { params: z.object({ id: z.string() }) },
+\tdenial: {
+\t\trejects: { orderNotFound: { status: 404, schema: z.object({ id: z.string() }) } },
+\t\tresult: ({ input }) => ({ type: "orderNotFound", data: { id: input.params.id } }),
+\t},
+\tcheck: ({ input, ctx }) => {
+\t\t// @ts-expect-error The guard sees its requirement interface, not the application's.
+\t\tvoid ctx.services.orderAccess.audit;
+\t\treturn ctx.services.orderAccess.mayRead(ctx.auth.principal.id, input.params.id);
+\t},
+});
+
+export default createRouteRoot("/orders/:id")({
+\tget: createRoute({
+\t\tinput: { params: z.object({ id: z.string() }) },
+\t\tmiddleware: [mayRead],
+\t\tresponses: { ok: { status: 200, schema: z.object({ id: z.string() }) } },
+\t\trun: ({ input }) => ({ type: "ok", data: { id: input.params.id } }),
+\t}),
+});
+`,
+		...overrides,
+	});
+
+	it("generates, checks, and serves named and inline service-consuming guards", async () => {
+		const cwd = project(authzFiles());
+		expectPassed(await run(["generate"], { cwd }));
+		expectPassed(await run(["check"], { cwd }));
+		const generated = readFileSync(join(cwd, ".routa/routes.gen.ts"), "utf8");
+		expect(generated).toContain('RoutaServicesSatisfy<"mayList in src/routes/middleware.ts"');
+		expect(generated).toContain('RoutaServicesSatisfy<"mayRead on GET /orders/:id"');
+		const inline = project(
+			authzFiles({
+				"src/routes/orders/$id/route.ts": authzFiles()
+					["src/routes/orders/$id/route.ts"]!.replace(
+						"const mayRead = createAuthorizationMiddleware",
+						"const mayRead = 0;\nconst inlineGuard = createAuthorizationMiddleware",
+					)
+					.replace(
+						"middleware: [mayRead]",
+						'middleware: [createAuthorizationMiddleware<OrderAccess>()({ requiresServices: ["orderAccess"], check: () => true })]',
+					),
+			}),
+		);
+		expect(
+			validateProject(inline, { write: false }).routes.flatMap((r) =>
+				(r.methodMiddleware.get ?? []).map((m) => m.name),
+			),
+		).toContain("createAuthorizationMiddleware");
+		expect(generated).not.toContain("mayRead(ctx.auth");
+		expect(generateOpenApi(cwd).paths?.["/orders/{id}"]?.get).toMatchObject({
+			"x-routa-authz": ["orders.list", "orders.read"],
+			responses: { "403": {}, "404": {} },
+		});
+
+		const { application } = await createProjectApplication(cwd, cwd, "dev");
+		const fetch = (id: string) =>
+			application.fetch(
+				new Request(`http://localhost/orders/${id}`, { headers: { authorization: "Bearer t" } }),
+			);
+		expect(await (await fetch("7")).json()).toEqual({ id: "7" });
+		const denied = await fetch("8");
+		expect(denied.status).toBe(404);
+		expect(await denied.json()).toEqual({ id: "8" });
+		await application.dispose();
+
+		const { createTestApp } = (await import(
+			pathToFileURL(join(cwd, ".routa/testing.gen.ts")).href
+		)) as {
+			createTestApp: (services: unknown) => Promise<{
+				request: (path: string, init?: RequestInit) => Promise<Response>;
+				dispose(): Promise<void>;
+			}>;
+		};
+		const released: string[] = [];
+		const fake = await createTestApp(({ onCleanup }: { onCleanup: (f: () => void) => void }) => {
+			onCleanup(() => released.push("fake"));
+			return { orderAccess: { mayRead: async () => true, audit() {} } };
+		});
+		const replaced = await fake.request("/orders/8", { headers: { authorization: "Bearer t" } });
+		expect(replaced.status).toBe(200);
+		expect(await replaced.json()).toEqual({ id: "8" });
+		await fake.dispose();
+		expect(released).toEqual(["fake"]);
+	}, 30_000);
+
+	it("keeps ordinary middleware from a renamed typed helper out of the folder chain, as before", () => {
+		const result = validateProject(
+			project(
+				authzFiles({
+					"src/routes/middleware.ts": `import { createMiddleware as define, requireAuth } from "@routa-ts/core";
+
+export interface ClockRequirements {
+\tclock: { now(): string };
+}
+
+const helper = define<ClockRequirements>();
+
+export const signedIn = requireAuth();
+export const legacy = helper({ requiresServices: ["clock"], run: ({ next }) => next() });
+`,
+				}),
+			),
+			{ write: false },
+		);
+		expect(result.diagnostics).toEqual([]);
+		expect(
+			result.routes.flatMap((route) => (route.methodMiddleware.get ?? []).map((m) => m.name)),
+		).not.toContain("legacy");
+	});
+
+	it("checks a service-bound guard imported through a relative barrel", () => {
+		const files = authzFiles({
+			"src/barrel.ts": 'export { createAuthorizationMiddleware as policy } from "@routa-ts/core";',
+			"src/authz.ts": authzFiles()
+				["src/authz.ts"].replace(
+					'import { createAuthorizationMiddleware } from "@routa-ts/core";',
+					'import { policy } from "./barrel.js";',
+				)
+				.replace("createAuthorizationMiddleware<OrderAccess>", "policy<OrderAccess>"),
+		});
+		const result = validateProject(project(files), { write: false });
+		expect(result.diagnostics).toEqual([]);
+		const guard = result.routes
+			.flatMap((route) => route.methodMiddleware.get ?? [])
+			.find((m) => m.name === "mayList");
+		expect(guard).toMatchObject({ requiresPrincipal: true, permissions: ["orders.list"] });
+		const missing = project({
+			...files,
+			"src/services.ts": files["src/services.ts"].replace("orderAccess", "other"),
+			"src/routa.ts": files["src/routa.ts"].replace("orderAccess", "other"),
+			"src/routes/orders/$id/route.ts": files["src/routes/orders/$id/route.ts"].replace(
+				"middleware: [mayRead]",
+				"middleware: []",
+			),
+		});
+		expect(validateProject(missing, { write: false }).diagnostics.map((d) => d.code)).toContain(
+			"ROUTA_SERVICES_UNAVAILABLE",
+		);
+	});
+
+	it("reads the curried helper imported under the name createMiddleware", () => {
+		const aliased = authzFiles({
+			"src/authz.ts": authzFiles()
+				["src/authz.ts"]!.replace(
+					'import { createAuthorizationMiddleware } from "@routa-ts/core";',
+					'import { createAuthorizationMiddleware as createMiddleware } from "@routa-ts/core";',
+				)
+				.replace(
+					"= createAuthorizationMiddleware<OrderAccess>()",
+					"= createMiddleware<OrderAccess>()",
+				),
+		});
+		const result = validateProject(project(aliased), { write: false });
+		expect(result.diagnostics).toEqual([]);
+		const guard = result.routes
+			.flatMap((route) => route.methodMiddleware.get ?? [])
+			.find((m) => m.name === "mayList");
+		expect(guard).toMatchObject({ requiresPrincipal: true, permissions: ["orders.list"] });
+		expect(guard?.rejects[0]?.source).toBe("@routa-ts/core#authorizationDenied");
+	});
+
+	it("reads a curried helper bound to a local named createMiddleware", () => {
+		const bound = authzFiles({
+			"src/authz.ts": authzFiles()["src/authz.ts"]!.replace(
+				"export const defineAuthorization = createAuthorizationMiddleware<OrderAccess>();",
+				"const createMiddleware = createAuthorizationMiddleware<OrderAccess>();\nexport const defineAuthorization = createMiddleware;",
+			),
+			"src/routes/middleware.ts": authzFiles()
+				["src/routes/middleware.ts"]!.replace(
+					"import { defineAuthorization }",
+					"import { defineAuthorization as createMiddleware }",
+				)
+				.replace("defineAuthorization({", "createMiddleware({"),
+		});
+		const missing = {
+			...bound,
+			"src/routa.ts": bound["src/routa.ts"]!.replace(
+				"\tservices: defineAppServices(() => ({\n",
+				"\t/*",
+			).replace("audit() {} },\n\t})),\n", "audit() {} } */\n"),
+		};
+		expect(
+			validateProject(project(missing), { write: false }).diagnostics.map((d) => d.code),
+		).toContain("ROUTA_SERVICES_UNAVAILABLE");
+		const guard = validateProject(project(bound), { write: false })
+			.routes.flatMap((route) => route.methodMiddleware.get ?? [])
+			.find((m) => m.name === "mayList");
+		expect(guard).toMatchObject({ requiresPrincipal: true, permissions: ["orders.list"] });
+	});
+
+	it("treats only the core helper as an authorization guard", () => {
+		const local = authzFiles({
+			"src/routes/orders/$id/route.ts": `import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+function createAuthorizationMiddleware<T>() {
+\treturn (options: object) => ({ ...options, run: ({ next }: { next: () => unknown }) => next() }) as never as T;
+}
+
+export default createRouteRoot("/orders/:id")({
+\tget: createRoute({
+\t\tmiddleware: [createAuthorizationMiddleware<never>()({ requiresServices: ["orderAccess"], check: () => true })],
+\t\tresponses: { ok: { status: 200, schema: z.object({ id: z.string() }) } },
+\t\trun: () => ({ type: "ok", data: { id: "1" } }),
+\t}),
+});
+`,
+		});
+		const codes = validateProject(project(local), { write: false }).diagnostics.map((d) => d.code);
+		expect(codes).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
+		expect(codes).not.toContain("ROUTA_PRINCIPAL_REQUIRED");
+	});
+
+	it("reports a guard whose service is not available where it runs, or misnames it", async () => {
+		const unavailable = authzFiles({
+			"src/routa.ts": authzFiles()
+				["src/routa.ts"]!.replace("\tservices: defineAppServices(() => ({\n", "\t/*")
+				.replace("audit() {} },\n\t})),\n", "audit() {} } */\n"),
+		});
+		expect(
+			validateProject(project(unavailable), { write: false }).diagnostics.map((d) => d.code),
+		).toContain("ROUTA_SERVICES_UNAVAILABLE");
+		const misnamed = authzFiles({
+			"src/routes/middleware.ts": authzFiles()["src/routes/middleware.ts"]!.replace(
+				'requiresServices: ["orderAccess"]',
+				'requiresServices: ["orders"]',
+			),
+		});
+		const checked = await run(["check"], { cwd: project(misnamed) });
+		expect(checked.code).not.toBe(0);
+		expect(`${checked.stdout}${checked.stderr}`).toContain("src/routes/middleware.ts");
+	});
 });

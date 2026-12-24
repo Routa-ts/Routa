@@ -569,6 +569,10 @@ type UntypedServiceRequirements = {
 	readonly "Declare service requirements with createMiddleware<Requirements>()({ requiresServices, ... }).": never;
 };
 
+type ServiceNames<TServices> = TServices extends object
+	? readonly (keyof TServices & string)[]
+	: UntypedServiceRequirements;
+
 export type MiddlewareContract<
 	TRequires extends readonly RegisteredCtxKey[] = readonly RegisteredCtxKey[],
 	TProvides extends MiddlewareProvidesSpec = Record<never, never>,
@@ -584,9 +588,7 @@ export type MiddlewareContract<
 	 * the helper `createMiddleware<Requirements>()` declares them, and they must list exactly the
 	 * requirement interface's names.
 	 */
-	requiresServices?: TServices extends object
-		? readonly (keyof TServices & string)[]
-		: UntypedServiceRequirements;
+	requiresServices?: ServiceNames<TServices>;
 	provides?: TProvides;
 	rejects?: TRejects;
 	input?: TInput;
@@ -1132,7 +1134,7 @@ export type MiddlewareHelper<TServices extends object> = <
 	const TPrincipal extends true | undefined = undefined,
 >(
 	contract: MiddlewareContract<TRequires, TProvides, TRejects, TInput, TServices, TPrincipal> & {
-		readonly requiresServices: TNames & RequirementListChecks<TServices, NoInfer<TNames>>;
+		readonly requiresServices: RequiredServiceNames<TServices, TNames>;
 		readonly rejects?: ResponseChecks<NoInfer<TRejects>>;
 		readonly provides?: ReservedContextChecks<NoInfer<TProvides>>;
 	},
@@ -1150,6 +1152,9 @@ type RequirementRules<TServices> = (keyof TServices extends never
 	& (Exclude<keyof TServices, string> extends never
 		? unknown
 		: { readonly "Name each required service with a string, not a number or symbol.": never });
+
+type RequiredServiceNames<TServices extends object, TNames extends readonly unknown[]> = TNames
+	& RequirementListChecks<TServices, NoInfer<TNames>>;
 
 /**
  * Fails a `requiresServices` list that is not a literal list of names, leaves out a name the
@@ -1252,46 +1257,107 @@ export type AuthorizationDenial<TRejects extends MiddlewareRejectsSpec, TArgs> =
 		| ((args: TArgs) => MaybePromise<MiddlewareRejectResult<TRejects>>);
 };
 
+/** The arguments a policy and its denial result receive: the guard's input and context. */
+type AuthorizationArgs<
+	TRequires extends readonly RegisteredCtxKey[],
+	TInput extends RouteInput | undefined,
+	TServices extends object | undefined,
+> = Omit<MiddlewareRunArgs<TRequires, {}, TInput, TServices, true>, "next">;
+
+/** What `createAuthorizationMiddleware` accepts. */
+export type AuthorizationOptions<
+	TRequires extends readonly RegisteredCtxKey[],
+	TInput extends RouteInput | undefined,
+	TRejects extends MiddlewareRejectsSpec,
+	TServices extends object | undefined = undefined,
+> = {
+	action?: string;
+	requires?: TRequires;
+	input?: TInput;
+	denial?: AuthorizationDenial<TRejects, AuthorizationArgs<TRequires, TInput, TServices>>;
+	check: (args: AuthorizationArgs<TRequires, TInput, TServices>) => MaybePromise<boolean>;
+} & DenialRequirement<TRejects>;
+
+/**
+ * Checks an authorization guard against one requirement interface, as
+ * `createMiddleware<Requirements>()` does: `requiresServices` lists exactly its names, and the
+ * policy and denial result see exactly that interface as `ctx.services`.
+ */
+export type AuthorizationHelper<TServices extends object> = <
+	const TRequires extends readonly RegisteredCtxKey[] = readonly [],
+	const TInput extends RouteInput | undefined = undefined,
+	const TRejects extends MiddlewareRejectsSpec = typeof authorizationDenied.rejects,
+	const TNames extends readonly (keyof TServices & string)[] = readonly (keyof TServices
+		& string)[],
+>(
+	options: AuthorizationOptions<TRequires, TInput, TRejects, TServices> & {
+		readonly requiresServices: RequiredServiceNames<TServices, TNames>;
+	},
+) => MiddlewareContract<TRequires, {}, TRejects, TInput, TServices, true>;
+
+/**
+ * Bind a requirement interface for authorization guards that use application services, as
+ * `createMiddleware<Requirements>()` does for ordinary middleware.
+ */
+export function createAuthorizationMiddleware<
+	TServices extends object & ServiceContractRules<TServices> & RequirementRules<TServices> = never,
+>(): AuthorizationHelper<TServices>;
 /** Run an application policy after requireAuth(), using ordinary middleware outcomes. */
 export function createAuthorizationMiddleware<
 	const TRequires extends readonly RegisteredCtxKey[] = readonly [],
 	const TInput extends RouteInput | undefined = undefined,
 	const TRejects extends MiddlewareRejectsSpec = typeof authorizationDenied.rejects,
 >(
-	options: {
-		action?: string;
-		requires?: TRequires;
-		input?: TInput;
-		denial?: AuthorizationDenial<
-			TRejects,
-			Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">
-		>;
-		check: (
-			args: Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">,
-		) => MaybePromise<boolean>;
-	} & DenialRequirement<TRejects>,
-): MiddlewareContract<TRequires, {}, TRejects, TInput, undefined, true> {
+	options: AuthorizationOptions<TRequires, TInput, TRejects>,
+): MiddlewareContract<TRequires, {}, TRejects, TInput, undefined, true>;
+export function createAuthorizationMiddleware<
+	TServices extends object & ServiceContractRules<TServices> & RequirementRules<TServices>,
+	TRequires extends readonly RegisteredCtxKey[],
+	TInput extends RouteInput | undefined,
+	TRejects extends MiddlewareRejectsSpec,
+	TNames extends readonly (keyof TServices & string)[],
+>(options?: AuthorizationOptions<TRequires, TInput, TRejects>): unknown {
+	if (options)
+		return createMiddleware<TRequires, {}, TRejects, TInput, true>(authorizationContract(options));
+
+	const define = createMiddleware<TServices>();
+	return (
+		guard: AuthorizationOptions<TRequires, TInput, TRejects, TServices> & {
+			readonly requiresServices: RequiredServiceNames<TServices, TNames> & ServiceNames<TServices>;
+		},
+	) =>
+		define<TRequires, {}, TRejects, TInput, TNames, true>({
+			...authorizationContract(guard),
+			requiresServices: guard.requiresServices,
+		});
+}
+
+/** Translate a policy decision into the run and rejects of an ordinary middleware contract. */
+function authorizationContract<
+	TRequires extends readonly RegisteredCtxKey[],
+	TInput extends RouteInput | undefined,
+	TRejects extends MiddlewareRejectsSpec,
+	TServices extends object | undefined,
+>(options: AuthorizationOptions<TRequires, TInput, TRejects, TServices>) {
 	const { action, check, denial = authorizationDenied, requires, input } = options;
-	const { rejects, result } = denial as {
-		rejects: TRejects & ResponseChecks<NoInfer<TRejects>>;
-		result: MiddlewareRejectResult<TRejects> | ((args: unknown) => unknown);
-	};
+	const { rejects, result } = denial as AuthorizationDenial<
+		TRejects,
+		AuthorizationArgs<TRequires, TInput, TServices>
+	>;
 	if (Object.keys(rejects).length !== 1)
 		throw new TypeError("An authorization denial declares exactly one rejection");
-	return createMiddleware<TRequires, {}, TRejects, TInput, true>({
+	return {
 		...(requires && { requires }),
 		...(input && { input }),
-		requiresPrincipal: true,
+		requiresPrincipal: true as const,
 		...(action !== undefined && { openapi: { permissions: [action] } }),
 		rejects,
-		async run({ input, ctx, next }) {
+		async run({ input, ctx, next }: MiddlewareRunArgs<TRequires, {}, TInput, TServices, true>) {
 			const allowed = await check({ input, ctx });
 			if (typeof allowed !== "boolean")
 				throw contractViolation(new TypeError("Authorization policy must return a boolean"));
 			if (allowed) return next();
-			return (
-				typeof result === "function" ? await result({ input, ctx }) : result
-			) as MiddlewareRejectResult<TRejects>;
+			return typeof result === "function" ? await result({ input, ctx }) : result;
 		},
-	});
+	};
 }

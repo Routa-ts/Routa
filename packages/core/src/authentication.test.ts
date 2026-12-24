@@ -1936,3 +1936,126 @@ describe("custom authorization denials", () => {
 		}
 	});
 });
+
+describe("authorization guards with application services", () => {
+	interface OrderAccess {
+		orderAccess: { mayRead(actorId: string, orderId: string): Promise<boolean> };
+	}
+	const defineAuthorization = createAuthorizationMiddleware<OrderAccess>();
+	const signedIn = { headers: { authorization: "Bearer valid-user" } };
+
+	it("gives the policy and denial result exactly the required service interface", async () => {
+		const calls: string[] = [];
+		let methodFactories = 0;
+		const guard = defineAuthorization({
+			action: "orders.read",
+			requiresServices: ["orderAccess"],
+			input: { query: z.object({ id: z.string() }) },
+			denial: {
+				rejects: { orderNotFound: { status: 404, schema: z.object({ id: z.string() }) } },
+				result: async ({ input, ctx }) => {
+					calls.push(`denial ${Object.keys(ctx.services).join(",")}`);
+					// @ts-expect-error Only the required interface is visible.
+					ctx.services.audit;
+					return { type: "orderNotFound", data: { id: input.query.id } };
+				},
+			},
+			check: ({ input, ctx }) => {
+				calls.push(`check ${input.query.id}`);
+				return ctx.services.orderAccess.mayRead(ctx.auth.principal.id, input.query.id);
+			},
+		});
+		const app = await createApplication(
+			[
+				{
+					method: "get",
+					path: "/orders",
+					contract: createRoute({
+						middleware: [requireAuth(), guard],
+						responses: { ok: { status: 200, schema: z.unknown() } },
+						run: ({ ctx }) => ({
+							type: "ok",
+							data: Object.keys((ctx as unknown as { services: object }).services),
+						}),
+					}),
+					services: {
+						method: {
+							names: ["audit"],
+							after: 2,
+							factory: () => {
+								methodFactories += 1;
+								return { audit: true };
+							},
+						},
+					},
+				},
+			],
+			{
+				authentication,
+				responseValidation: "always",
+				services: {
+					names: ["orderAccess"],
+					factory: defineServices<OrderAccess>()(() => ({
+						orderAccess: { mayRead: async (actor, order) => actor === "user_1" && order === "7" },
+					})),
+				},
+			},
+		);
+		const allowed = await app.fetch(new Request("http://localhost/orders?id=7", signedIn));
+		expect(await allowed.json()).toEqual(["orderAccess", "audit"]);
+		const denied = await app.fetch(new Request("http://localhost/orders?id=8", signedIn));
+		expect(denied.status).toBe(404);
+		expect(await denied.json()).toEqual({ id: "8" });
+		expect(calls).toEqual(["check 7", "check 8", "denial orderAccess"]);
+		expect(methodFactories).toBe(1);
+		await app.dispose();
+	});
+
+	it("stops before the policy when its service is not available where it runs", async () => {
+		let checks = 0;
+		const guard = defineAuthorization({
+			requiresServices: ["orderAccess"],
+			check: () => {
+				checks += 1;
+				return true;
+			},
+		});
+		const app = await createApplication(
+			[{ ...whoami, contract: { ...whoami.contract, middleware: [requireAuth(), guard] } }],
+			{ authentication },
+		);
+		expect((await app.fetch(new Request("http://localhost/whoami", signedIn))).status).toBe(500);
+		expect(checks).toBe(0);
+		await app.dispose();
+	});
+
+	it("types the requirement list exactly and keeps services off the direct form", () => {
+		const declarations = () => {
+			const defineHidden = defineAuthorization<
+				readonly [],
+				undefined,
+				{ hidden: { status: 404 } },
+				readonly ["orderAccess"]
+			>;
+			// @ts-expect-error A service-bound guard also needs its custom denial.
+			defineHidden({
+				requiresServices: ["orderAccess"],
+				check: () => false,
+			});
+			// @ts-expect-error requiresServices lists every required service.
+			defineAuthorization({ check: () => true });
+			// @ts-expect-error Only names from the requirement interface.
+			defineAuthorization({ requiresServices: ["orderAccess", "audit"], check: () => true });
+			createAuthorizationMiddleware({
+				// @ts-expect-error The direct form declares no services.
+				requiresServices: ["orderAccess"],
+				check: () => true,
+			});
+			createAuthorizationMiddleware({
+				// @ts-expect-error Without a requirement interface the policy sees no services.
+				check: ({ ctx }) => Boolean(ctx.services),
+			});
+		};
+		expect(declarations).toBeTypeOf("function");
+	});
+});

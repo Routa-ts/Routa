@@ -484,6 +484,36 @@ bodyless denial for both. A route without an explicit `head` answers `HEAD` by r
 its `GET` chain, guards and denials included, and sends no body. Generated `OPTIONS`
 responses run no application middleware.
 
+### Call a Policy Service
+
+A policy can call an application service instead of a plain import. Pass a requirement
+interface to `createAuthorizationMiddleware<Requirements>()` and list the same names in
+`requiresServices`, as with [service requirements](#service-requirements). The policy and
+a `result` function see that interface as `ctx.services`.
+
+```ts title="src/routes/orders/middleware.ts"
+import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";
+
+export interface OrderAccess {
+	orderAccess: { mayRead(actorId: string): Promise<boolean> };
+}
+
+const defineOrderAuthorization = createAuthorizationMiddleware<OrderAccess>();
+
+export const signedIn = requireAuth();
+export const mayRead = defineOrderAuthorization({
+	action: "orders.read",
+	requiresServices: ["orderAccess"],
+	check: ({ ctx }) => ctx.services.orderAccess.mayRead(ctx.auth.principal.id),
+});
+```
+
+Your application provides `orderAccess` and owns its rules. `routa check` reports
+`ROUTA_SERVICES_UNAVAILABLE` when no services scope that runs before the guard provides it,
+and TypeScript reports a service whose members do not match. A denial skips the services
+of later scopes and the handler. Test applications replace the service as they replace any
+other. The inline `createAuthorizationMiddleware<OrderAccess>()({ ... })` form works the same.
+
 ## Rules
 
 - Middleware can reuse a named rejection by referencing the same declaration, including
