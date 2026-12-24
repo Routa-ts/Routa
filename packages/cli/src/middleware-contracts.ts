@@ -655,13 +655,15 @@ function middlewareMetadata(
 			"Write a public action string or omit action.",
 		);
 	const rejects = propertyValue(contract, "rejects");
-	const reference = rejects && resolveConstant(cwd, declarationFile, rejects, parser)?.expression;
+	const found = rejects && resolveConstant(cwd, declarationFile, rejects, parser);
+	const reference = found?.expression;
+	const owner =
+		reference && ts.isPropertyAccessExpression(reference) && reference.name.text === "rejects"
+			? resolveConstant(cwd, found.file, reference.expression, parser)
+			: undefined;
 	const defaultDenial =
 		declaration.authorization
-		|| (reference
-			&& ts.isPropertyAccessExpression(reference)
-			&& reference.name.text === "rejects"
-			&& coreExportName(reference.expression) === "authorizationDenied");
+		|| (owner && coreExportName(owner.expression) === "authorizationDenied");
 	const metadata: MiddlewareMetadata = {
 		...((principal || declaration.authorization) && { requiresPrincipal: true, declarationFile }),
 		file,

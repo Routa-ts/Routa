@@ -2899,6 +2899,17 @@ describe("authorization prerequisites", () => {
 		"src/routa.ts": routaConfig,
 		"src/routes/projects/route.ts": routeWith(chain, imports),
 	});
+	it("shares the default rejection through a local const on ordinary middleware", () => {
+		const input = files(`requireAuth(), ${helper}, ${ordinary.replaceAll("denied.", "shared.")}`);
+		const route = "src/routes/projects/route.ts";
+		input[route] = input[route].replace("export default", "const shared = denied;\nexport default");
+		const result = validateProject(project(input), { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(
+			result.routes[0]?.methodMiddleware.get?.slice(1).map((guard) => guard.rejects[0]?.source),
+		).toEqual(["@routa-ts/core#authorizationDenied", "@routa-ts/core#authorizationDenied"]);
+	});
+
 	it("checks principal proof at each placement", () => {
 		for (const chain of [
 			ordinary,
