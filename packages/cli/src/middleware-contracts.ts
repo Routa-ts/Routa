@@ -735,7 +735,13 @@ function sharedRejects(
 	const reference = found?.expression;
 	if (!reference || !ts.isPropertyAccessExpression(reference) || reference.name.text !== "rejects")
 		return;
-	const owner = resolveConstant(cwd, found.file, reference.expression, parser);
+	const owner = resolveConstant(
+		cwd,
+		found.file,
+		reference.expression,
+		parser,
+		"preserve-reference",
+	);
 	const core = resolvedCoreName(
 		cwd,
 		parser,
@@ -790,7 +796,7 @@ function authorizationDenial(
 		);
 		return undefined;
 	}
-	const found = resolveConstant(cwd, file, value, parser);
+	const found = resolveConstant(cwd, file, value, parser, "preserve-reference");
 	const core = resolvedCoreName(cwd, parser, found?.file ?? file, found?.expression ?? value);
 	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
 	const record = objectLiteral(found?.expression);
