@@ -183,21 +183,28 @@ export function parseMiddlewareFile(
 	return { middleware, diagnostics };
 }
 
-/**
- * The contract's `requiresPrincipal` value, written in place or set by a spread of a const
- * object, so every check that asks whether middleware is a principal guard reads it the same way.
- */
+// These properties feed metadata. A computed callback name such as [run] needs no projection.
+const middlewareFields = new Set([
+	"requires",
+	"requiresServices",
+	"provides",
+	"rejects",
+	"input",
+	"openapi",
+]);
+
 /**
  * Whether a contract, or a const object it spreads, has a member that could set
  * requiresPrincipal without Routa reading it: a computed key that cannot be resolved to a
- * different string literal, or an accessor named requiresPrincipal. Such a contract is diagnosed instead of being
- * skipped as ordinary middleware.
+ * different string literal, or an accessor named requiresPrincipal. During metadata extraction,
+ * also report computed fields the ordinary property readers would skip.
  */
 function mayHidePrincipal(
 	cwd: string,
 	file: string,
 	contract: ts.ObjectLiteralExpression,
 	parser: ts.SourceFileParser,
+	onComputedField?: (field: string) => void,
 	seen = new Set<ts.Node>(),
 ): boolean {
 	if (seen.has(contract)) return false;
@@ -206,11 +213,15 @@ function mayHidePrincipal(
 		if (ts.isSpreadAssignment(property)) {
 			const spread = resolveConstant(cwd, file, property.expression, parser);
 			const inner = spread && objectLiteral(spread.expression);
-			return inner ? mayHidePrincipal(cwd, spread.file, inner, parser, seen) : false;
+			return inner
+				? mayHidePrincipal(cwd, spread.file, inner, parser, onComputedField, seen)
+				: false;
 		}
 		if (ts.isComputedPropertyName(property.name)) {
 			const key = resolveConstant(cwd, file, property.name.expression, parser)?.expression;
-			return !key || !ts.isStringLiteralLike(key) || key.text === "requiresPrincipal";
+			if (!key || !ts.isStringLiteralLike(key)) return true;
+			if (middlewareFields.has(key.text)) onComputedField?.(key.text);
+			return key.text === "requiresPrincipal";
 		}
 		return (
 			(ts.isGetAccessorDeclaration(property) || ts.isSetAccessorDeclaration(property))
@@ -221,6 +232,10 @@ function mayHidePrincipal(
 
 const principalValues = new WeakMap<ts.ObjectLiteralExpression, ts.Expression | undefined>();
 
+/**
+ * The contract's `requiresPrincipal` value, written in place or set by a spread of a const
+ * object, so every check that asks whether middleware is a principal guard reads it the same way.
+ */
 function principalValue(
 	cwd: string,
 	file: string,
@@ -563,7 +578,14 @@ function middlewareMetadata(
 	const diagnostics: Diagnostic[] = [...requirement.diagnostics];
 	const report = (code: string, message: string, suggestion: string) =>
 		diagnostics.push({ code, message, suggestion, file: declarationFile, severity: "error" });
-	const hidden = mayHidePrincipal(cwd, declarationFile, contract, parser);
+	const hidden = mayHidePrincipal(cwd, declarationFile, contract, parser, (field) => {
+		if (!principal && !declaration.authorization)
+			report(
+				"ROUTA_MIDDLEWARE_UNRESOLVED",
+				`Cannot read the computed ${field} field of middleware ${name}.`,
+				`Write ${field} as a plain property.`,
+			);
+	});
 	if (
 		hidden
 		|| (principal && unwrapExpression(principal).kind !== ts.SyntaxKind.TrueKeyword)

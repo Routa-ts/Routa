@@ -3381,6 +3381,17 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 		}
 	});
 
+	it("diagnoses computed response declarations instead of omitting them from OpenAPI", () => {
+		for (const key of ['"rejects"', "field"]) {
+			const input = files(
+				`createMiddleware({ [${key}]: { gone: { status: 410 } }, run: () => ({ type: "gone" }) })`,
+			);
+			const route = "src/routes/projects/route.ts";
+			input[route] = 'const field = "rejects";\n' + input[route];
+			expect(diagnostics(input).map((d) => d.code)).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
+		}
+	});
+
 	it("reads guard requirements written as const and refuses ones it cannot read", () => {
 		const load =
 			'createMiddleware({ provides: { order: z.string() }, run: ({ next }) => next({ order: "one" }) })';
