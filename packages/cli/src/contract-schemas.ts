@@ -1268,7 +1268,7 @@ class SchemaProjector {
 					: "middleware rejects need an inline object of outcomes",
 				kind === "route"
 					? undefined
-					: "Write rejects in place, or name the in-place rejects of a const declared in this project, such as rejects: hiddenOrder.rejects.",
+					: "Use rejects: authorizationDenied.rejects directly or through a const alias. For custom outcomes, write rejects in place or use the rejects of a project const.",
 			);
 		}
 
