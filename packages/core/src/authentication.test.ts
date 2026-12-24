@@ -1787,6 +1787,10 @@ describe("custom authorization denials", () => {
 
 	it("types a denial as exactly one declared rejection with its own result", () => {
 		const declarations = () => {
+			// @ts-expect-error A custom rejection cannot be promised by the default 403.
+			createAuthorizationMiddleware<readonly [], undefined, { hidden: { status: 404 } }>({
+				check: () => false,
+			});
 			createAuthorizationMiddleware({
 				denial: {
 					// @ts-expect-error A denial declares exactly one named rejection.

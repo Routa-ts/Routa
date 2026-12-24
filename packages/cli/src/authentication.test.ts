@@ -3653,6 +3653,25 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 		expect(chain.head?.[1]?.rejects[0]?.source).toBe("@routa-ts/core#authorizationDeniedHead");
 	});
 
+	it("shares core rejection maps with custom results unless a member can replace them", () => {
+		const guard = (name: string, extra = "") =>
+			`requireAuth(), createAuthorizationMiddleware({ denial: { rejects: ${name}.rejects, result: () => ${name}.result${extra} }, check: () => false })`;
+		const cwd = project(
+			files({ get: guard("authorizationDenied"), head: guard("authorizationDeniedHead") }),
+		);
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		const chain = result.routes[0]!.methodMiddleware;
+		expect(chain.get?.[1]?.rejects[0]?.source).toBe("@routa-ts/core#authorizationDenied");
+		expect(chain.head?.[1]?.rejects[0]?.source).toBe("@routa-ts/core#authorizationDeniedHead");
+		for (const extra of [", ...hidden", ', ["rejects"]: hidden.rejects']) {
+			const invalid = project(files({ get: guard("authorizationDenied", extra) }));
+			expect(validateProject(invalid, { write: false }).diagnostics.map((d) => d.code)).toContain(
+				"ROUTA_AUTHORIZATION_DENIAL",
+			);
+		}
+	});
+
 	it("projects a shared custom denial once for every guard that selects it", async () => {
 		const guard = (denial: string) =>
 			`createAuthorizationMiddleware({ denial: ${denial}, check: () => { throw Error("must not run"); } })`;

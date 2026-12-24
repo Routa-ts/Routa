@@ -797,21 +797,12 @@ function authorizationDenial(
 		found && rejects && !objectLiteral(rejects.initializer)
 			? sharedRejects(cwd, found.file, rejects.initializer, parser)
 			: undefined;
-	const owner =
-		typeof shared === "object"
-			? shared
-			: found && record && !shared
-				? { file: found.file, record, name: found.name }
-				: undefined;
-	const entries =
-		owner && objectLiteral(objectProperty(owner.record, "rejects")?.initializer)?.properties;
-	if (
-		owner
-		&& !mayReplaceRejects(record!)
-		&& entries?.length === 1
-		&& !ts.isSpreadAssignment(entries[0]!)
-	)
-		return owner;
+	if (found && record && !mayReplaceRejects(record)) {
+		if (typeof shared === "string") return shared;
+		const owner = shared ?? { file: found.file, record, name: found.name };
+		const entries = objectLiteral(objectProperty(owner.record, "rejects")?.initializer)?.properties;
+		if (entries?.length === 1 && !ts.isSpreadAssignment(entries[0]!)) return owner;
+	}
 	report(
 		"ROUTA_AUTHORIZATION_DENIAL",
 		"Authorization denial must be authorizationDenied, authorizationDeniedHead, or an object whose rejects declares exactly one rejection in place.",

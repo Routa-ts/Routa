@@ -1249,19 +1249,23 @@ export function createAuthorizationMiddleware<
 	const TRequires extends readonly RegisteredCtxKey[] = readonly [],
 	const TInput extends RouteInput | undefined = undefined,
 	const TRejects extends MiddlewareRejectsSpec = typeof authorizationDenied.rejects,
->(options: {
-	action?: string;
-	requires?: TRequires;
-	input?: TInput;
-	denial?: AuthorizationDenial<
-		TRejects,
-		Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">
-	>;
-	check: (
-		args: Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">,
-	) => MaybePromise<boolean>;
-}): MiddlewareContract<TRequires, {}, TRejects, TInput, undefined, true> {
-	const { action, check, denial = authorizationDenied, ...requirements } = options;
+>(
+	options: {
+		action?: string;
+		requires?: TRequires;
+		input?: TInput;
+		denial?: AuthorizationDenial<
+			TRejects,
+			Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">
+		>;
+		check: (
+			args: Omit<MiddlewareRunArgs<TRequires, {}, TInput, undefined, true>, "next">,
+		) => MaybePromise<boolean>;
+	} & (typeof authorizationDenied.rejects extends TRejects
+		? unknown
+		: { denial: { rejects: TRejects } }),
+): MiddlewareContract<TRequires, {}, TRejects, TInput, undefined, true> {
+	const { action, check, denial = authorizationDenied, requires, input } = options;
 	const { rejects, result } = denial as {
 		rejects: TRejects & ResponseChecks<NoInfer<TRejects>>;
 		result: MiddlewareRejectResult<TRejects> | ((args: unknown) => unknown);
@@ -1269,7 +1273,8 @@ export function createAuthorizationMiddleware<
 	if (Object.keys(rejects).length !== 1)
 		throw new TypeError("An authorization denial declares exactly one rejection");
 	return createMiddleware<TRequires, {}, TRejects, TInput, true>({
-		...requirements,
+		...(requires && { requires }),
+		...(input && { input }),
 		requiresPrincipal: true,
 		...(action !== undefined && { openapi: { permissions: [action] } }),
 		rejects,
