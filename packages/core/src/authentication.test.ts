@@ -1006,6 +1006,96 @@ describe("project applications", () => {
 		}
 	});
 
+	it("refuses to start when a route lost middleware the generated metadata lists", async () => {
+		const file = "src/routes/projects/route.ts";
+		const signedIn = { file, name: "requireAuth", authentication: { schemes: ["userToken"] } };
+		const mayRead = {
+			file,
+			name: "mayRead",
+			requiresPrincipal: true,
+			permissions: ["projects.read"],
+			rejects: [{ type: "authorizationDenied", status: 403 }],
+		};
+		const hidden = createMiddleware({
+			requiresPrincipal: true,
+			openapi: { permissions: ["projects.read"] },
+			rejects: { projectNotFound: { status: 404, schema: z.object({ message: z.string() }) } },
+			run: () => ({ type: "projectNotFound", data: { message: "Not found" } }) as const,
+		});
+		const policy = (action: string) =>
+			createAuthorizationMiddleware({ action, check: () => false });
+		const open = createMiddleware({ run: ({ next }) => next() });
+		const start = (
+			placement: { route?: readonly unknown[]; method?: readonly unknown[] },
+			listed: readonly object[] = [signedIn, mayRead],
+		) => {
+			const modules = {
+				...project({
+					config: { authentication: { principal: Principal, schemes: { userToken, serviceKey } } },
+					metadata: {
+						routaAuthenticationSchemes: ["userToken", "serviceKey"],
+						routaRoutes: [
+							{
+								file,
+								path: "/projects",
+								methods: ["GET"],
+								methodMiddleware: { get: listed },
+								middlewareFiles: [],
+							},
+						],
+					},
+				}),
+				[file]: () =>
+					Promise.resolve({
+						default: {
+							middleware: placement.route,
+							get: { ...whoami.contract, middleware: placement.method },
+						},
+					}),
+			};
+			return createTestApplication(modules);
+		};
+		const userOnly = requireAuth({ schemes: ["userToken"] as never });
+		const missing = (name: string) =>
+			`GET /projects in src/routes/projects/route.ts does not run ${name} as .routa/routes.gen.ts lists it`;
+
+		for (const [placement, name] of [
+			[{ method: [userOnly] }, "mayRead"],
+			[{ method: [] }, "requireAuth"],
+			[{ route: [userOnly], method: [open] }, "mayRead"],
+			[{ method: [userOnly, policy("projects.list")] }, "mayRead"],
+			[{ method: [userOnly, hidden] }, "mayRead"],
+			[{ method: [requireAuth(), policy("projects.read")] }, "requireAuth"],
+		] as const) {
+			await expect(start(placement)).rejects.toThrow(missing(name));
+		}
+
+		for (const placement of [
+			{ method: [userOnly, policy("projects.read")] },
+			{ route: [userOnly], method: [open, policy("projects.list"), policy("projects.read")] },
+		]) {
+			const app = await start(placement);
+			expect(
+				(await app.request("/projects", { headers: { authorization: "Bearer valid-user" } }))
+					.status,
+			).toBe(403);
+			await app.dispose();
+		}
+
+		// Ordinary middleware that rejects is checked too, without a principal requirement.
+		const quota = createMiddleware({
+			rejects: { overQuota: { status: 429, schema: z.object({ message: z.string() }) } },
+			run: ({ next }) => next(),
+		});
+		const listedQuota = { file, name: "quota", rejects: [{ type: "overQuota", status: 429 }] };
+		await expect(start({ method: [open] }, [listedQuota])).rejects.toThrow(missing("quota"));
+		await (await start({ method: [open, quota] }, [listedQuota])).dispose();
+
+		// A guard metadata reads as accepting every scheme still matches requireAuth().
+		const every = { ...signedIn, authentication: { schemes: ["userToken", "serviceKey"] } };
+		await (await start({ method: [requireAuth()] }, [every])).dispose();
+	});
+
 	it("asks to regenerate metadata that lists no folder middleware files", async () => {
 		await expect(
 			createTestApplication(

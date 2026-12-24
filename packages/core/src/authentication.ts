@@ -712,7 +712,7 @@ function markRequirement<T extends object>(contract: T, requirement: Requirement
  * @param where - Names the middleware in the message, such as `middleware[0] on GET /orders`
  * @throws {TypeError} When the mark holds anything `requireAuth` does not write
  */
-function guardRequirement(item: object, where: string): Requirement {
+export function guardRequirement(item: object, where: string): Requirement {
 	const { value } = Object.getOwnPropertyDescriptor(item, requirementKey) ?? {};
 
 	if (value === "any") {

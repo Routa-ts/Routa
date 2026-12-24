@@ -258,6 +258,16 @@ file when available. Run `routa dev` locally to identify the guard. Both
 src/routes/(staff)/middleware.ts exports signedIn, a requireAuth() guard .routa/routes.gen.ts does not list, so it would not run and the routes below would be public. Write it as export const signedIn = requireAuth({ ... }), or re-export a const declared that way, then run routa generate.
 ```
 
+Startup also checks each route's own middleware. `routa check` reads a `const` middleware list
+where it is declared, so code that changes the list afterwards, such as `chain.pop()`, could
+drop middleware the contract and OpenAPI still describe. When a listed middleware no longer runs
+in its place, Routa refuses to start. It recognizes middleware by its rejections, permissions,
+principal requirement and accepted schemes, so it cannot tell apart two that declare the same:
+
+```text
+GET /projects in src/routes/projects/route.ts does not run mayRead as .routa/routes.gen.ts lists it, so the route would not enforce what its contract declares. Do not change a middleware list after declaring it. If the source changed, run routa generate.
+```
+
 ## Security Visibility
 
 Middleware can describe what an operation requires without Routa implementing any of it:
