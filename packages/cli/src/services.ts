@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import {
 	callName,
-	coreCall,
+	coreExportName,
 	objectLiteral,
 	propertyName,
 	resolveImportFile,
@@ -287,26 +287,34 @@ export function callsCoreFactory(
 	call: ts.CallExpression,
 	factory: "createRouta" | "createAuthorizationMiddleware",
 ): boolean {
-	if (coreCall(call, factory)) {
-		return true;
-	}
+	return resolvedCoreName(cwd, parser, file, call.expression) === factory;
+}
 
-	const callee = unwrapExpression(call.expression);
+/** Follow re-exports to a declaration in the core package without executing the module. */
+export function resolvedCoreName(
+	cwd: string,
+	parser: ts.SourceFileParser,
+	file: string,
+	expression: ts.Expression,
+): string | undefined {
+	const callee = unwrapExpression(expression);
+	const direct = coreExportName(callee);
+	if (direct || (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee))) return direct;
 	const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
-	const declaredIn = parser.withChecker(join(cwd, file), (checker) => {
+	return parser.withChecker(join(cwd, file), (checker) => {
 		const symbol = checker.getSymbolAtLocation(name);
 		const resolved =
 			symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 		const [declaration, ...others] = resolved?.declarations ?? [];
-		if (resolved?.name !== factory || !declaration) return;
+		if (!declaration || !resolved) return;
 		// Overloads on the authorization factory share a single core module.
 		const source = declaration.resolve()?.getSourceFile().fileName;
-		return others.every((other) => other.resolve()?.getSourceFile().fileName === source)
-			? source
+		return source
+			&& packageName(source) === coreModule
+			&& others.every((other) => other.resolve()?.getSourceFile().fileName === source)
+			? resolved.name
 			: undefined;
 	});
-
-	return declaredIn !== undefined && packageName(declaredIn) === coreModule;
 }
 
 const coreModule = "@routa-ts/core";

@@ -2910,6 +2910,58 @@ describe("authorization prerequisites", () => {
 		).toEqual(["@routa-ts/core#authorizationDenied", "@routa-ts/core#authorizationDenied"]);
 	});
 
+	it("recognizes imported consts and barrel re-exports of the default rejection", () => {
+		for (const [declaration, binding] of [
+			[
+				'import { authorizationDenied } from "@routa-ts/core"; export const shared = authorizationDenied;',
+				"shared",
+			],
+			['export { authorizationDenied as shared } from "@routa-ts/core";', "shared"],
+			['export * from "@routa-ts/core";', "authorizationDenied as shared"],
+		] as const) {
+			const input = files(`requireAuth(), ${ordinary.replaceAll("denied.", "shared.")}`);
+			const route = "src/routes/projects/route.ts";
+			input[route] = `import { ${binding} } from "../../defaults.js";\n` + input[route];
+			const cwd = project({ ...input, "src/defaults.ts": declaration });
+			const result = validateProject(cwd, { write: false });
+			expect(result.diagnostics).toEqual([]);
+			expect(result.routes[0]?.methodMiddleware.get?.[1]?.rejects[0]?.source).toBe(
+				"@routa-ts/core#authorizationDenied",
+			);
+			expect(generateOpenApi(cwd).paths?.["/projects"]?.get?.responses).toHaveProperty("403");
+		}
+	});
+
+	it("resolves a local const after a wildcard re-export", () => {
+		const input = files(`requireAuth(), ${ordinary.replaceAll("denied.", "shared.")}`);
+		const route = "src/routes/projects/route.ts";
+		input[route] =
+			'import { authorizationDenied } from "../../defaults.js";\n'
+			+ input[route].replace(
+				"export default",
+				"const shared = authorizationDenied;\nexport default",
+			);
+		const cwd = project({ ...input, "src/defaults.ts": 'export * from "@routa-ts/core";' });
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		expect(result.routes[0]?.methodMiddleware.get?.[1]?.rejects[0]?.source).toBe(
+			"@routa-ts/core#authorizationDenied",
+		);
+	});
+
+	it("reports a mutable denial alias with a static alternative", () => {
+		const input = files(`requireAuth(), ${ordinary.replaceAll("denied.", "shared.")}`);
+		const route = "src/routes/projects/route.ts";
+		input[route] = input[route].replace("export default", "let shared = denied;\nexport default");
+		const result = validateProject(project(input), { write: false });
+		expect(result.diagnostics).toContainEqual(
+			expect.objectContaining({
+				code: "ROUTA_SCHEMA_UNSUPPORTED",
+				suggestion: expect.stringContaining("authorizationDenied.rejects"),
+			}),
+		);
+	});
+
 	it("checks principal proof at each placement", () => {
 		for (const chain of [
 			ordinary,

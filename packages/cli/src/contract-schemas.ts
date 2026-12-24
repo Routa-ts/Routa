@@ -1229,6 +1229,9 @@ class SchemaProjector {
 				kind === "route"
 					? "route responses need an inline object of outcomes"
 					: "middleware rejects need an inline object of outcomes",
+				kind === "route"
+					? undefined
+					: "Write rejects in place or use rejects: authorizationDenied.rejects directly or through a const alias.",
 			);
 		}
 

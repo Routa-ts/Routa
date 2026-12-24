@@ -2,7 +2,6 @@ import { join } from "node:path";
 import {
 	callName,
 	coreCall,
-	coreExportName,
 	objectLiteral,
 	objectProperties,
 	objectProperty,
@@ -28,7 +27,12 @@ import {
 import type { Diagnostic, MiddlewareMetadata, MiddlewareRejectMetadata } from "./project.js";
 import { numericValue } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
-import { callsCoreFactory, middlewareRequirement, requirementContract } from "./services.js";
+import {
+	resolvedCoreName,
+	callsCoreFactory,
+	middlewareRequirement,
+	requirementContract,
+} from "./services.js";
 import * as ts from "./typescript.js";
 import { typeForExpression, zodObjectShape, zodType } from "./zod-types.js";
 
@@ -659,11 +663,12 @@ function middlewareMetadata(
 	const reference = found?.expression;
 	const owner =
 		reference && ts.isPropertyAccessExpression(reference) && reference.name.text === "rejects"
-			? resolveConstant(cwd, found.file, reference.expression, parser)
+			? resolveConstant(cwd, found.file, reference.expression, parser, "preserve-reference")
 			: undefined;
 	const defaultDenial =
 		declaration.authorization
-		|| (owner && coreExportName(owner.expression) === "authorizationDenied");
+		|| (owner
+			&& resolvedCoreName(cwd, parser, owner.file, owner.expression) === "authorizationDenied");
 	const metadata: MiddlewareMetadata = {
 		...((principal || declaration.authorization) && { requiresPrincipal: true, declarationFile }),
 		file,

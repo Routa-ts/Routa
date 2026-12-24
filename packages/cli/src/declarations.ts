@@ -549,6 +549,7 @@ export function resolveConstant(
 	file: string,
 	value: ts.Expression,
 	parser: ts.SourceFileParser,
+	terminal?: "preserve-reference",
 ) {
 	let name: string | undefined;
 	let expression = unwrapExpression(value);
@@ -558,6 +559,9 @@ export function resolveConstant(
 		if (seen.has(key)) return;
 		seen.add(key);
 		const binding = localBinding(cwd, file, expression.getSourceFile(), expression.text, parser);
+		// A barrel can end at a core export without an initializer. Keep the reference
+		// in its own module so the checker can resolve its original export name.
+		if (terminal === "preserve-reference" && binding !== "none" && !binding.value) break;
 		if (
 			binding === "none"
 			|| !binding.value
