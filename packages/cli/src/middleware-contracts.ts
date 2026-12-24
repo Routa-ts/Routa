@@ -2,7 +2,6 @@ import { join } from "node:path";
 import {
 	callName,
 	coreCall,
-	coreExportName,
 	objectLiteral,
 	objectProperties,
 	objectProperty,
@@ -736,11 +735,14 @@ function sharedRejects(
 	const reference = found?.expression;
 	if (!reference || !ts.isPropertyAccessExpression(reference) || reference.name.text !== "rejects")
 		return;
-	const core = resolvedCoreName(cwd, parser, found.file, reference.expression);
-	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
 	const owner = resolveConstant(cwd, found.file, reference.expression, parser);
-	const aliased = owner && coreExportName(owner.expression);
-	if (aliased === "authorizationDenied" || aliased === "authorizationDeniedHead") return aliased;
+	const core = resolvedCoreName(
+		cwd,
+		parser,
+		owner?.file ?? found.file,
+		owner?.expression ?? reference.expression,
+	);
+	if (core === "authorizationDenied" || core === "authorizationDeniedHead") return core;
 	const record = objectLiteral(owner?.expression);
 	const rejects = record && objectProperty(record, "rejects");
 	return owner

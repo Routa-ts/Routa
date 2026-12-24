@@ -3653,6 +3653,38 @@ export const hiddenHead = { rejects: { projectNotFound: { status: 404 } }, resul
 		expect(chain.head?.[1]?.rejects[0]?.source).toBe("@routa-ts/core#authorizationDeniedHead");
 	});
 
+	it("preserves core denial identity through local aliases of barrel imports", () => {
+		const cwd = project({
+			...files(
+				{
+					get: "requireAuth(), createAuthorizationMiddleware({ denial: shared, check: () => false }), createMiddleware({ requiresPrincipal: true, rejects: shared.rejects, run: () => shared.result })",
+					head: "requireAuth(), createAuthorizationMiddleware({ denial: bodyless, check: () => false })",
+					post: "requireAuth(), createAuthorizationMiddleware({ denial: local, check: () => false })",
+				},
+				`import { forbidden, empty } from "../../defaults.js";
+				import { local } from "../../local.js";
+				const shared = forbidden;
+				const bodyless = empty;`,
+			),
+			"src/defaults.ts":
+				'export { authorizationDenied as forbidden, authorizationDeniedHead as empty } from "@routa-ts/core";',
+			"src/local.ts":
+				'import { hidden as forbidden } from "./denials.js"; export const local = forbidden;',
+		});
+		const result = validateProject(cwd, { write: false });
+		expect(result.diagnostics).toEqual([]);
+		const chain = result.routes[0]!.methodMiddleware;
+		expect(chain.get?.slice(1).map((m) => m.rejects[0]?.source)).toEqual([
+			"@routa-ts/core#authorizationDenied",
+			"@routa-ts/core#authorizationDenied",
+		]);
+		expect(chain.head?.[1]?.rejects[0]?.source).toBe("@routa-ts/core#authorizationDeniedHead");
+		expect(chain.post?.[1]?.rejects[0]?.status).toBe(404);
+		const path = generateOpenApi(cwd).paths?.["/projects"];
+		expect(path?.get?.responses?.["403"]).toHaveProperty("content.application/json");
+		expect(path?.head?.responses?.["403"]).not.toHaveProperty("content");
+	});
+
 	it("shares core rejection maps with custom results unless a member can replace them", () => {
 		const guard = (name: string, extra = "") =>
 			`requireAuth(), createAuthorizationMiddleware({ denial: { rejects: ${name}.rejects, result: () => ${name}.result${extra} }, check: () => false })`;
