@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { authorizationProblem } from "@routa-ts/contract-rules";
 import {
 	callName,
 	coreCall,
@@ -314,10 +315,9 @@ const middlewareContracts = new WeakMap<MiddlewareMetadata, MiddlewareSource>();
 type MiddlewareSource = {
 	file: string;
 	contract: ts.ObjectLiteralExpression;
-	/** Whether it was declared with createAuthorizationMiddleware. */
-	authorization?: boolean;
-	/** Where its rejects come from, when not the contract's own `rejects`. */
-	denial?: Denial;
+	/** The same rejection declaration supplies metadata and schema projection. */
+	rejects: RejectSource;
+	usesDenial: boolean;
 	providesUnresolved: boolean;
 	/** Why its requirement interface cannot be read, when it has one. */
 	requirementDiagnostics: Diagnostic[];
@@ -671,6 +671,7 @@ function middlewareMetadata(
 	const denial = declaration.authorization
 		? authorizationDenial(cwd, declarationFile, contract, parser, report)
 		: ordinaryDenial(cwd, declarationFile, contract, parser);
+	const rejects = denial ?? { file: declarationFile, record: contract };
 	const metadata: MiddlewareMetadata = {
 		...((principal || declaration.authorization) && { requiresPrincipal: true, declarationFile }),
 		file,
@@ -684,16 +685,7 @@ function middlewareMetadata(
 				provides.types[provided] ?? inferred[provided] ?? "unknown",
 			]),
 		),
-		rejects:
-			typeof denial === "string"
-				? [{ type: "authorizationDenied", status: 403, source: `@routa-ts/core#${denial}` }]
-				: middlewareRejects(
-						cwd,
-						denial?.file ?? declarationFile,
-						denial?.record ?? contract,
-						parser,
-						typeof denial === "object" ? denial.name : undefined,
-					),
+		rejects: middlewareRejects(cwd, rejects, parser),
 		security: middlewareSecurity(contract),
 		permissions: declaration.authorization
 			? label
@@ -705,16 +697,16 @@ function middlewareMetadata(
 	middlewareContracts.set(metadata, {
 		file: declarationFile,
 		contract,
-		...(declaration.authorization && { authorization: true }),
-		...(denial && { denial }),
+		rejects,
+		usesDenial: !!declaration.authorization || denial !== undefined,
 		providesUnresolved: provides.unresolved,
 		requirementDiagnostics: diagnostics,
 	});
 	return metadata;
 }
 
-/** A core default denial, or the object, and its file, whose `rejects` a guard declares. */
-export type Denial =
+/** A core default or the declaration that owns a middleware’s rejection outcomes. */
+type RejectSource =
 	| "authorizationDenied"
 	| "authorizationDeniedHead"
 	| { file: string; record: ts.ObjectLiteralExpression; name?: string | undefined };
@@ -739,7 +731,7 @@ function sharedRejects(
 	value: ts.Expression,
 	parser: ts.SourceFileParser,
 	seen: ReadonlySet<ts.Node> = new Set(),
-): Denial | undefined {
+): RejectSource | undefined {
 	const found = resolveConstant(cwd, file, value, parser);
 	const reference = found?.expression;
 	if (!reference || !ts.isPropertyAccessExpression(reference) || reference.name.text !== "rejects")
@@ -772,7 +764,7 @@ function ordinaryDenial(
 	file: string,
 	contract: ts.ObjectLiteralExpression,
 	parser: ts.SourceFileParser,
-): Denial | undefined {
+): RejectSource | undefined {
 	const rejects = propertyValue(contract, "rejects");
 	return rejects && sharedRejects(cwd, file, rejects, parser);
 }
@@ -787,7 +779,7 @@ function authorizationDenial(
 	contract: ts.ObjectLiteralExpression,
 	parser: ts.SourceFileParser,
 	report: (code: string, message: string, suggestion: string) => void,
-): Denial | undefined {
+): RejectSource | undefined {
 	const value = propertyValue(contract, "denial");
 	// A getter, method or other member Routa cannot read is not an omitted denial.
 	const declared = contract.properties.some(
@@ -868,12 +860,14 @@ function middlewareSecurity(contract: ts.ObjectLiteralExpression): Array<Record<
 
 function middlewareRejects(
 	cwd: string,
-	file: string,
-	contract: ts.ObjectLiteralExpression,
+	source: RejectSource,
 	parser: ts.SourceFileParser,
-	/** The `const` that declares `contract`, which identifies rejects written in place in it. */
-	owner?: string,
 ): MiddlewareRejectMetadata[] {
+	if (typeof source === "string") {
+		const { code: type, status } = authorizationProblem;
+		return [{ type, status, source: `@routa-ts/core#${source}` }];
+	}
+	const { file, record: contract, name: owner } = source;
 	const item = objectProperty(contract, "rejects");
 	const rejects = item ? objectLiteral(item.initializer) : undefined;
 

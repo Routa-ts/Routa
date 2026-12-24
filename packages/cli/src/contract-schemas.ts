@@ -703,29 +703,22 @@ class SchemaProjector {
 				continue;
 			}
 
-			const { denial } = declaration;
-			const value =
-				typeof denial === "object"
-					? propertyValue(denial.record, "rejects")
-					: propertyValue(contract, "rejects");
+			const { rejects: rejectSource } = declaration;
 			const outcomes =
-				typeof denial === "string"
-					? [projectedAuthorizationDenial(item.name, denial)]
-					: value
-						? this.outcomes(
-								value,
-								typeof denial === "object" ? this.source(denial.file) : source,
-								lifecycle,
-								item.name,
-							)
-						: [];
-			const guard = declaration.authorization || denial !== undefined;
+				typeof rejectSource === "string"
+					? [projectedAuthorizationDenial(item.name, rejectSource)]
+					: this.outcomes(
+							propertyValue(rejectSource.record, "rejects"),
+							this.source(rejectSource.file),
+							lifecycle,
+							item.name,
+						);
 			for (const reject of outcomes) {
 				if (site.method === "head" && reject.schema) {
 					this.operationProblem(site, {
 						code: "ROUTA_RESPONSE_BODYLESS_SCHEMA",
 						message: `${reject.producer} reject "${reject.name}" declares a schema, but HEAD responses have no body`,
-						suggestion: guard
+						suggestion: declaration.usesDenial
 							? "Select a bodyless denial for every authorization guard an explicit HEAD reaches: authorizationDeniedHead, or a custom denial without a schema. Inherited guards apply too; a chain shared with GET may use the bodyless denial for both."
 							: "Remove the reject's schema, or keep the middleware off the HEAD route. A reject reachable from a HEAD route cannot have a body.",
 					});
