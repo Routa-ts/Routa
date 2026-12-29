@@ -24,7 +24,9 @@ import {
 	type OutcomeEntry,
 	outcomeEntries,
 	packageSource,
+	resolveConstant,
 } from "./declarations.js";
+import { combineBodies, combineParameters, type SchemaReferences } from "./input-composition.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
@@ -37,7 +39,12 @@ const packageSchemaSuggestion =
  */
 export type JsonSchema = Record<string, unknown>;
 
-type InputField = "params" | "query" | "headers" | "cookies" | "body";
+const inputFields = ["params", "query", "headers", "cookies", "body"] as const;
+
+type InputField = (typeof inputFields)[number];
+
+/** The input one middleware, or the route, declares on an operation. */
+type OwnedInput = { owner: string; input: ProjectedOperation["input"] };
 
 /**
  * The schema-backed parts of one route method, projected for OpenAPI.
@@ -181,7 +188,13 @@ export function projectContractSchemas(
 					)
 				: [];
 			methods[method] = {
-				input: contract?.input ?? {},
+				input: projector.combineInputs(
+					[
+						...projector.middlewareInputs(chain),
+						...(contract ? [{ owner: "the route", input: contract.input }] : []),
+					],
+					site,
+				),
 				responses: projector.compose(
 					[...(contract?.outcomes ?? []), ...rejects, ...authentication],
 					site,
@@ -660,6 +673,76 @@ class SchemaProjector {
 		return contracts;
 	}
 
+	/** Projects the input every middleware in an operation's chain declares, in chain order. */
+	middlewareInputs(middleware: readonly MiddlewareMetadata[]): OwnedInput[] {
+		return middleware.flatMap((item) => {
+			const declaration = middlewareContract(item);
+			return declaration
+				? [
+						{
+							owner: `middleware ${item.name}`,
+							input: this.inputSchemas(declaration.contract, this.source(declaration.file)),
+						},
+					]
+				: [];
+		});
+	}
+
+	/**
+	 * Combines what an operation's middleware and route declare for each input location. Every
+	 * declaration parses the same request, so the result accepts what all of them accept. It
+	 * reports declarations no request can satisfy together, and ones OpenAPI cannot describe.
+	 */
+	combineInputs(
+		declarations: readonly OwnedInput[],
+		site: OperationSite,
+	): ProjectedOperation["input"] {
+		const input: ProjectedOperation["input"] = {};
+		const references: SchemaReferences = {
+			resolve: (schema) => this.resolved(schema),
+			identity: (schema) => stableJson(this.inlined(schema)),
+		};
+
+		for (const field of inputFields) {
+			const declared = declarations.flatMap(({ owner, input: own }) =>
+				own[field] ? [{ owner, schema: own[field] }] : [],
+			);
+
+			if (declared.length === 0) {
+				continue;
+			}
+
+			const { schema, problems } =
+				field === "body"
+					? combineBodies(declared, references)
+					: combineParameters(declared, references);
+			input[field] = schema;
+
+			for (const { kind, name, owners } of problems) {
+				const at = `${site.method.toUpperCase()} ${site.routePath} input ${field}${name === undefined ? "" : ` ${JSON.stringify(name)}`}`;
+				const by = [owners.slice(0, -1).join(", "), owners.at(-1)].filter(Boolean).join(" and ");
+				this.operationProblem(
+					site,
+					kind === "conflict"
+						? {
+								code: "ROUTA_INPUT_CONFLICT",
+								message: `${at}: ${by} accept no value in common`,
+								suggestion:
+									"Each of them parses the same request. Declare schemas that share a value, or use a different name for one of them.",
+							}
+						: {
+								code: "ROUTA_SCHEMA_UNSUPPORTED",
+								message: `${at}: ${by} declare different types, which one OpenAPI parameter cannot describe`,
+								suggestion:
+									"Declare the parameter with the same type in each of them, or declare it as z.string() without checks where its type does not matter.",
+							},
+				);
+			}
+		}
+
+		return input;
+	}
+
 	/**
 	 * Projects the rejects of every middleware in an operation's chain with the same reader as
 	 * route outcomes, so they follow the same rules. Identifiers resolve against the middleware's
@@ -1107,14 +1190,21 @@ class SchemaProjector {
 
 	private inputSchemas(
 		contract: ts.ObjectLiteralExpression,
-		source: SchemaSource,
+		declared: SchemaSource,
 	): ProjectedOperation["input"] {
 		const value = propertyValue(contract, "input");
-		const input = objectLiteral(value);
+		const found = value && resolveConstant(this.cwd, declared.file, value, this.parser);
+		const input = objectLiteral(found?.expression);
+		const source = found && found.file !== declared.file ? this.source(found.file) : declared;
 		const result: ProjectedOperation["input"] = {};
+		const unreadable =
+			value
+			?? contract.properties.find(
+				(property) => !ts.isSpreadAssignment(property) && propertyName(property.name) === "input",
+			);
 
-		if (value && !input) {
-			this.unreadableInput(value, source);
+		if (unreadable && !input) {
+			this.unreadableInput(unreadable, declared);
 		}
 
 		for (const property of input?.properties ?? []) {
@@ -1148,7 +1238,7 @@ class SchemaProjector {
 		this.unsupported(
 			node,
 			{ source, io: "input" },
-			"route input needs static params, query, headers, cookies, or body properties",
+			"input needs static params, query, headers, cookies, or body properties",
 		);
 	}
 

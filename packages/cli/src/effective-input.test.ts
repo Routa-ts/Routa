@@ -1,0 +1,398 @@
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
+import { project } from "../test/project.js";
+import { run } from "./index.js";
+import { generateOpenApi } from "./openapi.js";
+import { validateProject } from "./project.js";
+import { createProjectApplication } from "./runtime.js";
+
+const file = "src/routes/things/$thingId/route.ts";
+
+/**
+ * `POST /things/:thingId`, whose folder middleware declares `middleware` as its input and whose
+ * route declares `route`. Both parse the request; the handler answers 204.
+ */
+function inputProject(
+	middleware: string,
+	route = "",
+	{ before = "", files = {} as Record<string, string>, handler = "" } = {},
+): string {
+	return project({
+		"src/routa.ts":
+			'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
+		"src/routes/middleware.ts": `import { createMiddleware } from "@routa-ts/core";
+import { z } from "zod";
+${before}
+export const scope = createMiddleware({
+	${middleware && `input: ${middleware},`}
+	run: ({ next }) => next(),
+});
+`,
+		[file]: `import { createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/things/:thingId")({
+	post: createRoute({
+		${route && `input: ${route},`}
+		responses: { ok: { status: 204 } },
+		run: (${handler ? "{ input }" : ""}) => { ${handler} return { type: "ok" }; },
+	}),
+});
+`,
+		...files,
+	});
+}
+
+function check(cwd: string) {
+	return validateProject(cwd, { write: false }).diagnostics.map(({ code, message, file: at }) => ({
+		code,
+		message,
+		file: at,
+	}));
+}
+
+function operation(cwd: string): Record<string, any> {
+	expect(check(cwd)).toEqual([]);
+	return (generateOpenApi(cwd) as any).paths["/things/{thingId}"].post;
+}
+
+/** The operation's parameters as `in name`, with `!` when required, and their schemas. */
+function parameters(cwd: string): Record<string, unknown> {
+	return Object.fromEntries(
+		(operation(cwd).parameters as any[]).map((item) => [
+			`${item.in} ${item.name}${item.required ? "!" : ""}`,
+			item.schema,
+		]),
+	);
+}
+
+const body = (cwd: string) => operation(cwd).requestBody?.content["application/json"].schema;
+
+describe("effective operation input", () => {
+	it("documents every location a middleware declares, and records it in the route graph", async () => {
+		const cwd = inputProject(`{
+	params: z.object({ thingId: z.uuid() }),
+	query: z.object({ page: z.coerce.number().optional() }),
+	headers: z.object({ "x-tenant": z.string() }),
+	cookies: z.object({ theme: z.enum(["light", "dark"]).optional() }),
+	body: z.object({ reason: z.string() }),
+}`);
+
+		expect(parameters(cwd)).toEqual({
+			"path thingId!": expect.objectContaining({ format: "uuid" }),
+			"query page": { type: "number" },
+			"header x-tenant!": { type: "string" },
+			"cookie theme": { type: "string", enum: ["light", "dark"] },
+		});
+		expect(operation(cwd).requestBody).toMatchObject({ required: true });
+		expect(body(cwd)).toEqual({
+			type: "object",
+			required: ["reason"],
+			properties: { reason: { type: "string" } },
+		});
+		expect(validateProject(cwd, { write: false }).routes[0]!.inputs).toEqual({
+			post: { params: true, query: true, headers: true, cookies: true, body: true },
+		});
+		const reference = await run(["routes", "--format", "json"], { cwd });
+		expect(JSON.parse(reference.stdout!).routes[0].methods[0].inputs.headers).toBe(true);
+	});
+
+	it("combines different fields of one location, and requires a field any schema requires", () => {
+		const cwd = inputProject(
+			"{ query: z.object({ tenant: z.string(), page: z.string().optional() }) }",
+			"{ query: z.object({ page: z.string(), sort: z.string().optional() }) }",
+		);
+
+		expect(parameters(cwd)).toEqual({
+			"path thingId!": { type: "string" },
+			"query tenant!": { type: "string" },
+			"query page!": { type: "string" },
+			"query sort": { type: "string" },
+		});
+	});
+
+	it("keeps every constraint when both declare one field", () => {
+		const cwd = inputProject(
+			'{ params: z.object({ thingId: z.string() }), query: z.object({ code: z.enum(["a", "b"]) }) }',
+			'{ params: z.object({ thingId: z.uuid() }), query: z.object({ code: z.enum(["b", "c"]) }) }',
+		);
+
+		expect(parameters(cwd)).toEqual({
+			"path thingId!": expect.objectContaining({ type: "string", format: "uuid" }),
+			"query code!": {
+				allOf: [
+					{ type: "string", enum: ["a", "b"] },
+					{ type: "string", enum: ["b", "c"] },
+				],
+			},
+		});
+	});
+
+	it("documents the typed schema when the other accepts any text", () => {
+		const cwd = inputProject(
+			"{ query: z.object({ page: z.string() }) }",
+			"{ query: z.object({ page: z.coerce.number() }) }",
+		);
+
+		expect(parameters(cwd)).toMatchObject({ "query page!": { type: "number" } });
+	});
+
+	it("accepts text beside a typed parameter when a nullable string declares it", () => {
+		const cwd = inputProject(
+			"{ query: z.object({ page: z.string().nullable() }) }",
+			"{ query: z.object({ page: z.coerce.number() }) }",
+		);
+
+		expect(parameters(cwd)).toMatchObject({ "query page!": { type: "number" } });
+	});
+
+	it("documents one body that satisfies the middleware and the route, as requests must", async () => {
+		const cwd = inputProject(
+			"{ body: z.object({ reason: z.string(), note: z.string().optional() }) }",
+			"{ body: z.object({ amount: z.number(), note: z.string() }) }",
+			{ handler: "const amount: number = input.body.amount; void amount;" },
+		);
+
+		expect(body(cwd)).toEqual({
+			type: "object",
+			required: ["reason", "amount", "note"],
+			properties: {
+				reason: { type: "string" },
+				note: { type: "string" },
+				amount: { type: "number" },
+			},
+		});
+		expect((await run(["check"], { cwd })).stderr ?? "").toBe("");
+		const { application } = await createProjectApplication(cwd, cwd, "dev");
+		onTestFinished(() => application.dispose());
+		const send = async (value: unknown) =>
+			(
+				await application.fetch(
+					new Request("http://localhost/things/one", {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify(value),
+					}),
+				)
+			).status;
+		expect(await send({ reason: "a", amount: 1, note: "n" })).toBe(204);
+		expect(await send({ amount: 1, note: "n" })).toBe(400);
+		expect(await send({ reason: "a", amount: 1 })).toBe(400);
+	});
+
+	it("keeps a strict or named body whole, beside the other", () => {
+		const cwd = inputProject(
+			"{ body: Audit }",
+			"{ body: z.strictObject({ reason: z.string(), amount: z.number() }) }",
+			{ before: "export const Audit = z.object({ reason: z.string() });\n" },
+		);
+
+		expect(body(cwd)).toEqual({
+			allOf: [
+				{ $ref: "#/components/schemas/Audit" },
+				{
+					type: "object",
+					required: ["reason", "amount"],
+					properties: { reason: { type: "string" }, amount: { type: "number" } },
+					additionalProperties: false,
+				},
+			],
+		});
+	});
+
+	it("documents one schema both declare once", () => {
+		const schemas = {
+			files: {
+				"src/schemas/thing.ts":
+					'import { z } from "zod";\n\nexport const Thing = z.object({ name: z.string() });\n',
+			},
+			before: 'import { Thing } from "../schemas/thing.js";\n',
+		};
+		const cwd = inputProject(
+			"{ body: Thing }",
+			"{ body: z.object({ name: z.string() }) }",
+			schemas,
+		);
+
+		expect(body(cwd)).toEqual({ $ref: "#/components/schemas/Thing" });
+	});
+
+	it("leaves out an optional parameter a strict schema refuses", () => {
+		const cwd = inputProject(
+			"{ query: z.object({ trace: z.string().optional() }) }",
+			"{ query: z.strictObject({ page: z.string() }) }",
+		);
+
+		expect(Object.keys(parameters(cwd))).toEqual(["path thingId!", "query page!"]);
+	});
+
+	it("reads an input object a const names", () => {
+		const cwd = inputProject("scopeInput", "", {
+			before: 'import { scopeInput } from "../shared/input.js";\n',
+			files: {
+				"src/shared/input.ts": `import { z } from "zod";
+
+const Tenant = z.uuid();
+export const scopeInput = { headers: z.object({ "x-tenant": Tenant }) };
+`,
+			},
+		});
+
+		expect(parameters(cwd)).toMatchObject({
+			"header x-tenant!": { type: "string", format: "uuid" },
+		});
+		expect(validateProject(cwd, { write: false }).routes[0]!.inputs.post!.headers).toBe(true);
+	});
+
+	it.each([
+		["different types", "body: z.object({ id: z.string() })", "body: z.object({ id: z.number() })"],
+		[
+			"enums with no value in common",
+			'query: z.object({ mode: z.enum(["a", "b"]) })',
+			'query: z.object({ mode: z.enum(["c"]) })',
+		],
+		[
+			"a literal outside the other's enum",
+			'query: z.object({ mode: z.literal("a") })',
+			'query: z.object({ mode: z.enum(["b", "c"]) })',
+		],
+		[
+			"a required key a strict object refuses",
+			"body: z.object({ reason: z.string() })",
+			"body: z.strictObject({ amount: z.number() })",
+		],
+		[
+			"a required parameter a strict object refuses",
+			"query: z.object({ tenant: z.string() })",
+			"query: z.strictObject({ page: z.string() })",
+		],
+		["an object and an array", "body: z.object({})", "body: z.array(z.string())"],
+		[
+			"nested fields",
+			"body: z.object({ owner: z.object({ id: z.string() }) })",
+			"body: z.object({ owner: z.object({ id: z.number() }) })",
+		],
+		[
+			"every union member",
+			"body: z.union([z.string(), z.number()])",
+			"body: z.object({ id: z.string() })",
+		],
+	])("reports %s, which no request satisfies", (_conflict, middleware, route) => {
+		const location = middleware.split(":")[0];
+
+		expect(check(inputProject(`{ ${middleware} }`, `{ ${route} }`))).toEqual([
+			{
+				code: "ROUTA_INPUT_CONFLICT",
+				file,
+				message: expect.stringMatching(
+					new RegExp(`^POST /things/:thingId input ${location}.* middleware scope and the route`),
+				),
+			},
+		]);
+	});
+
+	it("reports schemas no request satisfies when only the whole chain conflicts", () => {
+		const cwd = inputProject('{ query: z.object({ mode: z.enum(["a", "b"]) }) }', "", {
+			files: {
+				"src/routes/things/middleware.ts": `import { createMiddleware } from "@routa-ts/core";
+import { z } from "zod";
+
+const mode = z.enum(["b", "c"]);
+export const second = createMiddleware({ input: { query: z.object({ mode }) }, run: ({ next }) => next() });
+export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(["a", "c"]) }) }, run: ({ next }) => next() });
+`,
+			},
+		});
+
+		expect(check(cwd)).toEqual([
+			expect.objectContaining({
+				code: "ROUTA_INPUT_CONFLICT",
+				message: expect.stringContaining(
+					"middleware scope, middleware second and middleware third",
+				),
+			}),
+		]);
+	});
+
+	it("accepts schemas that disagree only on values a request can leave out", () => {
+		for (const [middleware, route] of [
+			[
+				'{ query: z.object({ mode: z.enum(["a"]).optional() }) }',
+				'{ query: z.object({ mode: z.enum(["b"]).optional() }) }',
+			],
+			["{ body: z.array(z.string()) }", "{ body: z.array(z.number()) }"],
+			[
+				"{ body: z.union([z.string(), z.object({ id: z.string() })]) }",
+				"{ body: z.object({ id: z.string() }) }",
+			],
+		] as const) {
+			expect(check(inputProject(middleware, route))).toEqual([]);
+		}
+	});
+
+	it("reports a parameter whose combination OpenAPI cannot describe", () => {
+		const cwd = inputProject(
+			'{ query: z.object({ page: z.enum(["1", "2"]) }) }',
+			"{ query: z.object({ page: z.coerce.number() }) }",
+		);
+
+		expect(check(cwd)).toEqual([
+			{
+				code: "ROUTA_SCHEMA_UNSUPPORTED",
+				file,
+				message: expect.stringContaining('input query "page"'),
+			},
+		]);
+	});
+
+	it("reports a middleware input Routa cannot read, at the middleware", () => {
+		for (const [input, before] of [
+			["build()", "const build = () => ({ query: z.object({ page: z.string() }) });"],
+			["{ ...shared }", "const shared = { query: z.object({ page: z.string() }) };"],
+		] as const) {
+			expect(check(inputProject(input, "", { before }))).toEqual([
+				{
+					code: "ROUTA_SCHEMA_UNSUPPORTED",
+					file: "src/routes/middleware.ts",
+					message: expect.stringContaining("input needs static"),
+				},
+			]);
+		}
+	});
+
+	it("documents an authorization guard's input", () => {
+		const cwd = project({
+			"src/routa.ts": `import { bearer, createRouta } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouta({
+	authentication: {
+		principal: z.object({ id: z.string(), type: z.literal("user") }),
+		schemes: { userToken: bearer({ authenticate: () => ({ type: "rejected" }) }) },
+	},
+});
+`,
+			"src/routes/reports/route.ts": `import { createAuthorizationMiddleware, createRoute, createRouteRoot, requireAuth } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouteRoot("/reports")({
+	get: createRoute({
+		middleware: [
+			requireAuth(),
+			createAuthorizationMiddleware({
+				input: { query: z.object({ account: z.string() }) },
+				check: ({ input }) => input.query.account === "one",
+			}),
+		],
+		responses: { ok: { status: 204 } },
+		run: () => ({ type: "ok" }),
+	}),
+});
+`,
+		});
+
+		expect(check(cwd)).toEqual([]);
+		expect((generateOpenApi(cwd) as any).paths["/reports"].get.parameters).toEqual([
+			{ name: "account", in: "query", required: true, schema: { type: "string" } },
+		]);
+	});
+});

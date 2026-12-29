@@ -17,8 +17,9 @@ routes -> OpenAPI -> baseline checks                           (every build)
 ## How It Works
 
 Generation reads validated route metadata and each route file's contract. For every
-method it produces an operation containing the parameters and request body from `input`,
-a response per entry in `responses`, plus every middleware `rejects` outcome in that
+method it produces an operation containing the parameters and request body from its `input`
+combined with the [`input` of every middleware](/docs/concepts/middleware/#how-it-works) in
+that method's chain, a response per entry in `responses`, plus every middleware `rejects` outcome in that
 method's chain. An outcome's `description` becomes the response description; without one,
 Routa uses the outcome name, so `notFound` becomes "Not found". An outcome without a
 `schema` is bodyless and its response has no `content`. An outcome's `headers` become

@@ -1,0 +1,286 @@
+import type { JsonSchema } from "./contract-schemas.js";
+
+/** One declaration of an input location, and who declares it, such as `middleware withTenant`. */
+export type InputDeclaration = { owner: string; schema: JsonSchema };
+
+/** How composition reads component references. */
+export type SchemaReferences = {
+	/** The schema a `$ref` names, or the schema itself. */
+	resolve: (schema: JsonSchema) => JsonSchema;
+	/** Text that is equal for schemas with equal content. */
+	identity: (schema: JsonSchema) => string;
+};
+
+/**
+ * Why declarations of one input have no combined schema: no request satisfies them all, or
+ * OpenAPI has no schema that describes the requests that do.
+ */
+export type InputProblem = {
+	kind: "conflict" | "unsupported";
+	/** The parameter, or `undefined` for the whole body. */
+	name?: string;
+	owners: string[];
+};
+
+/**
+ * Combines the bodies an operation's middleware and route declare. Each schema parses the same
+ * JSON on its own at runtime, so the combined schema accepts exactly what every one accepts.
+ */
+export function combineBodies(
+	declarations: readonly InputDeclaration[],
+	references: SchemaReferences,
+): { schema: JsonSchema; problems: InputProblem[] } {
+	const schemas = declarations.map((item) => item.schema);
+	const conflict = schemas.length > 1 && unsatisfiable(schemas, references);
+
+	return {
+		schema: combine(schemas, references),
+		problems: conflict
+			? [{ kind: "conflict", owners: declarations.map((item) => item.owner) }]
+			: [],
+	};
+}
+
+/**
+ * Combines the object schemas an operation's middleware and route declare for one parameter
+ * location. A parameter is required when any schema requires it. An optional parameter that some
+ * schema always refuses is left out, because no accepted request carries it.
+ */
+export function combineParameters(
+	declarations: readonly InputDeclaration[],
+	references: SchemaReferences,
+): { schema: JsonSchema; problems: InputProblem[] } {
+	const [first, ...rest] = declarations;
+
+	if (first && rest.length === 0) {
+		return { schema: first.schema, problems: [] };
+	}
+
+	const properties: Record<string, JsonSchema> = {};
+	const required: string[] = [];
+	const problems: InputProblem[] = [];
+	const names = new Set(declarations.flatMap(({ schema }) => Object.keys(propertiesOf(schema))));
+
+	for (const name of names) {
+		const parts = declarations.flatMap(({ owner, schema }) => {
+			const property = propertyOf(schema, name);
+			return property === undefined ? [] : [{ owner, schema: property }];
+		});
+		const isRequired = declarations.some(({ schema }) => requiredOf(schema).includes(name));
+		const owners = parts.map((part) => part.owner);
+		const schemas = parts.flatMap((part) => (part.schema ? [part.schema] : []));
+		const typed = withoutPlainText(schemas, references);
+
+		if (schemas.length === parts.length && typesOf(typed, references)?.size === 0) {
+			problems.push({ kind: "unsupported", name, owners });
+			continue;
+		}
+
+		if (schemas.length < parts.length || (parts.length > 1 && unsatisfiable(typed, references))) {
+			if (isRequired) problems.push({ kind: "conflict", name, owners });
+			continue;
+		}
+
+		properties[name] = combine(typed, references);
+		if (isRequired) required.push(name);
+	}
+
+	return {
+		schema: { type: "object", ...(required.length > 0 ? { required } : {}), properties },
+		problems,
+	};
+}
+
+/**
+ * One schema that accepts what every schema accepts. Schemas with equal content appear once, and
+ * open objects become one object. Anything else, such as a component or a strict object, stays
+ * whole under `allOf`.
+ */
+function combine(schemas: readonly JsonSchema[], references: SchemaReferences): JsonSchema {
+	const byContent = new Map<string, JsonSchema>();
+	for (const schema of schemas) {
+		const key = references.identity(schema);
+		if (!byContent.has(key) || schema.$ref) byContent.set(key, schema);
+	}
+	const distinct = [...byContent.values()];
+	const parts = distinct.filter(
+		(schema) => !distinct.some((other) => other !== schema && implies(other, schema)),
+	);
+
+	if (parts.length === 1) {
+		return parts[0]!;
+	}
+
+	if (!parts.every(isOpenObject)) {
+		return { allOf: parts };
+	}
+
+	const names = new Set(parts.flatMap((part) => Object.keys(propertiesOf(part))));
+	const required = [...new Set(parts.flatMap(requiredOf))];
+	return {
+		type: "object",
+		...(required.length > 0 ? { required } : {}),
+		properties: Object.fromEntries(
+			Array.from(names, (name) => [
+				name,
+				combine(
+					parts.flatMap((part) => {
+						const property = propertyOf(part, name);
+						return property ? [property] : [];
+					}),
+					references,
+				),
+			]),
+		),
+	};
+}
+
+/** Keywords whose meaning depends on the keywords beside them. */
+const relativeKeywords = ["additionalProperties", "unevaluatedProperties", "items", "prefixItems"];
+
+/** Whether `schema` repeats every keyword of `weaker`, so `weaker` adds nothing beside it. */
+function implies(schema: JsonSchema, weaker: JsonSchema): boolean {
+	return Object.entries(weaker).every(
+		([key, value]) =>
+			!relativeKeywords.includes(key) && JSON.stringify(schema[key]) === JSON.stringify(value),
+	);
+}
+
+const openObjectKeywords = new Set(["type", "properties", "required"]);
+
+function isOpenObject(schema: JsonSchema): boolean {
+	return (
+		schema.type === "object" && Object.keys(schema).every((key) => openObjectKeywords.has(key))
+	);
+}
+
+const annotations = new Set([
+	"title",
+	"description",
+	"deprecated",
+	"default",
+	"example",
+	"examples",
+	"readOnly",
+	"writeOnly",
+	"externalDocs",
+]);
+
+/**
+ * Parameters arrive as text, so a string schema without constraints accepts whatever a number or
+ * boolean schema beside it reads, and adds nothing to it.
+ */
+function withoutPlainText(
+	schemas: readonly JsonSchema[],
+	references: SchemaReferences,
+): readonly JsonSchema[] {
+	const acceptsAnyText = (schema: JsonSchema): boolean => {
+		const { type, anyOf, ...rest } = references.resolve(schema);
+		return Array.isArray(anyOf)
+			? (anyOf as JsonSchema[]).some(acceptsAnyText)
+			: type === "string"
+					&& Object.keys(rest).every((key) => annotations.has(key) || key.startsWith("x-"));
+	};
+	const typed = schemas.filter((schema) => !acceptsAnyText(schema));
+	return typed.some((schema) => references.resolve(schema).type !== "string") ? typed : schemas;
+}
+
+function propertiesOf(schema: JsonSchema): Record<string, JsonSchema> {
+	return (schema.properties ?? {}) as Record<string, JsonSchema>;
+}
+
+function requiredOf(schema: JsonSchema): string[] {
+	return (schema.required ?? []) as string[];
+}
+
+/**
+ * What an object schema says about one key: its schema, `false` when a strict object refuses the
+ * key, or `undefined` when it accepts any value.
+ */
+function propertyOf(schema: JsonSchema, name: string): JsonSchema | false | undefined {
+	const properties = propertiesOf(schema);
+	return Object.hasOwn(properties, name)
+		? properties[name]
+		: (schema.additionalProperties as JsonSchema | false | undefined);
+}
+
+/** The JSON types every schema accepts, or `undefined` when none names a type. */
+function typesOf(
+	schemas: readonly JsonSchema[],
+	references: SchemaReferences,
+): Set<string> | undefined {
+	let shared: Set<string> | undefined;
+
+	for (const item of schemas) {
+		const { type } = references.resolve(item);
+		if (type === undefined) continue;
+		// Every integer is a number, so an integer schema meets a number schema at integers.
+		const own = new Set(
+			[type as string | string[]]
+				.flat()
+				.flatMap((name) => (name === "number" ? ["number", "integer"] : [name])),
+		);
+		shared = shared ? new Set([...shared].filter((name) => own.has(name))) : own;
+	}
+
+	return shared;
+}
+
+/** How many schema combinations a check reads before it assumes a value exists. */
+const maxCombinations = 1000;
+
+/**
+ * Whether no value satisfies every schema, as far as types, literal values, and the keys objects
+ * require prove it. Formats are not compared, and the projection holds no checks such as
+ * `.min()`, so `false` can also mean that Routa does not know.
+ */
+function unsatisfiable(
+	schemas: readonly JsonSchema[],
+	references: SchemaReferences,
+	budget = { left: maxCombinations },
+): boolean {
+	if (budget.left-- <= 0) return false;
+
+	const parts = schemas.map(references.resolve);
+	const composed = parts.findIndex((part) => part.allOf ?? part.anyOf ?? part.oneOf);
+
+	if (composed >= 0) {
+		const { allOf, anyOf, oneOf, ...own } = parts[composed]!;
+		const others = [...parts.slice(0, composed), ...parts.slice(composed + 1), own];
+		const every = [...others, ...((allOf ?? []) as JsonSchema[])];
+		const [some = [{}], ...rest] = [anyOf, oneOf].filter(Array.isArray) as JsonSchema[][];
+		return some.every((option) =>
+			unsatisfiable([...every, option, ...rest.map((oneOf) => ({ oneOf }))], references, budget),
+		);
+	}
+
+	const types = typesOf(parts, references);
+	if (types?.size === 0) return true;
+
+	const listed = parts.find((part) => "const" in part || Array.isArray(part.enum));
+
+	if (listed) {
+		const values = "const" in listed ? [listed.const] : (listed.enum as unknown[]);
+		return !values.some((value) => parts.every((part) => accepts(part, value)));
+	}
+
+	return [...new Set(parts.flatMap(requiredOf))].some((name) => {
+		const values = parts.flatMap((part) => propertyOf(part, name) ?? []);
+		return (
+			values.includes(false)
+			|| (values.length > 1 && unsatisfiable(values as JsonSchema[], references, budget))
+		);
+	});
+}
+
+/** Whether a literal value satisfies the type and literal keywords of a schema. */
+function accepts(schema: JsonSchema, value: unknown): boolean {
+	const types = typesOf([schema], { resolve: (own) => own, identity: JSON.stringify });
+
+	return (
+		(types === undefined
+			|| types.has(value === null ? "null" : Number.isInteger(value) ? "integer" : typeof value))
+		&& (!("const" in schema) || schema.const === value)
+		&& (!Array.isArray(schema.enum) || schema.enum.includes(value))
+	);
+}

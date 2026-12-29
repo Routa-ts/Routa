@@ -8,6 +8,7 @@ import {
 	type OutcomeEntry,
 	outcomeEntries,
 	parseTypeScriptFile,
+	resolveConstant,
 } from "./declarations.js";
 import type { RouteDeprecationMetadata, RouteMethodInputMetadata } from "./project.js";
 import { readRouteFile } from "./route-file.js";
@@ -66,7 +67,7 @@ export function parseRouteContract(
 			}),
 			responseTypes: entries.flatMap(({ name }) => (name === undefined ? [] : [name])),
 			outcomes: responseOutcomes(entries),
-			inputs: routeInputs(routeContract),
+			inputs: declaredInputs(cwd, relative(cwd, file), routeContract, parser),
 			deprecation: routeDeprecation(routeContract),
 		};
 	}
@@ -184,21 +185,27 @@ function createCookieObject(expression: ts.Expression): ts.ObjectLiteralExpressi
 }
 
 /**
- * Extracts the declared input locations from a route contract.
+ * The input locations a route or middleware contract declares, written in place or in a `const`
+ * object its `input` names.
  *
- * @param routeContract - The route contract object literal to inspect.
- * @returns An object indicating whether `params`, `query`, `headers`, `cookies`, and `body` inputs are declared.
+ * @param file - The module that declares the contract, relative to `cwd`
  */
-function routeInputs(routeContract: ts.ObjectLiteralExpression): RouteMethodInputMetadata {
-	const input = objectProperty(routeContract, "input");
-	const inputObject = input ? objectLiteral(input.initializer) : undefined;
+export function declaredInputs(
+	cwd: string,
+	file: string,
+	contract: ts.ObjectLiteralExpression,
+	parser: ts.SourceFileParser,
+): RouteMethodInputMetadata {
+	const value = propertyValue(contract, "input");
+	const input = objectLiteral(value && resolveConstant(cwd, file, value, parser)?.expression);
+	const declares = (location: string) => Boolean(input && propertyValue(input, location));
 
 	return {
-		params: Boolean(inputObject && propertyValue(inputObject, "params")),
-		query: Boolean(inputObject && propertyValue(inputObject, "query")),
-		headers: Boolean(inputObject && propertyValue(inputObject, "headers")),
-		cookies: Boolean(inputObject && propertyValue(inputObject, "cookies")),
-		body: Boolean(inputObject && propertyValue(inputObject, "body")),
+		params: declares("params"),
+		query: declares("query"),
+		headers: declares("headers"),
+		cookies: declares("cookies"),
+		body: declares("body"),
 	};
 }
 

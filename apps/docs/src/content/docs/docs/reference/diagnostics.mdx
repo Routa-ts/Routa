@@ -330,6 +330,27 @@ browsers keep them apart, but clients and readers often confuse them.
 
 **Fix:** rename a cookie unless the different scopes are intended.
 
+### `ROUTA_INPUT_CONFLICT`
+
+A route and its middleware, or several middleware, declare the same `input`, and no value
+satisfies all of their schemas. Each one parses the same request, so every request would fail.
+
+```txt
+ROUTA_INPUT_CONFLICT: src/routes/reports/route.ts: GET /reports input query "mode": middleware withMode and the route accept no value in common
+```
+
+Routa compares JSON types, literal and enum values, and the keys objects require or refuse. A
+required field conflicts with a `z.strictObject()` that does not declare it. Checks such as
+`.min()` are not compared. In a body, Routa compares `z.coerce.number()` as the number OpenAPI
+documents, so it conflicts with `z.string()`.
+
+**Fix:** declare schemas that share a value, or use a different field name in one of them.
+
+Two parameter schemas of different types, such as `z.enum(["1", "2"])` and `z.coerce.number()`,
+can both read the same text, but one OpenAPI parameter cannot describe them. That reports
+[`ROUTA_SCHEMA_UNSUPPORTED`](/docs/concepts/schemas/). A plain `z.string()` combines with any
+parameter type.
+
 ### `ROUTA_DUPLICATE_SCHEMA_NAME`
 
 A `schemas.ts` file exports two schemas with the same name. Exported schema names become
