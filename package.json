@@ -31,7 +31,7 @@
 	"devDependencies": {
 		"@changesets/cli": "3.2.0",
 		"@types/node": "26.6.11",
-		"typescript": "7.0.2",
+		"typescript": "7.1.2",
 		"vite-plus": "catalog:",
 		"yaml": "2.9.1",
 		"@astrojs/compiler-rs": "0.5.3",
