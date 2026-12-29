@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -629,6 +630,7 @@ class SchemaProjector {
 	private readonly components = new Map<string, ComponentIdentity & { content: JsonSchema }>();
 	private readonly scannedRegistries = new Set<string>();
 	private readonly cookieHandles = new Map<string, DeclaredCookie | null>();
+	private readonly componentDigests = new WeakMap<JsonSchema, string>();
 
 	constructor(
 		private readonly cwd: string,
@@ -701,7 +703,7 @@ class SchemaProjector {
 		const input: ProjectedOperation["input"] = {};
 		const references: SchemaReferences = {
 			resolve: (schema) => this.resolved(schema),
-			identity: (schema) => stableJson(this.inlined(schema)),
+			identity: (schema) => this.contentDigest(schema),
 		};
 
 		for (const field of inputFields) {
@@ -2046,6 +2048,46 @@ class SchemaProjector {
 
 		const { $ref: _ref, ...siblings } = schema;
 		return { ...this.resolved(target.content, new Set(seen).add(key)), ...siblings };
+	}
+
+	/**
+	 * Text that is equal for schemas with equal content, whether written in place or through a
+	 * component. Each component is read once, so schemas that share components stay cheap to compare.
+	 */
+	private contentDigest(value: unknown, seen: ReadonlySet<string> = new Set()): string {
+		const hash = (text: string) => createHash("sha256").update(text).digest("base64");
+
+		if (Array.isArray(value)) {
+			return hash(`[${value.map((item) => this.contentDigest(item, seen)).join()}]`);
+		}
+
+		if (typeof value !== "object" || value === null) {
+			return hash(JSON.stringify(value) ?? "undefined");
+		}
+
+		const { $ref, ...siblings } = value as JsonSchema;
+		const key = typeof $ref === "string" ? $ref.replace(componentPrefix, "") : undefined;
+		const target = key === undefined || seen.has(key) ? undefined : this.components.get(key);
+
+		if (key !== undefined && target) {
+			const within = new Set(seen).add(key);
+
+			if (Object.keys(siblings).length > 0) {
+				return this.contentDigest({ ...target.content, ...siblings }, within);
+			}
+
+			const known = this.componentDigests.get(target.content);
+			const digest = known ?? this.contentDigest(target.content, within);
+			this.componentDigests.set(target.content, digest);
+			return digest;
+		}
+
+		return hash(
+			`{${Object.entries(value)
+				.sort(([left], [right]) => compareText(left, right))
+				.map(([name, item]) => `${JSON.stringify(name)}:${this.contentDigest(item, seen)}`)
+				.join()}}`,
+		);
 	}
 
 	/**

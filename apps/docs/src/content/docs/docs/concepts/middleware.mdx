@@ -112,15 +112,26 @@ them. Each schema still parses the same request on its own, so the documented op
 only what every one accepts. A field is required if any schema requires it, and one JSON body
 must satisfy every body schema:
 
-```ts
-// middleware
-input: { body: z.object({ reason: z.string() }) }
+```ts title="src/routes/refunds/route.ts"
+import { createMiddleware, createRoute, createRouteRoot } from "@routa-ts/core";
+import { z } from "zod";
 
-// route
-input: { body: z.object({ amount: z.number() }) }
+const withReason = createMiddleware({
+	input: { body: z.object({ reason: z.string() }) },
+	run: ({ next }) => next(),
+});
 
-// OpenAPI request body: reason and amount, both required
+export default createRouteRoot("/refunds")({
+	post: createRoute({
+		middleware: [withReason],
+		input: { body: z.object({ amount: z.number() }) },
+		responses: { accepted: { status: 204 } },
+		run: () => ({ type: "accepted" }),
+	}),
+});
 ```
+
+The OpenAPI request body for `POST /refunds` requires both `reason` and `amount`.
 
 The handler's `input` keeps the types of the route's own schemas. `routa check` reports
 [`ROUTA_INPUT_CONFLICT`](/docs/reference/diagnostics/#routa_input_conflict) when the schemas

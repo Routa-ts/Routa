@@ -14,7 +14,7 @@ const file = "src/routes/things/$thingId/route.ts";
 function inputProject(
 	middleware: string,
 	route = "",
-	{ before = "", files = {} as Record<string, string>, handler = "" } = {},
+	{ before = "", routeBefore = "", files = {} as Record<string, string>, handler = "" } = {},
 ): string {
 	return project({
 		"src/routa.ts":
@@ -29,6 +29,7 @@ export const scope = createMiddleware({
 `,
 		[file]: `import { createRoute, createRouteRoot } from "@routa-ts/core";
 import { z } from "zod";
+${routeBefore}
 
 export default createRouteRoot("/things/:thingId")({
 	post: createRoute({
@@ -361,6 +362,79 @@ export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(
 		);
 
 		expect(check(cwd).map((item) => item.code)).toEqual(["ROUTA_INPUT_CONFLICT"]);
+	});
+
+	it.each([
+		["empty text, which a number reads as zero", 'z.enum([""])', "z.coerce.number()"],
+		["the text of a number", 'z.enum(["1.5"])', "z.coerce.number()"],
+		["the text of a boolean", 'z.enum(["true"])', "z.stringbool()"],
+		["a numeric literal's text", 'z.enum(["1"])', "z.union([z.literal(1), z.coerce.boolean()])"],
+	])("does not call %s a conflict in a parameter", (_text, middleware, route) => {
+		expect(
+			check(
+				inputProject(
+					`{ query: z.object({ page: ${middleware} }) }`,
+					`{ query: z.object({ page: ${route} }) }`,
+				),
+			).map((item) => item.code),
+		).toEqual(["ROUTA_SCHEMA_UNSUPPORTED"]);
+	});
+
+	it.each([
+		["null", "z.null()", "z.literal(null)", true],
+		["null and text", "z.string()", "z.literal(null)", false],
+		["an integer and a number", "z.number()", "z.literal(2)", true],
+		["an integer and an integer schema", "z.int()", "z.literal(2)", true],
+		["a fraction and an integer schema", "z.int()", "z.literal(1.5)", false],
+		["a boolean", "z.boolean()", "z.literal(true)", true],
+		["a boolean and text", "z.string()", "z.literal(true)", false],
+		[
+			"a literal and one union member",
+			'z.union([z.number(), z.enum(["a"])])',
+			'z.literal("a")',
+			true,
+		],
+		[
+			"a literal and no union member",
+			'z.union([z.number(), z.enum(["a"])])',
+			'z.literal("b")',
+			false,
+		],
+	])("compares %s in a body", (_values, middleware, route, compatible) => {
+		expect(
+			check(
+				inputProject(
+					`{ body: z.object({ value: ${middleware} }) }`,
+					`{ body: z.object({ value: ${route} }) }`,
+				),
+			).map((item) => item.code),
+		).toEqual(compatible ? [] : ["ROUTA_INPUT_CONFLICT"]);
+	});
+
+	it("compares bodies without expanding the components they share", () => {
+		const nested = Array.from({ length: 24 }, (_, index) =>
+			index === 0
+				? "export const N0 = z.object({ id: z.string() });"
+				: `export const N${index} = z.object({ a: N${index - 1}, b: N${index - 1} });`,
+		).join("\n");
+		const started = performance.now();
+
+		expect(body(inputProject("{ body: N23 }", "", { before: nested }))).toEqual({
+			$ref: "#/components/schemas/N23",
+		});
+		// The route writes N23 out, so both declare the same content.
+		expect(
+			body(
+				inputProject("{ body: N23 }", "{ body: z.object({ a: N22, b: N22 }) }", {
+					before: 'import { N23 } from "../schemas/nested.js";\n',
+					routeBefore: 'import { N22 } from "../../../schemas/nested.js";',
+					files: {
+						"src/schemas/nested.ts": `import { z } from "zod";\n${nested}\n`,
+					},
+				}),
+			),
+		).toEqual({ $ref: "#/components/schemas/N23" });
+		expect(performance.now() - started).toBeLessThan(5000);
 	});
 
 	it("reads an input set to undefined as no input", () => {

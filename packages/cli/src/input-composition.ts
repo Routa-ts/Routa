@@ -299,11 +299,10 @@ function accepts(schema: JsonSchema, value: unknown, reading: Reading): boolean 
 	const literals = "const" in schema ? [schema.const] : (schema.enum as unknown[] | undefined);
 
 	if (reading === "text") {
-		// A coerced boolean reads any text, and a coerced number reads the text of one.
+		// A coerced boolean reads any text, and a coerced number reads the text of one, or empty text as zero.
 		return literals
 			? literals.some((literal) => String(literal) === String(value))
-			: !["number", "integer"].includes(schema.type as string)
-					|| (String(value).trim() !== "" && !Number.isNaN(Number(value)));
+			: !["number", "integer"].includes(schema.type as string) || !Number.isNaN(Number(value));
 	}
 
 	const type = value === null ? "null" : Number.isInteger(value) ? "integer" : typeof value;
