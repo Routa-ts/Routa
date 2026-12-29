@@ -86,15 +86,17 @@ or a namespace import such as `core.createRouteRoot`.
 ### `ROUTA_ROUTE_METHOD_UNRESOLVED`
 
 A route file declares an HTTP method whose value is not a `createRoute({ ... })` call Routa can
-read, so the method would be missing from generated metadata, checks, and OpenAPI.
+read, such as `get: getStatus`, or a spread or computed key in the route root may add or replace
+the method. It would be missing from generated metadata, checks, and OpenAPI.
 
 ```txt
 ROUTA_ROUTE_METHOD_UNRESOLVED: src/routes/status/route.ts: GET /status in src/routes/status/route.ts is not a createRoute({ ... }) call Routa can read, so it would not be generated, checked, or documented.
-Suggestion: Call createRoute from @routa-ts/core directly as the method's value, with the contract as an object literal. An aliased or namespace import works; a createRoute re-exported from another module or a contract built elsewhere does not.
+Suggestion: Call createRoute from @routa-ts/core directly as the method's value, with the contract as an object literal. An aliased or namespace import works; a createRoute re-exported from another module, a contract built elsewhere, or a method added by a spread or computed key does not.
 ```
 
 **Fix:** import `createRoute` from `@routa-ts/core`, under any name or through a namespace
-import, and call it with the contract object written in place.
+import, and call it with the contract object written in place. Write each method out in the
+route root. A spread that adds no method, such as shared `middleware`, still works.
 
 ```ts title="src/routes/status/route.ts"
 import { createRoute as defineRoute, createRouteRoot } from "@routa-ts/core";
@@ -373,20 +375,33 @@ Suggestion: Declare the createMiddleware contract in this project, such as in sr
 Declare the contract in the project and call the package from its `run`, as the
 [monorepo guide](/docs/guides/monorepos/) shows.
 
-In a folder middleware file, Routa also refuses a principal guard exported through `let`,
-`var` or `export default`, and one reached through a binding or property it cannot follow,
-because each could run something other than what Routa reads. Earlier versions left some of
-these exports out of the chain without an error, so they never ran. Export them by name with
-`const`. Routa refuses guards static analysis cannot recognize, such as ones produced by a
-package or a wrapper call it cannot follow, at startup instead, when authentication is
-configured. Without authentication configured, that startup check does not run, so such a guard
-is left out of the chain. Ordinary middleware exports, including `export let` and aliases such as
-`export const legacy = audit`, are read as before.
+A folder `middleware.ts` reports this code for every export that is middleware Routa cannot
+read, because it would not run:
 
-Routa also reports this code for a `requiresPrincipal: true` middleware whose contract uses a
-computed key, an accessor or a spread, and for a route or method whose `middleware` member it
-cannot read, such as a getter or a spread or computed key that could replace a list it already
-read.
+- a default export
+- the result of a call, a conditional, or a property access, such as `guards.audit`
+- a destructured export, or an alias exported through `let` or `var`
+- `createMiddleware(options)`, or a contract object that never passes through `createMiddleware`
+- middleware from a package or path alias, including through `export *`
+
+```txt
+ROUTA_MIDDLEWARE_UNRESOLVED: src/routes/middleware.ts: Export audit is middleware Routa cannot read, so it would not run.
+Suggestion: Write it as export const audit = createMiddleware({ ... }), with the contract in place, or re-export a const declared that way through a relative import. Do not export it if it is not meant to run.
+```
+
+Routa recognizes these exports by their type. When an export is typed `any`, it falls back to
+whether the source calls a Routa middleware constructor, so give shared middleware its real type.
+Earlier versions left these exports out of the chain without an error.
+
+Routa also reports this code for:
+
+- a middleware whose `requires`, `openapi`, `security`, or `permissions` is not written with
+  literal values, in place or through a `const`
+- a middleware that spreads an object holding `requires`, `provides`, `input`, or `openapi`
+- a `requiresPrincipal: true` middleware whose contract uses a computed key, an accessor or a
+  spread
+- a route or method whose `middleware` member it cannot read, such as a getter, or a spread or
+  computed key that may set it
 
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`
 
@@ -762,9 +777,9 @@ requirement, so allow the scheme in the folder guard when its routes need it.
 `requireAuth` receives options `routa check` cannot read, such as `requireAuth(options)`,
 `requireAuth({ ...options })`, or `requireAuth({ schemes: allowed })`. The same code reports a
 folder `middleware.ts` export that builds a guard without being a literal call bound to a
-`const`: a conditional, a destructuring, a `let` or `var` binding, or a factory call that
-reaches `requireAuth` at any depth, through your project's functions, named imports, and
-re-exports. Routa would not run that guard, and the routes below would stay public.
+`const`: a default export, a conditional, a destructuring, a `let` or `var` binding, or a factory
+call that reaches `requireAuth` at any depth, through your project's functions, named imports,
+and re-exports. Routa would not run that guard, and the routes below would stay public.
 
 ```ts title="src/routes/(private)/middleware.ts"
 import { guardFor } from "../../guards.js";
@@ -782,8 +797,8 @@ ROUTA_AUTH_REQUIREMENT_UNRESOLVED: src/routes/(private)/middleware.ts exports si
 
 **Fix:** call `requireAuth()`, or list scheme names inline:
 `requireAuth({ schemes: ["userToken"] })`. In a folder, export the call as a `const`, a `const`
-bound to one, or a re-export of either. `routa check` does not read package code, so startup
-refuses a guard a package builds; see
+bound to one, or a re-export of either. A guard a package exports reports
+[`ROUTA_MIDDLEWARE_UNRESOLVED`](#routa_middleware_unresolved); see
 [Authentication Requirements](/docs/concepts/middleware/#authentication-requirements).
 
 ### `ROUTA_AUTH_REQUIREMENT_WIDENED`

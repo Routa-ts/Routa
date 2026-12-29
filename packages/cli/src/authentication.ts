@@ -9,7 +9,7 @@ import {
 	operationAuthenticationOutcomes,
 } from "@routa-ts/contract-rules";
 import { coreCall, coreExportName, objectLiteral, propertyName, unwrapExpression } from "./ast.js";
-import { boundDeclaration, localBinding, type ModuleExport } from "./declarations.js";
+import { boundDeclaration, localBinding } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata } from "./project.js";
 import { routaConfigMember, spreadObject } from "./services.js";
 import * as ts from "./typescript.js";

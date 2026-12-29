@@ -206,7 +206,7 @@ function unreadExport(
 	if (specifier)
 		return error(
 			"ROUTA_MIDDLEWARE_UNRESOLVED",
-			`${file} exports ${name}, middleware from "${specifier}", a package or path alias. Routa reads middleware contracts only through relative imports, so it would not run.`,
+			`Export ${name} is middleware from "${specifier}", a package or path alias. Routa reads middleware contracts only through relative imports, so it would not run.`,
 			"Declare the contract in this project, such as in src/middleware/, and export it through a relative path. Its run can call the package's functions.",
 		);
 
@@ -224,7 +224,7 @@ function unreadExport(
 	if (name === "default")
 		return error(
 			code,
-			`${file} exports middleware as its default export, which Routa does not read, so it would not run.`,
+			"The default export is middleware. Routa reads only named exports, so it would not run.",
 			`Export it by name, such as export const ${kind === "requireAuth" ? "signedIn" : "guard"} = ${example}.`,
 		);
 
@@ -244,7 +244,7 @@ function unreadExport(
 
 	return error(
 		code,
-		`${file} exports ${name}, middleware Routa cannot read, so it would not run.`,
+		`Export ${name} is middleware Routa cannot read, so it would not run.`,
 		`Write it as export const ${name} = ${example}, with the contract in place, or re-export a const declared that way through a relative import. Do not export it if it is not meant to run.`,
 	);
 }
