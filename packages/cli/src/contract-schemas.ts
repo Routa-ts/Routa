@@ -363,6 +363,11 @@ type SchemaNode = {
 	meta: JsonSchema;
 	optional: boolean;
 	opaque?: boolean;
+	/**
+	 * Whether the schema accepts input it does not document, because `.catch()` replaces an invalid
+	 * value or a function changes the value first.
+	 */
+	unconstrained?: boolean;
 	component?: ComponentIdentity;
 	/** The component node a wrapper refers to, registered only when placed. */
 	via?: SchemaNode;
@@ -631,6 +636,8 @@ class SchemaProjector {
 	private readonly scannedRegistries = new Set<string>();
 	private readonly cookieHandles = new Map<string, DeclaredCookie | null>();
 	private readonly digests = new WeakMap<object, string>();
+	/** Placed schemas that accept input they do not document. */
+	private readonly unconstrained = new WeakSet<JsonSchema>();
 
 	constructor(
 		private readonly cwd: string,
@@ -704,6 +711,7 @@ class SchemaProjector {
 		const references: SchemaReferences = {
 			resolve: (schema) => this.resolved(schema),
 			identity: (schema) => this.contentDigest(schema),
+			acceptsAnything: (schema) => this.unconstrained.has(schema),
 		};
 
 		for (const field of inputFields) {
@@ -1234,10 +1242,15 @@ class SchemaProjector {
 			}
 
 			const node = this.node(expression, { source, io: "input", parameter: name !== "body" });
-			result[name] =
+			const schema =
 				name === "body"
 					? this.materialize(node)
 					: this.parameterContainer(node, name, expression, source);
+			result[name] = schema;
+
+			if (node.unconstrained) {
+				this.unconstrained.add(schema);
+			}
 		}
 
 		return result;
@@ -2610,7 +2623,9 @@ class SchemaProjector {
 				call,
 				context,
 				`.${name}()`,
-				context.io === "input" ? { ...node, optional: true } : { ...node, optional: false },
+				context.io === "input"
+					? { ...node, optional: true, ...(name === "catch" ? { unconstrained: true } : {}) }
+					: { ...node, optional: false },
 			);
 		}
 
@@ -2859,6 +2874,7 @@ class SchemaProjector {
 			schema: { anyOf: [this.materialize(inner), { type: "null" }] },
 			meta: {},
 			optional: name === "nullish" || inner.optional,
+			...(inner.unconstrained ? { unconstrained: true } : {}),
 		};
 	}
 
@@ -2993,7 +3009,7 @@ class SchemaProjector {
 		}
 
 		const node = target ? this.node(target, context) : plainNode({});
-		return { ...node, opaque: target === undefined };
+		return { ...node, opaque: target === undefined, unconstrained: true };
 	}
 
 	private mutation(
@@ -3135,6 +3151,7 @@ class SchemaProjector {
 			meta: { ...receiver.meta, ...meta },
 			optional: receiver.optional,
 			...(receiver.opaque ? { opaque: true } : {}),
+			...(receiver.unconstrained ? { unconstrained: true } : {}),
 			...(receiver.via ? { via: receiver.via } : {}),
 		};
 	}
@@ -3149,6 +3166,7 @@ class SchemaProjector {
 					schema: { $ref: `#/components/schemas/${inner.component.key}` },
 					meta: {},
 					optional: inner.optional,
+					...(inner.unconstrained ? { unconstrained: true } : {}),
 					via: inner,
 				}
 			: { ...inner };
@@ -3191,12 +3209,19 @@ class SchemaProjector {
 			this.materialize(node.via);
 		}
 
-		if (!node.component) {
-			return this.content(node);
+		const schema = this.content(node);
+
+		if (node.component) {
+			this.registerComponent(node.component, schema);
 		}
 
-		this.registerComponent(node.component, this.content(node));
-		return { $ref: `#/components/schemas/${node.component.key}` };
+		const placed = node.component ? { $ref: `#/components/schemas/${node.component.key}` } : schema;
+
+		if (node.unconstrained) {
+			this.unconstrained.add(placed);
+		}
+
+		return placed;
 	}
 
 	private registerComponent(component: ComponentIdentity, content: JsonSchema): void {

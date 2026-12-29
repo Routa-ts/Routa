@@ -9,6 +9,8 @@ export type SchemaReferences = {
 	resolve: (schema: JsonSchema) => JsonSchema;
 	/** Text that is equal for schemas with equal content. */
 	identity: (schema: JsonSchema) => string;
+	/** Whether a schema accepts values it does not document, as one with `.catch()` does. */
+	acceptsAnything: (schema: JsonSchema) => boolean;
 };
 
 /**
@@ -60,13 +62,26 @@ export function combineParameters(
 	const required: string[] = [];
 	const problems: InputProblem[] = [];
 	const names = new Set(declarations.flatMap(({ schema }) => Object.keys(propertiesOf(schema))));
+	// A location that catches invalid values requires and refuses nothing.
+	const strict = declarations.filter(({ schema }) => !references.acceptsAnything(schema));
 
 	for (const name of names) {
-		const parts = declarations.flatMap(({ owner, schema }) => {
-			const property = propertyOf(schema, name);
-			return property === undefined ? [] : [{ owner, schema: property }];
-		});
-		const isRequired = declarations.some(({ schema }) => requiredOf(schema).includes(name));
+		const declared = (from: readonly InputDeclaration[]) =>
+			from.flatMap(({ owner, schema }) => {
+				const property = propertyOf(schema, name);
+				return property === undefined ? [] : [{ owner, schema: property }];
+			});
+		const constraints = declared(strict).filter(
+			({ schema }) => schema === false || !references.acceptsAnything(schema),
+		);
+		// With no constraint, one documented schema stands for the parameter.
+		const parts =
+			constraints.length > 0
+				? constraints
+				: declared(declarations)
+						.filter(({ schema }) => schema)
+						.slice(0, 1);
+		const isRequired = strict.some(({ schema }) => requiredOf(schema).includes(name));
 		const owners = parts.map((part) => part.owner);
 		const schemas = parts.flatMap((part) => (part.schema ? [part.schema] : []));
 		const typed = withoutPlainText(schemas, references);
@@ -98,11 +113,13 @@ export function combineParameters(
 /**
  * One schema that accepts what every schema accepts. Schemas with equal content appear once, and
  * open objects become one object. Anything else, such as a component or a strict object, stays
- * whole under `allOf`.
+ * whole under `allOf`. A schema that accepts anything is left out beside one that does not.
  */
-function combine(schemas: readonly JsonSchema[], references: SchemaReferences): JsonSchema {
-	if (schemas.length === 1) {
-		return schemas[0]!;
+function combine(declared: readonly JsonSchema[], references: SchemaReferences): JsonSchema {
+	const schemas = declared.filter((schema) => !references.acceptsAnything(schema));
+
+	if (schemas.length < 2) {
+		return schemas[0] ?? declared[0]!;
 	}
 
 	const byContent = new Map<string, JsonSchema>();
@@ -261,7 +278,9 @@ function unsatisfiable(
 ): boolean {
 	if (budget.left-- <= 0) return false;
 
-	const parts = schemas.map(references.resolve);
+	const parts = schemas
+		.filter((schema) => !references.acceptsAnything(schema))
+		.map(references.resolve);
 	const composed = parts.findIndex((part) => part.allOf ?? part.anyOf ?? part.oneOf);
 
 	if (composed >= 0) {

@@ -461,6 +461,73 @@ export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(
 		expect(performance.now() - started).toBeLessThan(5000);
 	});
 
+	it.each([
+		["in place", 'z.enum(["a"]).catch("a")', ""],
+		["with a description", 'z.enum(["a"]).catch("a").describe("Mode.")', ""],
+		["wrapped as optional", 'z.enum(["a"]).catch("a").optional()', ""],
+		["through a named schema", "Mode", 'export const Mode = z.enum(["a"]).catch("a");'],
+	])("lets a schema that catches invalid values accept any value, %s", (_form, mode, before) => {
+		const cwd = inputProject(
+			`{ query: z.object({ mode: ${mode} }) }`,
+			'{ query: z.object({ mode: z.enum(["b"]) }) }',
+			{ before },
+		);
+
+		expect(parameters(cwd)).toMatchObject({ "query mode!": { type: "string", enum: ["b"] } });
+	});
+
+	it("does not constrain a value by a schema that preprocesses it", () => {
+		const cwd = inputProject(
+			'{ query: z.object({ mode: z.preprocess((value) => String(value).slice(0, 1), z.enum(["a"])) }) }',
+			'{ query: z.object({ mode: z.enum(["asc", "all"]) }) }',
+		);
+
+		expect(parameters(cwd)).toMatchObject({
+			"query mode!": { type: "string", enum: ["asc", "all"] },
+		});
+	});
+
+	it("serves a value only the route constrains, and documents it in a body", async () => {
+		const cwd = inputProject(
+			'{ body: z.object({ mode: z.enum(["a"]).catch("a"), kept: z.string() }) }',
+			'{ body: z.object({ mode: z.enum(["b"]) }) }',
+		);
+
+		expect(body(cwd)).toEqual({
+			type: "object",
+			required: ["kept", "mode"],
+			properties: { mode: { type: "string", enum: ["b"] }, kept: { type: "string" } },
+		});
+		expect((await run(["generate"], { cwd })).code).toBe(0);
+		const { application } = await createProjectApplication(cwd, cwd, "dev");
+		onTestFinished(() => application.dispose());
+		const response = await application.fetch(
+			new Request("http://localhost/things/one", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ mode: "b", kept: "x" }),
+			}),
+		);
+		expect(response.status).toBe(204);
+	});
+
+	it("keeps a caught schema documented when nothing else constrains the value", () => {
+		const cwd = inputProject(
+			'{ query: z.object({ mode: z.enum(["a"]).catch("a") }) }',
+			'{ query: z.object({ mode: z.enum(["b"]).catch("b"), page: z.string() }) }',
+		);
+
+		expect(parameters(cwd)).toMatchObject({
+			"query mode": { type: "string", enum: ["a"] },
+			"query page!": { type: "string" },
+		});
+		expect(
+			check(
+				inputProject('{ body: z.string().catch("") }', "{ body: z.object({ id: z.string() }) }"),
+			),
+		).toEqual([]);
+	});
+
 	it("reads an input set to undefined as no input", () => {
 		for (const cwd of [
 			inputProject("undefined", "undefined"),
