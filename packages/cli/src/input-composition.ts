@@ -101,6 +101,10 @@ export function combineParameters(
  * whole under `allOf`.
  */
 function combine(schemas: readonly JsonSchema[], references: SchemaReferences): JsonSchema {
+	if (schemas.length === 1) {
+		return schemas[0]!;
+	}
+
 	const byContent = new Map<string, JsonSchema>();
 	for (const schema of schemas) {
 		const key = references.identity(schema);

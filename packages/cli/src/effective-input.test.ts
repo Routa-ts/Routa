@@ -437,6 +437,30 @@ export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(
 		expect(performance.now() - started).toBeLessThan(5000);
 	});
 
+	it("compares described references to shared components as cheaply", () => {
+		const nested = Array.from({ length: 24 }, (_, index) =>
+			index === 0
+				? "export const N0 = z.object({ id: z.string() });"
+				: `export const N${index} = z.object({ a: N${index - 1}.describe("left"), b: N${index - 1}.optional().describe("right") });`,
+		).join("\n");
+		const started = performance.now();
+
+		expect(
+			body(
+				inputProject(
+					"{ body: N23 }",
+					'{ body: z.object({ a: N22.describe("left"), b: N22.optional().describe("right") }) }',
+					{
+						before: 'import { N23 } from "../schemas/nested.js";\n',
+						routeBefore: 'import { N22 } from "../../../schemas/nested.js";',
+						files: { "src/schemas/nested.ts": `import { z } from "zod";\n${nested}\n` },
+					},
+				),
+			),
+		).toEqual({ $ref: "#/components/schemas/N23" });
+		expect(performance.now() - started).toBeLessThan(5000);
+	});
+
 	it("reads an input set to undefined as no input", () => {
 		for (const cwd of [
 			inputProject("undefined", "undefined"),
