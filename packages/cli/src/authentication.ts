@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { join } from "node:path";
 import {
 	type AuthenticationOutcomeName,
@@ -9,7 +10,7 @@ import {
 	operationAuthenticationOutcomes,
 } from "@routa-ts/contract-rules";
 import { coreCall, coreExportName, objectLiteral, propertyName, unwrapExpression } from "./ast.js";
-import { boundDeclaration, localBinding } from "./declarations.js";
+import { boundDeclaration, importedPackage, localBinding, packageSource } from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata } from "./project.js";
 import { routaConfigMember, spreadObject } from "./services.js";
 import * as ts from "./typescript.js";
@@ -1072,12 +1073,10 @@ export type MiddlewareConstructor =
 	| "requireAuth";
 
 /**
- * Whether a node names a core middleware constructor, or sets `requiresPrincipal: true`, directly, or names project
- * code that does, followed through `const` bindings, functions, imports, and re-exports at any
- * depth. Package code is not followed.
+ * Whether a node names a core middleware constructor, or sets `requiresPrincipal: true`, directly
+ * or through project code.
  *
  * @param file - The module the node is written in, relative to the project root
- * @param seen - The bindings already followed, as `file\0name`
  */
 export function referencesMiddleware(
 	cwd: string,
@@ -1085,39 +1084,72 @@ export function referencesMiddleware(
 	node: ts.Node,
 	parser: ts.SourceFileParser,
 	constructor: MiddlewareConstructor | "requiresPrincipal",
-	seen = new Set<string>(),
 ): boolean {
-	const visit = (child: ts.Node): boolean => {
-		if (
+	const found = findReference(cwd, file, node, parser, (child) =>
+		(
 			constructor === "requiresPrincipal"
 				? ts.isPropertyAssignment(child)
 					&& propertyName(child.name) === constructor
 					&& unwrapExpression(child.initializer).kind === ts.SyntaxKind.TrueKeyword
 				: coreExportName(child) === constructor
-		) {
-			return true;
-		}
+		)
+			? true
+			: undefined,
+	);
+	return found === true;
+}
 
-		if (ts.isIdentifier(child)) {
-			if (namesOnly(child)) {
-				return false;
-			}
+/**
+ * The package or path alias a node reaches, directly or through project code, whose values Routa
+ * cannot follow. Node.js, Zod and Routa itself do not count, because Routa knows that what they
+ * return is not middleware, or reads it.
+ *
+ * @param file - The module the node is written in, relative to the project root
+ */
+export function referencedPackage(
+	cwd: string,
+	file: string,
+	node: ts.Node,
+	parser: ts.SourceFileParser,
+): string | undefined {
+	return findReference(cwd, file, node, parser, (child, from) => {
+		if (!ts.isIdentifier(child) || namesOnly(child)) return;
+		const specifier =
+			importedPackage(child.getSourceFile(), child.text)
+			?? packageSource(cwd, from, child.text, parser);
+		return specifier === undefined
+			|| isBuiltin(specifier)
+			|| /^(?:zod|@routa-ts\/core)(?:\/|$)/.test(specifier)
+			? undefined
+			: specifier;
+	});
+}
 
-			const binding = localBinding(cwd, file, child.getSourceFile(), child.text, parser);
+/**
+ * The first match in a node and the project code it names, followed through `const` bindings,
+ * functions, imports, and re-exports at any depth. Types and package code are not followed.
+ */
+function findReference<T>(
+	cwd: string,
+	file: string,
+	node: ts.Node,
+	parser: ts.SourceFileParser,
+	match: (node: ts.Node, file: string) => T | undefined,
+	// The bindings already followed, as `file\0name`.
+	seen = new Set<string>(),
+): T | undefined {
+	const visit = (child: ts.Node): T | undefined => {
+		if (ts.isTypeNode(child)) return;
+		const found = match(child, file);
+		if (found !== undefined) return found;
+		if (!ts.isIdentifier(child)) return ts.forEachChild(child, visit);
+		if (namesOnly(child)) return;
 
-			if (binding === "none" || seen.has(`${binding.file}\0${binding.name}`)) {
-				return false;
-			}
-
-			seen.add(`${binding.file}\0${binding.name}`);
-			const target = binding.value ?? binding.from;
-			return (
-				target !== undefined
-				&& referencesMiddleware(cwd, binding.file, target, parser, constructor, seen)
-			);
-		}
-
-		return ts.forEachChild(child, visit) === true;
+		const binding = localBinding(cwd, file, child.getSourceFile(), child.text, parser);
+		if (binding === "none" || seen.has(`${binding.file}\0${binding.name}`)) return;
+		seen.add(`${binding.file}\0${binding.name}`);
+		const target = binding.value ?? binding.from;
+		return target && findReference(cwd, binding.file, target, parser, match, seen);
 	};
 
 	return visit(node);

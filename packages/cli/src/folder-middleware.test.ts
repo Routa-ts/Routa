@@ -259,6 +259,12 @@ export default createRouta({
 			'import makeGuard from "@acme/guards";\nexport const guard: any = makeGuard();',
 			'import * as acme from "@acme/guards";\nexport const guard: any = acme.makeGuard();',
 			'import { makeGuard } from "@acme/guards";\nconst built: any = makeGuard();\nexport const guard: any = built;',
+			'import * as acme from "@acme/guards";\nexport const guard: any = acme["makeGuard"]();',
+			'import { makeGuard } from "@acme/guards";\nconst make = makeGuard;\nexport const guard: any = make();',
+			'import { makeGuard } from "@acme/guards";\nconst make = () => makeGuard();\nexport const guard: any = make();',
+			'import { makeGuard } from "@acme/guards";\nexport const guard: any = process.env.OFF ? undefined : makeGuard();',
+			'import { guards } from "@acme/guards";\nexport const { guard }: any = guards;',
+			'import { guards } from "../shared/barrel.js";\nexport const guard: any = guards.guard;',
 		]) {
 			const cwd = folderProject(source, {
 				"node_modules/@acme/guards/package.json": JSON.stringify({
@@ -266,7 +272,8 @@ export default createRouta({
 					type: "module",
 					exports: "./index.ts",
 				}),
-				"node_modules/@acme/guards/index.ts": `${core}export const makeGuard = () => ${closed};\nexport default makeGuard;\n`,
+				"node_modules/@acme/guards/index.ts": `${core}export const makeGuard = () => ${closed};\nexport const guards = { guard: makeGuard() };\nexport default makeGuard;\n`,
+				"src/shared/barrel.ts": 'export { guards } from "@acme/guards";\n',
 			});
 
 			expect(check(cwd).diagnostics).toEqual([
@@ -278,6 +285,18 @@ export default createRouta({
 				},
 			]);
 		}
+	});
+
+	it("leaves any values alone when only Node.js, Zod or a type comes from outside", () => {
+		const source = `import { readFileSync } from "node:fs";
+import { z } from "zod";
+import type { Config } from "@acme/config";
+const read = (): any => JSON.parse(readFileSync("config.json", "utf8")) as Config;
+export const config = read();
+export const flags: any = z.any().parse({});
+`;
+
+		expect(check(folderProject(source)).diagnostics).toEqual([]);
 	});
 
 	it("leaves a schema alone when its package is not installed, which tsc reports", () => {

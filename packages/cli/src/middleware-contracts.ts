@@ -3,7 +3,6 @@ import { authorizationProblem } from "@routa-ts/contract-rules";
 import {
 	callName,
 	coreCall,
-	coreExportName,
 	isUndefined,
 	objectLiteral,
 	objectProperties,
@@ -15,6 +14,7 @@ import {
 import {
 	type AuthenticationMetadata,
 	type MiddlewareConstructor,
+	referencedPackage,
 	referencesMiddleware,
 	requireAuthMiddleware,
 } from "./authentication.js";
@@ -22,7 +22,6 @@ import {
 	boundDeclaration,
 	localBinding,
 	type DeclarationReader,
-	importedPackage,
 	isPackageSpecifier,
 	moduleExports,
 	packageSource,
@@ -157,11 +156,16 @@ export function parseMiddlewareFile(
 		// A list or registry of requireAuth() guards leaves the routes below public.
 		if (kind === "holder" && !builds("requireAuth")) continue;
 		const certain = kind !== "unknown" && kind !== "unresolved";
-		// `tsc` reports a value from a package it cannot resolve, whatever the value is.
+		// A type that says nothing leaves the source, which may reach code Routa does not read. `tsc`
+		// reports a value from a package it cannot resolve, whatever the value is.
 		const origin =
-			source.node && kind !== "unresolved"
-				? packageOrigin(cwd, source.file, source.node, parser)
-				: undefined;
+			source.node === undefined || kind === "unresolved"
+				? undefined
+				: certain
+					? ts.isIdentifier(source.node)
+						? packageSource(cwd, source.file, source.node.text, parser)
+						: undefined
+					: referencedPackage(cwd, source.file, source.node, parser);
 		const specifiers =
 			exported?.package !== undefined
 				? [exported.package]
@@ -287,30 +291,6 @@ function unreadExport(
 function reassignable(value: ts.Node): boolean {
 	return (
 		ts.isVariableDeclaration(value.parent) && (value.parent.parent.flags & ts.NodeFlags.Const) === 0
-	);
-}
-
-/**
- * The package or path alias a value comes from: one it is imported from, or one whose function,
- * such as `makeGuard()` or `acme.makeGuard()`, returns it. Core's own functions do not count.
- */
-function packageOrigin(
-	cwd: string,
-	file: string,
-	value: ts.Node,
-	parser: ts.SourceFileParser,
-): string | undefined {
-	if (!ts.isExpression(value)) return;
-	const found = resolveConstant(cwd, file, value, parser);
-	const from = found?.file ?? file;
-	let node = unwrapExpression(found?.expression ?? value);
-	while (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node)) {
-		if (coreExportName(node)) return;
-		node = unwrapExpression(node.expression);
-	}
-	if (!ts.isIdentifier(node) || coreExportName(node)) return;
-	return (
-		importedPackage(node.getSourceFile(), node.text) ?? packageSource(cwd, from, node.text, parser)
 	);
 }
 
@@ -502,7 +482,8 @@ function notMiddleware(
 	value: ts.Node,
 	parser: ts.SourceFileParser,
 ): boolean {
-	if (!ts.isExpression(value)) return true;
+	// A destructured export takes its value from an initializer that may hold middleware.
+	if (!ts.isExpression(value)) return !ts.isVariableDeclaration(value);
 	const shape = unwrapExpression(resolveConstant(cwd, file, value, parser)?.expression ?? value);
 	return (
 		(ts.isObjectLiteralExpression(shape) && memberValue(shape, "run") === undefined)
