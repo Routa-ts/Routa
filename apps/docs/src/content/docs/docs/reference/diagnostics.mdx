@@ -343,15 +343,14 @@ Routa compares JSON types, literal and enum values, and the keys objects require
 required field conflicts with a `z.strictObject()` that does not declare it. Checks such as
 `.min()` are not compared. A schema with `.catch()` accepts any
 value, so it never conflicts. Routa cannot read what `z.preprocess()` accepts, so it does not detect
-a conflict with one. In a body, Routa compares `z.coerce.number()` as the number OpenAPI
-documents, so it conflicts with `z.string()`.
+a conflict with one.
 
 **Fix:** declare schemas that share a value, or use a different field name in one of them.
 
-Two parameter schemas of different types, such as `z.enum(["1", "2"])` and `z.coerce.number()`,
-can both read the same text, but one OpenAPI parameter cannot describe them. That reports
-[`ROUTA_SCHEMA_UNSUPPORTED`](/docs/concepts/schemas/). A plain `z.string()` combines with any
-parameter type.
+Schemas of different types can still read the same value: `z.enum(["1", "2"])` and
+`z.coerce.number()` in a parameter, or `z.string()` and `z.coerce.number()` in a body. One OpenAPI
+schema cannot describe that, so it reports [`ROUTA_SCHEMA_UNSUPPORTED`](/docs/concepts/schemas/). A
+plain `z.string()` combines with any parameter type.
 
 ### `ROUTA_DUPLICATE_SCHEMA_NAME`
 

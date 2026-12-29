@@ -11,6 +11,8 @@ export type SchemaReferences = {
 	identity: (schema: JsonSchema) => string;
 	/** Whether a schema accepts values it does not document, as one with `.catch()` does. */
 	acceptsAnything: (schema: JsonSchema) => boolean;
+	/** Whether a schema converts values of other JSON types, as `z.coerce.number()` does. */
+	coerces: (schema: JsonSchema) => boolean;
 };
 
 /**
@@ -33,14 +35,19 @@ export function combineBodies(
 	references: SchemaReferences,
 ): { schema: JsonSchema; problems: InputProblem[] } {
 	const schemas = declarations.map((item) => item.schema);
-	const conflict = schemas.length > 1 && unsatisfiable(schemas, references, "json");
+	const owners = declarations.map((item) => item.owner);
+	const problems: InputProblem[] =
+		schemas.length < 2 || !unsatisfiable(schemas, references, "json")
+			? []
+			: // A value every schema reads can still have no JSON type they all document.
+				[
+					{
+						kind: unsatisfiable(schemas, references, "coerced") ? "conflict" : "unsupported",
+						owners,
+					},
+				];
 
-	return {
-		schema: combine(schemas, references),
-		problems: conflict
-			? [{ kind: "conflict", owners: declarations.map((item) => item.owner) }]
-			: [],
-	};
+	return { schema: combine(schemas, references), problems };
 }
 
 /**
@@ -226,6 +233,20 @@ function loosened(
 		if (items !== content.items) changes.items = items;
 	}
 
+	if (typeof content.additionalProperties === "object") {
+		const values = content.additionalProperties as JsonSchema;
+		const loose = loosen(
+			values,
+			beside.flatMap((other) => [
+				...Object.entries(propertiesOf(other)).flatMap(([name, property]) =>
+					Object.hasOwn(properties, name) ? [] : [property],
+				),
+				other.additionalProperties as JsonSchema | false | undefined,
+			]),
+		);
+		if (loose !== values) changes.additionalProperties = loose;
+	}
+
 	for (const keyword of memberKeywords) {
 		const listed = content[keyword] as JsonSchema[] | undefined;
 		const loose = listed?.map((member) => loosen(member, others));
@@ -235,19 +256,25 @@ function loosened(
 	return Object.keys(changes).length > 0 ? { ...content, ...changes } : schema;
 }
 
-/** A schema's own keywords, and those of the members it is composed of. */
-function members(schema: JsonSchema, references: SchemaReferences, depth = 0): JsonSchema[] {
+/** A schema's own keywords, and those of the members it is composed of, each component once. */
+function members(
+	schema: JsonSchema,
+	references: SchemaReferences,
+	seen = new Set<unknown>(),
+): JsonSchema[] {
+	const identity = schema.$ref ?? schema;
+	if (seen.has(identity)) return [];
+	seen.add(identity);
+
 	const content = references.resolve(schema);
-	return depth > 8
-		? []
-		: [
-				content,
-				...memberKeywords.flatMap((keyword) =>
-					((content[keyword] ?? []) as JsonSchema[]).flatMap((member) =>
-						members(member, references, depth + 1),
-					),
-				),
-			];
+	return [
+		content,
+		...memberKeywords.flatMap((keyword) =>
+			((content[keyword] ?? []) as JsonSchema[]).flatMap((member) =>
+				members(member, references, seen),
+			),
+		),
+	];
 }
 
 /** Keywords whose meaning depends on the keywords beside them. */
@@ -320,10 +347,10 @@ function propertyOf(schema: JsonSchema, name: string): JsonSchema | false | unde
 }
 
 /**
- * What a value is when schemas read it: a JSON value, or the text of a parameter, which a number
- * or boolean schema converts.
+ * What a value is when schemas read it: a JSON value, a JSON value a coercing schema may convert,
+ * or the text of a parameter, which a number or boolean schema converts.
  */
-type Reading = "json" | "text";
+type Reading = "json" | "coerced" | "text";
 
 const textTypes = ["string", "number", "integer", "boolean"];
 
@@ -369,7 +396,11 @@ function unsatisfiable(
 	if (budget.left-- <= 0) return false;
 
 	const parts = schemas
-		.filter((schema) => !references.acceptsAnything(schema))
+		.filter(
+			(schema) =>
+				!references.acceptsAnything(schema)
+				&& !(reading === "coerced" && references.coerces(schema)),
+		)
 		.map(references.resolve);
 	const composed = parts.findIndex((part) => part.allOf ?? part.anyOf ?? part.oneOf);
 

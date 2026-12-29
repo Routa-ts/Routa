@@ -562,17 +562,64 @@ export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(
 		});
 	});
 
-	it("ends when recursive bodies overlap", () => {
-		const tree = (name: string) =>
-			`export const ${name} = z.strictObject({ mode: z.string().catch(""), get next() { return ${name}.optional(); } });`;
+	it("reads each shared union member once", () => {
+		const unions = Array.from({ length: 10 }, (_, index) =>
+			index === 0
+				? 'export const U0 = z.object({ mode: z.enum(["a"]).catch("a") });'
+				: `export const U${index} = z.union([${Array.from({ length: 6 }, () => `U${index - 1}`).join(", ")}]);`,
+		).join("\n");
 		const started = performance.now();
-		check(
-			inputProject("{ body: Left }", "{ body: Right }", {
-				before: tree("Left"),
-				routeBefore: tree("Right"),
-			}),
-		);
+
+		expect(
+			body(
+				inputProject("{ body: U9 }", "{ body: z.object({}) }", {
+					before: 'import { U9 } from "../schemas/unions.js";\n',
+					files: { "src/schemas/unions.ts": `import { z } from "zod";\n${unions}\n` },
+				}),
+			),
+		).toEqual({
+			allOf: [{ $ref: "#/components/schemas/U9" }, { type: "object", properties: {} }],
+		});
 		expect(performance.now() - started).toBeLessThan(5000);
+	});
+
+	it("lets the caught values of a record accept what another body requires", () => {
+		const cwd = inputProject(
+			'{ body: z.record(z.string(), z.enum(["a"]).catch("a")) }',
+			'{ body: z.object({ mode: z.enum(["b"]) }) }',
+		);
+
+		expect(body(cwd)).toEqual({
+			allOf: [
+				expect.objectContaining({ type: "object", additionalProperties: {} }),
+				{
+					type: "object",
+					required: ["mode"],
+					properties: { mode: { type: "string", enum: ["b"] } },
+				},
+			],
+		});
+	});
+
+	it.each([
+		["text", "z.coerce.number()", "z.string()", "ROUTA_SCHEMA_UNSUPPORTED"],
+		["text, optionally", "z.coerce.number().optional()", "z.string()", "ROUTA_SCHEMA_UNSUPPORTED"],
+		["text and no coercion", "z.number()", "z.string()", "ROUTA_INPUT_CONFLICT"],
+		[
+			"another field that conflicts",
+			"z.coerce.number(), other: z.number()",
+			"z.string(), other: z.string()",
+			"ROUTA_INPUT_CONFLICT",
+		],
+	])("tells a coerced body value beside %s from a conflict", (_case, middleware, route, code) => {
+		expect(
+			check(
+				inputProject(
+					`{ body: z.object({ id: ${middleware} }) }`,
+					`{ body: z.object({ id: ${route} }) }`,
+				),
+			).map((item) => item.code),
+		).toEqual([code]);
 	});
 
 	it("requires nothing from a location that catches invalid values", () => {

@@ -358,16 +358,19 @@ type ComponentIdentity = {
  * keywords, kept apart so clones can inherit metadata the way Zod's registry
  * does. `component` is set when the schema owns a `components.schemas` key.
  */
+/**
+ * `anything`: `.catch()` replaces an invalid value, or a function changes the value first.
+ * `coercible`: `z.coerce` converts values of other JSON types.
+ */
+type UndocumentedInput = "anything" | "coercible";
+
 type SchemaNode = {
 	schema: JsonSchema;
 	meta: JsonSchema;
 	optional: boolean;
 	opaque?: boolean;
-	/**
-	 * Whether the schema accepts input it does not document, because `.catch()` replaces an invalid
-	 * value or a function changes the value first.
-	 */
-	unconstrained?: boolean;
+	/** Input the schema accepts beyond what it documents. */
+	accepts?: UndocumentedInput;
 	component?: ComponentIdentity;
 	/** The component node a wrapper refers to, registered only when placed. */
 	via?: SchemaNode;
@@ -637,7 +640,7 @@ class SchemaProjector {
 	private readonly cookieHandles = new Map<string, DeclaredCookie | null>();
 	private readonly digests = new WeakMap<object, string>();
 	/** Placed schemas that accept input they do not document. */
-	private readonly unconstrained = new WeakSet<JsonSchema>();
+	private readonly accepts = new WeakMap<JsonSchema, UndocumentedInput>();
 
 	constructor(
 		private readonly cwd: string,
@@ -711,7 +714,8 @@ class SchemaProjector {
 		const references: SchemaReferences = {
 			resolve: (schema) => this.resolved(schema),
 			identity: (schema) => this.contentDigest(schema),
-			acceptsAnything: (schema) => this.unconstrained.has(schema),
+			acceptsAnything: (schema) => this.accepts.get(schema) === "anything",
+			coerces: (schema) => this.accepts.get(schema) === "coercible",
 		};
 
 		for (const field of inputFields) {
@@ -743,9 +747,9 @@ class SchemaProjector {
 							}
 						: {
 								code: "ROUTA_SCHEMA_UNSUPPORTED",
-								message: `${at}: ${by} declare different types, which one OpenAPI parameter cannot describe`,
+								message: `${at}: ${by} declare different types, which one OpenAPI schema cannot describe`,
 								suggestion:
-									"Declare the parameter with the same type in each of them, or declare it as z.string() without checks where its type does not matter.",
+									"Declare the value with the same type in each of them. Where its type does not matter, declare a parameter as z.string() and leave the field out of a body schema.",
 							},
 				);
 			}
@@ -1248,8 +1252,8 @@ class SchemaProjector {
 					: this.parameterContainer(node, name, expression, source);
 			result[name] = schema;
 
-			if (node.unconstrained) {
-				this.unconstrained.add(schema);
+			if (node.accepts) {
+				this.accepts.set(schema, node.accepts);
 			}
 		}
 
@@ -2524,12 +2528,10 @@ class SchemaProjector {
 			case "coerce.string":
 			case "coerce.number":
 			case "coerce.boolean":
-				return this.mutation(
-					call,
-					context,
-					`z.${name}()`,
-					plainNode({ type: name.replace("coerce.", "") }),
-				);
+				return this.mutation(call, context, `z.${name}()`, {
+					...plainNode({ type: name.replace("coerce.", "") }),
+					accepts: "coercible",
+				});
 			case "preprocess":
 				return this.opaqueInput(call, context, "z.preprocess()", second);
 			case "transform":
@@ -2624,7 +2626,11 @@ class SchemaProjector {
 				context,
 				`.${name}()`,
 				context.io === "input"
-					? { ...node, optional: true, ...(name === "catch" ? { unconstrained: true } : {}) }
+					? {
+							...node,
+							optional: true,
+							...(name === "catch" ? { accepts: "anything" as const } : {}),
+						}
 					: { ...node, optional: false },
 			);
 		}
@@ -2874,7 +2880,7 @@ class SchemaProjector {
 			schema: { anyOf: [this.materialize(inner), { type: "null" }] },
 			meta: {},
 			optional: name === "nullish" || inner.optional,
-			...(inner.unconstrained ? { unconstrained: true } : {}),
+			...(inner.accepts ? { accepts: inner.accepts } : {}),
 		};
 	}
 
@@ -3009,7 +3015,7 @@ class SchemaProjector {
 		}
 
 		const node = target ? this.node(target, context) : plainNode({});
-		return { ...node, opaque: target === undefined, unconstrained: true };
+		return { ...node, opaque: target === undefined, accepts: "anything" };
 	}
 
 	private mutation(
@@ -3151,7 +3157,7 @@ class SchemaProjector {
 			meta: { ...receiver.meta, ...meta },
 			optional: receiver.optional,
 			...(receiver.opaque ? { opaque: true } : {}),
-			...(receiver.unconstrained ? { unconstrained: true } : {}),
+			...(receiver.accepts ? { accepts: receiver.accepts } : {}),
 			...(receiver.via ? { via: receiver.via } : {}),
 		};
 	}
@@ -3166,7 +3172,7 @@ class SchemaProjector {
 					schema: { $ref: `#/components/schemas/${inner.component.key}` },
 					meta: {},
 					optional: inner.optional,
-					...(inner.unconstrained ? { unconstrained: true } : {}),
+					...(inner.accepts ? { accepts: inner.accepts } : {}),
 					via: inner,
 				}
 			: { ...inner };
@@ -3217,8 +3223,8 @@ class SchemaProjector {
 
 		const placed = node.component ? { $ref: `#/components/schemas/${node.component.key}` } : schema;
 
-		if (node.unconstrained) {
-			this.unconstrained.add(placed);
+		if (node.accepts) {
+			this.accepts.set(placed, node.accepts);
 		}
 
 		return placed;
