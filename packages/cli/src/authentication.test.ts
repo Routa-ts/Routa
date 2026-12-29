@@ -3147,7 +3147,7 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
 	});
 
-	it("treats a const alias of a spread-flag guard as a guard, and skips ordinary aliases entirely", () => {
+	it("treats a const alias of a spread-flag guard as a guard, and runs an aliased export once", () => {
 		const strict =
 			'import {createMiddleware, authorizationDenied, requireAuth} from "@routa-ts/core"; export const login = requireAuth(); const flags = { requiresPrincipal: true } as const; const guard = createMiddleware({ ...flags, rejects: authorizationDenied.rejects, run: () => authorizationDenied.result });';
 		// The alias is recognized as a guard, then refused because its contract uses a spread.
@@ -3269,16 +3269,16 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 				}).map((d) => d.code),
 			).toContain(code);
 		}
-		// Ordinary middleware that spreads readable options is still an ignored alias.
+		// An alias of ordinary middleware follows the rules of the middleware it names.
 		expect(
 			diagnostics({
 				...files("requireAuth()"),
 				"src/routes/middleware.ts": `${start} const options = { requires: [] as const }; const audit = createMiddleware({ ...options, ${run} }); export const legacy = audit;`,
 			}),
-		).toEqual([]);
+		).toEqual([expect.objectContaining({ code: "ROUTA_SCHEMA_UNSUPPORTED" })]);
 	});
 
-	it("keeps renamed ordinary constructors in folder files out of the chain, as before", () => {
+	it("runs folder middleware declared through a renamed constructor", () => {
 		const result = validateProject(
 			project({
 				...files("requireAuth()"),
@@ -3288,7 +3288,10 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 			{ write: false },
 		);
 		expect(result.diagnostics).toEqual([]);
-		expect(result.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toEqual(["requireAuth"]);
+		expect(result.routes[0]?.methodMiddleware.get?.map((m) => m.name)).toEqual([
+			"paused",
+			"requireAuth",
+		]);
 	});
 
 	it("does not mistake bound settings, registries or helper factories for guards", () => {
@@ -3334,7 +3337,7 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 		).toContain("ROUTA_MIDDLEWARE_UNRESOLVED");
 	});
 
-	it("keeps ordinary folder middleware aliases out of the chain, as before", () => {
+	it("runs folder middleware once when the file also exports an alias of it", () => {
 		for (const tail of ["export const legacy = audit;", "export var legacy = audit;"]) {
 			const result = validateProject(
 				project({
@@ -3495,7 +3498,7 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 				project({ ...files("requireAuth()"), "src/routes/middleware.ts": source }),
 				{ write: false },
 			).diagnostics;
-			expect(found.map((d) => d.suggestion).join("\n")).toContain("Export the guard by name");
+			expect(found.map((d) => d.suggestion).join("\n")).toContain("Export it by name");
 		}
 		const named = validateProject(
 			project({

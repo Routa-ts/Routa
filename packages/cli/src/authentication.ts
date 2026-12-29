@@ -1065,142 +1065,30 @@ function requestedSchemes(call: ts.CallExpression): string[] | "unresolved" | un
 	return names;
 }
 
-/**
- * Reads a folder `middleware.ts` export that is not a `createMiddleware` contract. A literal
- * `requireAuth(...)` call bound to a `const` becomes the guard's metadata under its export name,
- * also through `const` aliases and re-exports. Routa runs only the exports it reads, so an export
- * that builds a guard any other way, such as through a factory, a destructuring, or a `let`, is an
- * error: the routes below would stay public. An exported function or class is not a guard, whatever
- * it builds. Startup refuses any guard export the metadata does not list, including one package
- * code builds.
- *
- * @param file - The folder `middleware.ts`, relative to the project root
- * @param exported - The export and the module that declares it
- * @param readsMiddleware - Whether an expression reads as a `createMiddleware` contract
- */
-export function folderGuard(
-	cwd: string,
-	file: string,
-	exported: ModuleExport,
-	parser: ts.SourceFileParser,
-	authentication: AuthenticationMetadata | undefined,
-	readsMiddleware: (expression: ts.Expression, file: string) => boolean,
-): { metadata?: MiddlewareMetadata; diagnostics: Diagnostic[] } {
-	const value = folderValue(cwd, exported, parser, readsMiddleware);
-	const name = exported.exportedName;
-
-	if (value === "other") {
-		return { diagnostics: [] };
-	}
-
-	if (value !== "builds") {
-		return requireAuthMiddleware(value.call, value.file, authentication, { file, name })!;
-	}
-
-	return {
-		diagnostics: [
-			{
-				code: "ROUTA_AUTH_REQUIREMENT_UNRESOLVED",
-				severity: "error",
-				message: `${file} exports ${name}, which builds a requireAuth() guard routa check cannot read, so the guard would not run.`,
-				file,
-				suggestion: `Export a literal call, such as export const ${name} = requireAuth({ schemes: ["userToken"] }), with scheme names written inline.`,
-			},
-		],
-	};
-}
-
-/** How deep Routa follows `const` aliases before it stops reading a value. */
-const maxAliasDepth = 8;
+/** The `@routa-ts/core` functions that build middleware. */
+export type MiddlewareConstructor =
+	| "createMiddleware"
+	| "createAuthorizationMiddleware"
+	| "requireAuth";
 
 /**
- * Classifies a folder export's value, following `const` aliases, imports, and re-exports: the
- * literal `requireAuth(...)` call a `const` binds it to, `builds` when it builds a guard another
- * way, or `other`.
- */
-function folderValue(
-	cwd: string,
-	exported: ModuleExport,
-	parser: ts.SourceFileParser,
-	readsMiddleware: (expression: ts.Expression, file: string) => boolean,
-): { file: string; call: ts.CallExpression } | "other" | "builds" {
-	let binding: Omit<ModuleExport, "exportedName"> | "none" = exported;
-
-	for (
-		let depth = 0;
-		binding !== "none" && binding.value && ts.isExpression(binding.value);
-		depth += 1
-	) {
-		const node = unwrapExpression(binding.value);
-		// Code can reassign a `let` or `var` binding after Routa reads it, so only a `const` holds
-		// the guard Routa reads.
-		const fixed = !reassignable(binding.value);
-
-		if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isClassExpression(node)) {
-			return "other";
-		}
-
-		if (!ts.isIdentifier(node)) {
-			const call = fixed && coreCall(node, "requireAuth");
-
-			if (call) {
-				return { file: binding.file, call };
-			}
-
-			return !readsMiddleware(node, binding.file)
-				&& referencesGuard(cwd, binding.file, node, parser)
-				? "builds"
-				: "other";
-		}
-
-		if (!fixed || coreExportName(node) !== undefined || depth === maxAliasDepth) {
-			return referencesGuard(cwd, binding.file, node, parser) ? "builds" : "other";
-		}
-
-		binding = localBinding(cwd, binding.file, node.getSourceFile(), node.text, parser);
-	}
-
-	return binding !== "none"
-		&& binding.from
-		&& referencesGuard(cwd, binding.file, binding.from, parser)
-		? "builds"
-		: "other";
-}
-
-/** Whether a value initializes a `let` or `var` binding, which code can reassign. */
-function reassignable(value: ts.Node): boolean {
-	return (
-		ts.isVariableDeclaration(value.parent) && (value.parent.parent.flags & ts.NodeFlags.Const) === 0
-	);
-}
-
-/**
- * Whether a node names a core guard constructor directly, or names project
+ * Whether a node names a core middleware constructor directly, or names project
  * code that does, followed through `const` bindings, functions, imports, and re-exports at any
  * depth. Package code is not followed.
  *
  * @param file - The module the node is written in, relative to the project root
  * @param seen - The bindings already followed, as `file\0name`
  */
-export function referencesGuard(
+export function referencesCore(
 	cwd: string,
 	file: string,
 	node: ts.Node,
 	parser: ts.SourceFileParser,
-	constructor:
-		| "requireAuth"
-		| "createAuthorizationMiddleware"
-		| "requiresPrincipal" = "requireAuth",
+	constructor: MiddlewareConstructor,
 	seen = new Set<string>(),
 ): boolean {
 	const visit = (child: ts.Node): boolean => {
-		if (
-			constructor === "requiresPrincipal"
-				? ts.isPropertyAssignment(child)
-					&& propertyName(child.name) === constructor
-					&& unwrapExpression(child.initializer).kind === ts.SyntaxKind.TrueKeyword
-				: coreExportName(child) === constructor
-		) {
+		if (coreExportName(child) === constructor) {
 			return true;
 		}
 
@@ -1218,8 +1106,7 @@ export function referencesGuard(
 			seen.add(`${binding.file}\0${binding.name}`);
 			const target = binding.value ?? binding.from;
 			return (
-				target !== undefined
-				&& referencesGuard(cwd, binding.file, target, parser, constructor, seen)
+				target !== undefined && referencesCore(cwd, binding.file, target, parser, constructor, seen)
 			);
 		}
 

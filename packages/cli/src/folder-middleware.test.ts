@@ -1,0 +1,211 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
+import { project } from "../test/project.js";
+import { run } from "./index.js";
+import { generateOpenApi } from "./openapi.js";
+import { validateProject } from "./project.js";
+import { createProjectApplication } from "./runtime.js";
+
+const folder = "src/routes/middleware.ts";
+const core = 'import { createMiddleware } from "@routa-ts/core";\n';
+/** Middleware that answers every request, so a request shows whether it ran. */
+const closed =
+	'createMiddleware({ rejects: { gone: { status: 410 } }, run: () => ({ type: "gone" }) })';
+const options =
+	'const options = { rejects: { gone: { status: 410 } }, run: () => ({ type: "gone" }) } as const;\n';
+
+const shared = `${core}
+export const imported = ${closed};
+export const make = () => ${closed};
+export const registry = { member: ${closed} };
+export default ${closed};
+`;
+
+function folderProject(source: string, files: Record<string, string> = {}): string {
+	return project({
+		"src/routa.ts":
+			'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
+		"src/shared/guards.ts": shared,
+		"src/routes/things/route.ts": `import { createRoute, createRouteRoot } from "@routa-ts/core";
+
+export default createRouteRoot("/things")({
+	get: createRoute({ responses: { ok: { status: 204 } }, run: () => ({ type: "ok" }) }),
+});
+`,
+		[folder]: source,
+		...files,
+	});
+}
+
+function check(cwd: string) {
+	const { diagnostics, routes } = validateProject(cwd, { write: false });
+	return {
+		diagnostics: diagnostics.map(({ code, message, file }) => ({ code, message, file })),
+		chain: routes[0]?.methodMiddleware.get?.map((item) => item.name),
+	};
+}
+
+async function status(cwd: string): Promise<number> {
+	const generated = await run(["generate"], { cwd });
+	expect(generated.stderr ?? "").toBe("");
+	const { application } = await createProjectApplication(cwd, cwd, "dev");
+	onTestFinished(() => application.dispose());
+	return (await application.fetch(new Request("http://localhost/things"))).status;
+}
+
+describe("folder middleware exports", () => {
+	it.each([
+		["an alias of a private const", `${core}const audit = ${closed};\nexport const guard = audit;`],
+		[
+			"an alias of an import",
+			'import { imported } from "../shared/guards.js";\nexport const guard = imported;',
+		],
+		[
+			"a renamed constructor",
+			`import { createMiddleware as define } from "@routa-ts/core";\nexport const guard = ${closed.replace("createMiddleware", "define")};`,
+		],
+	])("runs %s, with the metadata of the literal form", async (_form, source) => {
+		const cwd = folderProject(source);
+		const literal = folderProject(`${core}export const guard = ${closed};`);
+
+		expect(check(cwd)).toEqual({ diagnostics: [], chain: ["guard"] });
+		expect(validateProject(cwd, { write: false }).routes).toEqual(
+			validateProject(literal, { write: false }).routes,
+		);
+		expect(generateOpenApi(cwd)).toEqual(generateOpenApi(literal));
+		expect(await status(cwd)).toBe(410);
+	});
+
+	it.each([
+		["options held in a const", `${core}${options}export const guard = createMiddleware(options);`],
+		[
+			"options a function returns",
+			`${core}${options}const build = () => options;\nexport const guard = createMiddleware(build());`,
+		],
+		["a factory call", 'import { make } from "../shared/guards.js";\nexport const guard = make();'],
+		[
+			"a destructured export",
+			'import { registry } from "../shared/guards.js";\nexport const { member: guard } = registry;',
+		],
+		[
+			"a member of an object",
+			'import { registry } from "../shared/guards.js";\nexport const guard = registry.member;',
+		],
+		[
+			"a member of a namespace import",
+			'import * as guards from "../shared/guards.js";\nexport const guard = guards.imported;',
+		],
+		["a re-exported default", 'export { default as guard } from "../shared/guards.js";'],
+		[
+			"an imported default",
+			'import imported from "../shared/guards.js";\nexport { imported as guard };',
+		],
+		["a conditional", `${core}export const guard = process.env.OFF ? undefined : ${closed};`],
+		[
+			"a wrapper call that also takes a function",
+			`${core}const withLog = <T,>(value: T, log: () => void) => (log(), value);\nexport const guard = withLog(${closed}, () => {});`,
+		],
+		[
+			"a contract object without createMiddleware",
+			'export const guard = { rejects: { gone: { status: 410 } }, run: () => ({ type: "gone" }) };',
+		],
+		[
+			"an annotated contract object",
+			'import type { AnyMiddlewareContract } from "@routa-ts/core";\nexport const guard: AnyMiddlewareContract = { run: () => ({ type: "gone" }) };',
+		],
+		["an alias of a let", `${core}let audit = ${closed};\nexport const guard = audit;`],
+		["a let alias", `${core}const audit = ${closed};\nexport let guard = audit;`],
+		[
+			"a value typed any",
+			`${core}const build = (): any => ${closed};\nexport const guard = build();`,
+		],
+	])("refuses %s, which Routa cannot read", (_form, source) => {
+		expect(check(folderProject(source)).diagnostics).toEqual([
+			{
+				code: "ROUTA_MIDDLEWARE_UNRESOLVED",
+				file: folder,
+				message: expect.stringContaining("guard"),
+			},
+		]);
+	});
+
+	it("refuses a default export, and says to export it by name", () => {
+		for (const source of [
+			`${core}export default ${closed};`,
+			`${core}const audit = ${closed};\nexport default audit;`,
+		]) {
+			const { diagnostics } = validateProject(folderProject(source), { write: false });
+			expect(diagnostics).toHaveLength(1);
+			expect(diagnostics[0]).toMatchObject({ code: "ROUTA_MIDDLEWARE_UNRESOLVED", file: folder });
+			expect(diagnostics[0]!.message).toContain("default export");
+			expect(diagnostics[0]!.suggestion).toContain("by name");
+		}
+	});
+
+	it("refuses middleware from a package or path alias, and names the specifier", () => {
+		for (const source of [
+			'export { guard } from "@acme/guards";',
+			'import { guard } from "@acme/guards";\nexport { guard };',
+			'import { guard as packaged } from "@acme/guards";\nexport const guard = packaged;',
+			'export * from "@acme/guards";',
+		]) {
+			const cwd = folderProject(source);
+			const directory = join(cwd, "node_modules/@acme/guards");
+			mkdirSync(directory, { recursive: true });
+			writeFileSync(
+				join(directory, "package.json"),
+				JSON.stringify({ name: "@acme/guards", type: "module", exports: "./index.ts" }),
+			);
+			writeFileSync(join(directory, "index.ts"), `${core}export const guard = ${closed};\n`);
+
+			const { diagnostics } = check(cwd);
+			expect(diagnostics).toEqual([
+				{
+					code: "ROUTA_MIDDLEWARE_UNRESOLVED",
+					file: folder,
+					message: expect.stringContaining('"@acme/guards", a package or path alias'),
+				},
+			]);
+		}
+	});
+
+	it("runs middleware once when the file also exports an alias or default of it", async () => {
+		for (const tail of [
+			"export const legacy = guard;",
+			"export var legacy = guard;",
+			"export default guard;",
+		]) {
+			const cwd = folderProject(`${core}export const guard = ${closed};\n${tail}`);
+			expect(check(cwd)).toEqual({ diagnostics: [], chain: ["guard"] });
+		}
+	});
+
+	it("leaves exports that are not middleware alone", async () => {
+		const cwd = folderProject(
+			`${core}import { z } from "zod";
+import { registry as imported } from "../shared/guards.js";
+
+interface Requirements { audit: { write(): void } }
+const parsed = (): any => JSON.parse("{}");
+
+export const settings = { limit: 3, run: true };
+export const job = { name: "sweep", run: (name: string) => name };
+export const Schema = z.object({ id: z.string() });
+export type Schema = z.infer<typeof Schema>;
+export const make = () => ${closed};
+export const define = createMiddleware<Requirements>();
+export const registry = imported;
+export const list = [imported.member];
+export const config = parsed();
+export * as guards from "../shared/guards.js";
+export function helper() { return ${closed}; }
+export class Store { run() { return 1; } }
+export enum Mode { On }
+`,
+		);
+
+		expect(check(cwd)).toEqual({ diagnostics: [], chain: [] });
+		expect(await status(cwd)).toBe(204);
+	});
+});
