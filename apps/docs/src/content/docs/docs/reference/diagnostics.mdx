@@ -392,7 +392,7 @@ Suggestion: Write it as export const audit = createMiddleware({ ... }), with the
 Routa recognizes these exports by their type. A type such as `any` or `object` does not say what
 a value is, so Routa follows its source through your project's code. It refuses the export when
 the source reaches a Routa middleware constructor, a literal `requiresPrincipal: true`, or a
-package. Node.js built-ins, Zod, and the other exports of `@routa-ts/core` do not count, because they
+package, or when Routa cannot find the source. Node.js built-ins, Zod, and the other exports of `@routa-ts/core` do not count, because they
 never return middleware:
 
 ```txt

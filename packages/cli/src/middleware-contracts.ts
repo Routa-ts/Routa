@@ -20,6 +20,8 @@ import {
 } from "./authentication.js";
 import {
 	boundDeclaration,
+	defaultExportModules,
+	defaultExportValue,
 	localBinding,
 	type DeclarationReader,
 	isPackageSpecifier,
@@ -148,7 +150,9 @@ export function parseMiddlewareFile(
 		const source =
 			name === "default" && defaultExport
 				? { file, node: defaultExport.expression }
-				: { file: exported?.file ?? file, node: exported?.value ?? exported?.from };
+				: exported?.value || exported?.from
+					? { file: exported.file, node: exported.value ?? exported.from }
+					: defaultSource(cwd, exported ?? { file, name }, parser);
 		// Where the type says nothing, the way the value is written still can.
 		const kind =
 			typeKind === "unknown" || typeKind === "unresolved"
@@ -183,7 +187,14 @@ export function parseMiddlewareFile(
 
 		// A type that says nothing counts as middleware only where the source builds some, or where
 		// Routa does not read the source.
-		if (!certain && specifiers.length === 0 && !constructor && !builds("requiresPrincipal"))
+		if (
+			!certain
+			&& specifiers.length === 0
+			&& !constructor
+			&& !builds("requiresPrincipal")
+			// An export whose source Routa cannot find could be anything.
+			&& (source.node !== undefined || kind === "unresolved")
+		)
 			continue;
 
 		diagnostics.push(
@@ -292,6 +303,20 @@ function reassignable(value: ts.Node): boolean {
 	return (
 		ts.isVariableDeclaration(value.parent) && (value.parent.parent.flags & ts.NodeFlags.Const) === 0
 	);
+}
+
+/** The value behind an export that another project module declares as its default export. */
+function defaultSource(
+	cwd: string,
+	{ file, name }: { file: string; name: string },
+	parser: ts.SourceFileParser,
+): { file: string; node: ts.Node | undefined } {
+	const source = parseTypeScriptFile(join(cwd, file), parser);
+	const [module, ...others] = defaultExportModules(cwd, file, source, name);
+	// A module that re-exports several defaults does not say which one this is.
+	return module === undefined || others.length > 0
+		? { file, node: undefined }
+		: { file: module, node: defaultExportValue(parseTypeScriptFile(join(cwd, module), parser)) };
 }
 
 /** The packages and path aliases a module's `export *` names, whose exports Routa cannot follow. */

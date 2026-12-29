@@ -442,8 +442,8 @@ export function defaultExportValue(sourceFile: ts.SourceFile): ts.Node | undefin
 }
 
 /**
- * The project modules whose default export a module binds to `name`: through `import name from`,
- * or, for the name `default`, through `export { default as other } from`.
+ * The project modules whose default export a module binds to `name`: through `import name from` or
+ * `import { default as name } from`, or, for the name `default`, through `export { default as other } from`.
  */
 export function defaultExportModules(
 	cwd: string,
@@ -460,6 +460,11 @@ export function defaultExportModules(
 			return [];
 		const binds = ts.isImportDeclaration(statement)
 			? statement.importClause?.name?.text === name
+				|| (statement.importClause?.namedBindings !== undefined
+					&& ts.isNamedImports(statement.importClause.namedBindings)
+					&& statement.importClause.namedBindings.elements.some(
+						(element) => element.name.text === name && element.propertyName?.text === "default",
+					))
 			: name === "default"
 				&& statement.exportClause !== undefined
 				&& ts.isNamedExports(statement.exportClause)

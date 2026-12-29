@@ -315,6 +315,10 @@ export default createRouta({
 			'import * as local from "../shared/make.js";\nexport const guard: any = local.default();',
 		],
 		[
+			"a default imported by name",
+			'import { default as make } from "../shared/make.js";\nexport const guard: any = make();',
+		],
+		[
 			"a default re-exported under a name",
 			'import { make } from "../shared/barrel.js";\nexport const guard: any = make();',
 		],
@@ -336,6 +340,34 @@ export default createRouta({
 					}),
 				).diagnostics,
 			).toEqual([expect.objectContaining({ code: "ROUTA_MIDDLEWARE_UNRESOLVED", file: folder })]);
+	});
+
+	it("refuses a re-exported default typed any when it is middleware or cannot be found", () => {
+		const guard = `${core}const guard: any = ${closed};\nexport default guard;\n`;
+		for (const [source, files] of [
+			['export { default as guard } from "../shared/guard.js";', {}],
+			['import guard from "../shared/guard.js";\nexport { guard };', {}],
+			[
+				'export { guard } from "../shared/barrel.js";',
+				{ "src/shared/barrel.ts": 'export { default as guard } from "./guard.js";\n' },
+			],
+			[
+				'export { default as guard } from "../shared/barrel.js";',
+				{ "src/shared/barrel.ts": 'export { default } from "./guard.js";\n' },
+			],
+		] as Array<[string, Record<string, string>]>)
+			expect(
+				check(folderProject(source, { "src/shared/guard.ts": guard, ...files })).diagnostics,
+			).toEqual([expect.objectContaining({ code: "ROUTA_MIDDLEWARE_UNRESOLVED", file: folder })]);
+
+		expect(
+			check(
+				folderProject('export { default as settings } from "../shared/settings.js";', {
+					"src/shared/settings.ts":
+						'const settings: any = JSON.parse("{}");\nexport default settings;\n',
+				}),
+			).diagnostics,
+		).toEqual([]);
 	});
 
 	it("leaves factories and registries typed any alone, except one that holds requireAuth()", () => {
