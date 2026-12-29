@@ -527,6 +527,54 @@ export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(
 		});
 	});
 
+	it("keeps components whole where nothing else constrains their caught fields", () => {
+		const nested = Array.from({ length: 24 }, (_, index) =>
+			index === 0
+				? 'export const N0 = z.strictObject({ mode: z.enum(["a"]).catch("a") });'
+				: `export const N${index} = z.strictObject({ a: N${index - 1}, b: N${index - 1} });`,
+		).join("\n");
+
+		expect(
+			body(inputProject("{ body: N23 }", "{ body: z.object({}) }", { before: nested })),
+		).toEqual({
+			allOf: [{ $ref: "#/components/schemas/N23" }, { type: "object", properties: {} }],
+		});
+
+		// Only the way to the field both declare is written out.
+		const overlap = body(
+			inputProject(
+				"{ body: N2 }",
+				'{ body: z.object({ a: z.object({ b: z.object({ mode: z.enum(["b"]) }) }) }) }',
+				{ before: nested },
+			),
+		);
+		expect(overlap.allOf[0].properties).toEqual({
+			a: {
+				type: "object",
+				required: ["a", "b"],
+				properties: {
+					a: { $ref: "#/components/schemas/N0" },
+					b: { type: "object", properties: { mode: {} }, additionalProperties: false },
+				},
+				additionalProperties: false,
+			},
+			b: { $ref: "#/components/schemas/N1" },
+		});
+	});
+
+	it("ends when recursive bodies overlap", () => {
+		const tree = (name: string) =>
+			`export const ${name} = z.strictObject({ mode: z.string().catch(""), get next() { return ${name}.optional(); } });`;
+		const started = performance.now();
+		check(
+			inputProject("{ body: Left }", "{ body: Right }", {
+				before: tree("Left"),
+				routeBefore: tree("Right"),
+			}),
+		);
+		expect(performance.now() - started).toBeLessThan(5000);
+	});
+
 	it("requires nothing from a location that catches invalid values", () => {
 		const caught = '{ query: z.object({ tenant: z.string() }).catch({ tenant: "public" }) }';
 

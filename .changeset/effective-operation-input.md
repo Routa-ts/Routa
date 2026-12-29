@@ -6,7 +6,7 @@ Document the input middleware declares. An operation's OpenAPI parameters and re
 
 When a route and its middleware declare the same location, Routa combines the schemas. A field is required if any schema requires it, and one body must satisfy every body schema. `routa check` reports the new `ROUTA_INPUT_CONFLICT` when the schemas share no value, and `ROUTA_SCHEMA_UNSUPPORTED` when one OpenAPI parameter cannot describe them.
 
-An `input` object can also be a `const`, local or imported, on routes and middleware. A whole location with `.catch()`, such as `query: z.object({ ... }).catch({ ... })`, documents its fields as optional, because a request without them passes.
+An `input` object can also be a `const`, local or imported, on routes and middleware. A whole parameter location with `.catch()`, such as `query: z.object({ ... }).catch({ ... })`, documents its parameters as optional, because a request without them passes. A body with `.catch()` still documents the body it expects.
 
 Migration:
 
