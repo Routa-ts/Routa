@@ -19,6 +19,8 @@ import {
 } from "./ast.js";
 import {
 	boundDeclaration,
+	defaultExportModules,
+	defaultExportValue,
 	importedPackage,
 	isPackageSpecifier,
 	localBinding,
@@ -1161,25 +1163,22 @@ function findReference<T>(
 		if (seen.has(key)) return;
 		seen.add(key);
 		const target = binding.value ?? binding.from;
-		return target
-			? findReference(cwd, binding.file, target, parser, match, seen)
-			: binding.package === undefined
-				? undefined
-				: match.package(binding.package);
+		if (target) return findReference(cwd, binding.file, target, parser, match, seen);
+		if (binding.package !== undefined) return match.package(binding.package);
+		const source = parseTypeScriptFile(join(cwd, binding.file), parser);
+		return firstFound(defaultExportModules(cwd, binding.file, source, binding.name), (module) =>
+			followModule(module, "default"),
+		);
 	};
 	/** Follows one member of a project module, or every export when the member is not known. */
 	const followModule = (module: string, member: string | undefined): T | undefined => {
-		const exports = moduleExports(
-			cwd,
-			module,
-			parseTypeScriptFile(join(cwd, module), parser),
-			parser,
+		const source = parseTypeScriptFile(join(cwd, module), parser);
+		const named = moduleExports(cwd, module, source, parser).filter(
+			(exported) => member === undefined || exported.exportedName === member,
 		);
-		for (const exported of exports) {
-			const found =
-				member === undefined || exported.exportedName === member ? follow(exported) : undefined;
-			if (found !== undefined) return found;
-		}
+		const value =
+			member === undefined || member === "default" ? defaultExportValue(source) : undefined;
+		return firstFound(value ? [...named, { file: module, name: "default", value }] : named, follow);
 	};
 	const visit = (child: ts.Node): T | undefined => {
 		if (ts.isTypeNode(child)) return;
@@ -1219,6 +1218,13 @@ function findReference<T>(
 	};
 
 	return visit(node);
+}
+
+function firstFound<T, U>(items: readonly T[], find: (item: T) => U | undefined): U | undefined {
+	for (const item of items) {
+		const found = find(item);
+		if (found !== undefined) return found;
+	}
 }
 
 function literalText(expression: ts.Expression): string | undefined {

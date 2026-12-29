@@ -305,6 +305,39 @@ export default createRouta({
 		).toEqual([]);
 	});
 
+	it.each([
+		[
+			"a default import",
+			'import make from "../shared/make.js";\nexport const guard: any = make();',
+		],
+		[
+			"a namespace's default",
+			'import * as local from "../shared/make.js";\nexport const guard: any = local.default();',
+		],
+		[
+			"a default re-exported under a name",
+			'import { make } from "../shared/barrel.js";\nexport const guard: any = make();',
+		],
+		[
+			"a spread of middleware",
+			`${core}const audit = ${closed};\nexport const guard: any = { ...audit };`,
+		],
+	])("refuses an any value built from %s", (_form, source) => {
+		for (const make of [
+			`${core}export default () => ${closed};\n`,
+			`${core}export default function () { return ${closed}; }\n`,
+			`${core}const make = () => ${closed};\nexport default make;\n`,
+		])
+			expect(
+				check(
+					folderProject(source, {
+						"src/shared/make.ts": make,
+						"src/shared/barrel.ts": 'export { default as make } from "./make.js";\n',
+					}),
+				).diagnostics,
+			).toEqual([expect.objectContaining({ code: "ROUTA_MIDDLEWARE_UNRESOLVED", file: folder })]);
+	});
+
 	it("leaves factories and registries typed any alone, except one that holds requireAuth()", () => {
 		const packaged = {
 			"node_modules/@acme/guards/package.json": JSON.stringify({

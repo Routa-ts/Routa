@@ -472,7 +472,10 @@ function principalValue(
 	return value;
 }
 
-/** The kind of a value that is written as a function, an array, or an object without `run`. */
+/**
+ * The kind of a value that is written as a function, an array, or an object without `run`. A spread
+ * may add `run`, so an object that has one says nothing.
+ */
 function writtenKind(
 	cwd: string,
 	file: string,
@@ -483,7 +486,9 @@ function writtenKind(
 	const shape = unwrapExpression(resolveConstant(cwd, file, value, parser)?.expression ?? value);
 	if (ts.isArrowFunction(shape) || ts.isFunctionExpression(shape)) return "other";
 	return ts.isArrayLiteralExpression(shape)
-		|| (ts.isObjectLiteralExpression(shape) && memberValue(shape, "run") === undefined)
+		|| (ts.isObjectLiteralExpression(shape)
+			&& memberValue(shape, "run") === undefined
+			&& !shape.properties.some(ts.isSpreadAssignment))
 		? "holder"
 		: undefined;
 }

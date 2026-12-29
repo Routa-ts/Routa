@@ -426,6 +426,50 @@ export function importedPackage(sourceFile: ts.SourceFile, name: string): string
 	}
 }
 
+/**
+ * The value a module exports as default, which {@link moduleExports} leaves out: the expression of
+ * `export default`, or the function or class declared with it.
+ */
+export function defaultExportValue(sourceFile: ts.SourceFile): ts.Node | undefined {
+	for (const statement of sourceFile.statements) {
+		if (ts.isExportAssignment(statement) && !statement.isExportEquals) return statement.expression;
+		if (
+			(ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement))
+			&& hasModifier(statement, ts.SyntaxKind.DefaultKeyword)
+		)
+			return statement;
+	}
+}
+
+/**
+ * The project modules whose default export a module binds to `name`: through `import name from`,
+ * or, for the name `default`, through `export { default as other } from`.
+ */
+export function defaultExportModules(
+	cwd: string,
+	file: string,
+	sourceFile: ts.SourceFile,
+	name: string,
+): string[] {
+	return sourceFile.statements.flatMap((statement) => {
+		if (
+			!(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))
+			|| !statement.moduleSpecifier
+			|| !ts.isStringLiteral(statement.moduleSpecifier)
+		)
+			return [];
+		const binds = ts.isImportDeclaration(statement)
+			? statement.importClause?.name?.text === name
+			: name === "default"
+				&& statement.exportClause !== undefined
+				&& ts.isNamedExports(statement.exportClause)
+				&& statement.exportClause.elements.some(
+					(element) => (element.propertyName ?? element.name).text === "default",
+				);
+		return binds ? (resolveImportFile(cwd, file, statement.moduleSpecifier.text) ?? []) : [];
+	});
+}
+
 /** The project module `import * as name` binds to `name`, or `undefined` for any other name. */
 export function namespaceModule(
 	cwd: string,
