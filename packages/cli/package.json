@@ -5,6 +5,10 @@
 	"private": false,
 	"type": "module",
 	"license": "MIT",
+	"author": {
+		"name": "Jose Carlos Aceves Gonzalez",
+		"url": "https://joseacevesg.github.io/"
+	},
 	"keywords": [
 		"routa",
 		"cli",
