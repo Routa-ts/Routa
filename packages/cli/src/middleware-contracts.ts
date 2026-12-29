@@ -3,6 +3,7 @@ import { authorizationProblem } from "@routa-ts/contract-rules";
 import {
 	callName,
 	coreCall,
+	isUndefined,
 	objectLiteral,
 	objectProperties,
 	objectProperty,
@@ -140,8 +141,8 @@ export function parseMiddlewareFile(
 	)
 		settled.add("default");
 
-	for (const { name, type } of exportedTypes(cwd, file, sourceFile, parser)) {
-		if (settled.has(name) || type === "other") continue;
+	for (const { name, kind } of exportedKinds(cwd, file, sourceFile, parser)) {
+		if (settled.has(name) || kind === "other") continue;
 		const exported = exports.find((item) => item.exportedName === name);
 		const source =
 			name === "default" && defaultExport
@@ -150,34 +151,33 @@ export function parseMiddlewareFile(
 		const builds = (constructor: MiddlewareConstructor) =>
 			source.node !== undefined
 			&& referencesCore(cwd, source.file, source.node, parser, constructor);
-		const specifier =
-			exported?.package
-			?? (source.node && ts.isIdentifier(source.node)
-				? packageSource(cwd, source.file, source.node.text, parser)
-				: undefined)
-			?? (exported || name === "default" ? undefined : wildcardPackage(sourceFile));
+		const constructor = middlewareConstructors.find(builds);
+		// A list or registry of requireAuth() guards leaves the routes below public.
+		if (kind === "holder" && !builds("requireAuth")) continue;
+		const specifiers =
+			exported?.package !== undefined
+				? [exported.package]
+				: source.node && ts.isIdentifier(source.node)
+					? [packageSource(cwd, source.file, source.node.text, parser) ?? []].flat()
+					: exported || name === "default"
+						? []
+						: wildcardPackages(sourceFile);
 
-		// `any` says nothing about an export, so it counts as middleware only where its source does.
+		// A type that says nothing counts as middleware only where the source builds some, or where
+		// Routa does not read the source.
 		if (
-			type === "unknown"
-			&& !specifier
-			&& (!source.node
-				|| notMiddleware(cwd, source.file, source.node, parser)
-				|| !(["createMiddleware", "createAuthorizationMiddleware", "requireAuth"] as const).some(
-					builds,
-				))
+			kind === "unknown"
+			&& specifiers.length === 0
+			&& (!constructor || !source.node || notMiddleware(cwd, source.file, source.node, parser))
 		)
 			continue;
 
 		diagnostics.push(
 			unreadExport(file, name, {
-				specifier,
+				specifiers,
+				certain: kind !== "unknown",
 				mutable: exported?.mutable ?? false,
-				kind: builds("requireAuth")
-					? "requireAuth"
-					: builds("createAuthorizationMiddleware")
-						? "createAuthorizationMiddleware"
-						: "createMiddleware",
+				constructor: constructor ?? "createMiddleware",
 			}),
 		);
 	}
@@ -185,15 +185,30 @@ export function parseMiddlewareFile(
 	return { middleware, diagnostics };
 }
 
+/** Guards first, so an export that builds several reports the one that protects its routes. */
+const middlewareConstructors: readonly MiddlewareConstructor[] = [
+	"requireAuth",
+	"createAuthorizationMiddleware",
+	"createMiddleware",
+];
+
 /** Why a folder export that is middleware is not in the chain, and how to export it instead. */
 function unreadExport(
 	file: string,
 	name: string,
 	{
-		specifier,
+		specifiers,
+		certain,
 		mutable,
-		kind,
-	}: { specifier: string | undefined; mutable: boolean; kind: MiddlewareConstructor },
+		constructor: kind,
+	}: {
+		/** The packages or path aliases it may come from. */
+		specifiers: readonly string[];
+		/** Whether its type is a middleware contract, rather than one that does not say. */
+		certain: boolean;
+		mutable: boolean;
+		constructor: MiddlewareConstructor;
+	},
 ): Diagnostic {
 	const error = (code: string, message: string, suggestion: string): Diagnostic => ({
 		code,
@@ -203,10 +218,19 @@ function unreadExport(
 		suggestion,
 	});
 
-	if (specifier)
+	const from = specifiers.map((specifier) => JSON.stringify(specifier)).join(" or ");
+
+	if (!certain && kind === "createMiddleware")
 		return error(
 			"ROUTA_MIDDLEWARE_UNRESOLVED",
-			`Export ${name} is middleware from "${specifier}", a package or path alias. Routa reads middleware contracts only through relative imports, so it would not run.`,
+			`Export ${name}${from && ` from ${from}`} may be middleware. Its type does not say, so Routa cannot tell whether it should run.`,
+			"Give the export its real type. If it is middleware, write it as export const guard = createMiddleware({ ... }), with the contract in place. If it is not, you can also export it from another file.",
+		);
+
+	if (from)
+		return error(
+			"ROUTA_MIDDLEWARE_UNRESOLVED",
+			`Export ${name} is middleware from ${from}, a package or path alias. Routa reads middleware contracts only through relative imports, so it would not run.`,
 			"Declare the contract in this project, such as in src/middleware/, and export it through a relative path. Its run can call the package's functions.",
 		);
 
@@ -256,30 +280,26 @@ function reassignable(value: ts.Node): boolean {
 	);
 }
 
-/** The package or path alias an `export *` names, which may hold an export Routa cannot follow. */
-function wildcardPackage(sourceFile: ts.SourceFile): string | undefined {
-	for (const statement of sourceFile.statements) {
-		if (
-			ts.isExportDeclaration(statement)
-			&& !statement.exportClause
-			&& statement.moduleSpecifier
-			&& ts.isStringLiteral(statement.moduleSpecifier)
-			&& isPackageSpecifier(statement.moduleSpecifier.text)
-		)
-			return statement.moduleSpecifier.text;
-	}
+/** The packages and path aliases a module's `export *` names, whose exports Routa cannot follow. */
+function wildcardPackages(sourceFile: ts.SourceFile): string[] {
+	return sourceFile.statements.flatMap((statement) =>
+		ts.isExportDeclaration(statement)
+		&& !statement.exportClause
+		&& statement.moduleSpecifier
+		&& ts.isStringLiteral(statement.moduleSpecifier)
+		&& isPackageSpecifier(statement.moduleSpecifier.text)
+			? [statement.moduleSpecifier.text]
+			: [],
+	);
 }
 
-/**
- * Every value a module exports, default and `export *` included, and whether its type is a
- * middleware contract. `unknown` is a type that says nothing, such as `any` or a failed import.
- */
-function exportedTypes(
+/** Every value a module exports, default and `export *` included, and what its type says. */
+function exportedKinds(
 	cwd: string,
 	file: string,
 	sourceFile: ts.SourceFile,
 	parser: ts.SourceFileParser,
-): Array<{ name: string; type: "middleware" | "other" | "unknown" }> {
+): Array<{ name: string; kind: ExportKind }> {
 	return (
 		parser.withChecker(join(cwd, file), (checker) => {
 			const module = checker.getSymbolAtLocation(sourceFile);
@@ -287,39 +307,13 @@ function exportedTypes(
 				const symbol =
 					exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
 				const { name } = exported;
-				if (checker.isUnknownSymbol(symbol)) return [{ name, type: "unknown" as const }];
+				if (checker.isUnknownSymbol(symbol)) return [{ name, kind: "unknown" as const }];
 				if (!(symbol.flags & ts.SymbolFlags.Value)) return [];
 				const type = checker.getTypeOfSymbol(symbol);
-				return [{ name, type: type ? middlewareType(checker, type) : ("unknown" as const) }];
+				return [{ name, kind: type ? exportKind(checker, type) : ("unknown" as const) }];
 			});
 		}) ?? []
 	);
-}
-
-/** The members only a middleware contract has. `input`, `openapi` and `run` have other uses. */
-const contractMarks = ["requires", "requiresServices", "requiresPrincipal", "provides", "rejects"];
-
-/**
- * Whether a value of `type` may be a middleware contract: an object with a callable `run` that
- * also declares a contract member, or whose `run` receives `next`. A union is one when any of its
- * members is.
- */
-function middlewareType(checker: ts.Checker, type: ts.Type): "middleware" | "other" | "unknown" {
-	if (type.flags & ts.TypeFlags.AnyOrUnknown || type.isErrorType()) return "unknown";
-
-	if (type.isUnionType()) {
-		const members = (type.getTypes() ?? []).map((member) => middlewareType(checker, member));
-		return members.find((member) => member === "middleware") ?? "other";
-	}
-
-	const property = checker.getPropertyOfType(type, "run");
-	const declared = property && checker.getTypeOfSymbol(property);
-	const run = declared && checker.getNonNullableType(declared);
-	const [signature] = run ? checker.getSignaturesOfType(run, ts.SignatureKind.Call) : [];
-	if (!signature) return "other";
-	if (contractMarks.some((name) => checker.getPropertyOfType(type, name))) return "middleware";
-	const args = signature.parameters.length > 0 && checker.getParameterType(signature, 0);
-	return args && checker.getPropertyOfType(args, "next") ? "middleware" : "other";
 }
 
 // These properties feed metadata. A computed callback name such as [run] needs no projection.
@@ -331,6 +325,54 @@ const middlewareFields = new Set([
 	"input",
 	"openapi",
 ]);
+
+/**
+ * What an export's type says about it:
+ *
+ * - `middleware`: a middleware contract
+ * - `unknown`: nothing useful, such as `any`, `object`, or an object a contract could be assigned to
+ * - `holder`: an object that is not a contract but could hold one, such as a list or a registry
+ * - `other`: a function or a primitive
+ */
+type ExportKind = "middleware" | "unknown" | "holder" | "other";
+
+const exportKinds: readonly ExportKind[] = ["middleware", "unknown", "holder", "other"];
+
+const contractMembers = new Set(["run", "requiresPrincipal", ...middlewareFields]);
+
+/** Reads {@link ExportKind} from a type. A union is the first kind any of its members is. */
+function exportKind(checker: ts.Checker, type: ts.Type): ExportKind {
+	if (type.flags & (ts.TypeFlags.AnyOrUnknown | ts.TypeFlags.NonPrimitive) || type.isErrorType())
+		return "unknown";
+
+	if (type.isUnionType()) {
+		const members = (type.getTypes() ?? []).map((member) => exportKind(checker, member));
+		return exportKinds.find((kind) => members.includes(kind)) ?? "other";
+	}
+
+	if (!type.isObjectType() && !type.isIntersectionType()) return "other";
+	if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0) return "other";
+
+	const call = (name: string, owner: ts.Type) => {
+		const property = checker.getPropertyOfType(owner, name);
+		const declared = property && checker.getTypeOfSymbol(property);
+		const value = declared && checker.getNonNullableType(declared);
+		return value ? checker.getSignaturesOfType(value, ts.SignatureKind.Call)[0] : undefined;
+	};
+	const run = call("run", type);
+	const declares = (name: string) => checker.getPropertyOfType(type, name) !== undefined;
+
+	if (run) {
+		const args = run.parameters.length > 0 ? checker.getParameterType(run, 0) : undefined;
+		if (declares("rejects") || declares("requiresPrincipal") || (args && call("next", args)))
+			return "middleware";
+	}
+
+	const required = checker
+		.getPropertiesOfType(type)
+		.filter((property) => !(property.flags & ts.SymbolFlags.Optional));
+	return required.every((property) => contractMembers.has(property.name)) ? "unknown" : "holder";
+}
 
 /**
  * Whether a contract, or a const object it spreads, has a member that could set
@@ -650,7 +692,8 @@ export function parseRouteFileMiddleware(
 
 /**
  * The value an object gives a member: the expression of a property or shorthand, `"unreadable"`
- * for a getter or method, or `undefined` when the object does not declare it.
+ * for a getter or method, or `undefined` when the object does not declare it or sets it to
+ * `undefined`.
  */
 function memberValue(
 	object: ts.ObjectLiteralExpression,
@@ -660,6 +703,7 @@ function memberValue(
 	const declared = object.properties.some(
 		(property) => !ts.isSpreadAssignment(property) && propertyName(property.name) === name,
 	);
+	if (value && isUndefined(value)) return undefined;
 	return value ?? (declared ? "unreadable" : undefined);
 }
 

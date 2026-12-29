@@ -389,8 +389,15 @@ ROUTA_MIDDLEWARE_UNRESOLVED: src/routes/middleware.ts: Export audit is middlewar
 Suggestion: Write it as export const audit = createMiddleware({ ... }), with the contract in place, or re-export a const declared that way through a relative import. Do not export it if it is not meant to run.
 ```
 
-Routa recognizes these exports by their type. When an export is typed `any`, it falls back to
-whether the source calls a Routa middleware constructor, so give shared middleware its real type.
+Routa recognizes these exports by their type. A type such as `any` or `object` does not say what
+a value is, so Routa refuses the export when its source mentions a Routa middleware constructor or
+when it comes from a package:
+
+```txt
+ROUTA_MIDDLEWARE_UNRESOLVED: src/routes/middleware.ts: Export audit may be middleware. Its type does not say, so Routa cannot tell whether it should run.
+```
+
+Give the value its real type. If it is not middleware, you can also export it from another file.
 Earlier versions left these exports out of the chain without an error.
 
 Routa also reports this code for:

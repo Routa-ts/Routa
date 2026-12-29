@@ -87,6 +87,12 @@ export function propertyValue(
 	}
 }
 
+/** Whether an expression is written as `undefined`, which leaves an optional member out. */
+export function isUndefined(expression: ts.Expression): boolean {
+	const node = unwrapExpression(expression);
+	return ts.isIdentifier(node) && node.text === "undefined";
+}
+
 /**
  * Resolves an expression node to an object literal when possible.
  */

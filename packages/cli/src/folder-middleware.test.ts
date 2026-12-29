@@ -130,6 +130,53 @@ describe("folder middleware exports", () => {
 		]);
 	});
 
+	it.each([
+		["object", "object"],
+		["Record<string, unknown>", "Record<string, unknown>"],
+		["a structural type", "{ run?(...args: any[]): unknown }"],
+	])("refuses middleware typed as %s, which hides what it is", (_name, type) => {
+		const source = `${core}const build = (): ${type} => ${closed};\nexport const guard = build();`;
+
+		expect(check(folderProject(source)).diagnostics).toEqual([
+			expect.objectContaining({ code: "ROUTA_MIDDLEWARE_UNRESOLVED", file: folder }),
+		]);
+	});
+
+	it("refuses requireAuth() guards hidden by a wide type or held in a list", () => {
+		for (const tail of [
+			"const build = (): object => requireAuth();\nexport const guard = build();",
+			"export const guards = [requireAuth()];",
+			"export const guards = { signedIn: requireAuth() };",
+		]) {
+			expect(
+				check(
+					folderProject(`import { requireAuth } from "@routa-ts/core";\n${tail}`, {
+						"src/routa.ts": `import { bearer, createRouta } from "@routa-ts/core";
+import { z } from "zod";
+
+export default createRouta({
+	authentication: {
+		principal: z.object({ id: z.string(), type: z.literal("user") }),
+		schemes: { userToken: bearer({ authenticate: () => ({ type: "rejected" }) }) },
+	},
+});
+`,
+					}),
+				).diagnostics,
+			).toEqual([
+				expect.objectContaining({ code: "ROUTA_AUTH_REQUIREMENT_UNRESOLVED", file: folder }),
+			]);
+		}
+	});
+
+	it("says that an any value may be middleware instead of claiming it is", () => {
+		const source = `${core}const build = (): any => ${closed};\nexport const guard = build();`;
+
+		expect(check(folderProject(source)).diagnostics[0]!.message).toBe(
+			"Export guard may be middleware. Its type does not say, so Routa cannot tell whether it should run.",
+		);
+	});
+
 	it("refuses a default export, and says to export it by name", () => {
 		for (const source of [
 			`${core}export default ${closed};`,
@@ -170,6 +217,26 @@ describe("folder middleware exports", () => {
 		}
 	});
 
+	it("names every package an export * could take the middleware from", () => {
+		const cwd = folderProject('export * from "@acme/tools";\nexport * from "@acme/guards";');
+		for (const [name, source] of [
+			["tools", "export const version = 1;\n"],
+			["guards", `${core}export const guard = ${closed};\n`],
+		] as const) {
+			const directory = join(cwd, "node_modules/@acme", name);
+			mkdirSync(directory, { recursive: true });
+			writeFileSync(
+				join(directory, "package.json"),
+				JSON.stringify({ name: `@acme/${name}`, type: "module", exports: "./index.ts" }),
+			);
+			writeFileSync(join(directory, "index.ts"), source);
+		}
+
+		expect(check(cwd).diagnostics[0]!.message).toContain(
+			'from "@acme/tools" or "@acme/guards", a package or path alias',
+		);
+	});
+
 	it("runs middleware once when the file also exports an alias or default of it", async () => {
 		for (const tail of [
 			"export const legacy = guard;",
@@ -191,6 +258,8 @@ const parsed = (): any => JSON.parse("{}");
 
 export const settings = { limit: 3, run: true };
 export const job = { name: "sweep", run: (name: string) => name };
+export const cleanup = { requires: ["db"], run: async () => {} };
+export const importPage = { run: async (page: { next?: string }) => page.next };
 export const Schema = z.object({ id: z.string() });
 export type Schema = z.infer<typeof Schema>;
 export const make = () => ${closed};
@@ -257,6 +326,15 @@ const openapi = { permissions, security };
 
 		expect(check(cwd).diagnostics).toEqual([]);
 		expect(documented(cwd).permissions).toEqual(["audit.read"]);
+	});
+
+	it("reads a field set to undefined as omitted", () => {
+		const cwd = folderProject(
+			contract("requires: undefined, openapi: { security: undefined, permissions: undefined }"),
+		);
+
+		expect(check(cwd)).toEqual({ diagnostics: [], chain: ["session", "guard"] });
+		expect(check(folderProject(contract("openapi: undefined"))).diagnostics).toEqual([]);
 	});
 
 	it("checks the order of requirements a const lists", () => {

@@ -156,8 +156,8 @@ export { withLocale, withSession } from "../middleware/context.js";
 
 Routa runs only the exports `routa check` reads. It reads middleware written as a
 `createMiddleware({ ... })` call with the contract in place, a `const` alias of it, and a
-re-export of either through relative imports. Middleware exported under two names, such as an
-alias beside the original, runs once.
+re-export of either through relative imports. An alias beside the original, such as
+`export const legacy = withLocale`, does not run it a second time.
 
 `routa check` refuses any other export whose type is a middleware contract, so a folder never
 loses middleware silently. That covers a default export, the result of a function call, a
@@ -169,7 +169,8 @@ ROUTA_MIDDLEWARE_UNRESOLVED: src/routes/middleware.ts: Export withLocale is midd
 
 A `middleware.ts` file can also export schemas, settings, and functions that build middleware.
 Routa ignores them, and an object or array that holds middleware too, because none of them is a
-middleware contract.
+middleware contract. A list or object that holds a `requireAuth()` guard is an error instead,
+since the routes below would stay public.
 
 Context accumulates as routing gets more specific, which is why a group folder is a useful
 place to attach a chain:
