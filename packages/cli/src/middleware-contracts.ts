@@ -144,8 +144,8 @@ export function parseMiddlewareFile(
 	)
 		settled.add("default");
 
-	for (const { name, kind: typeKind } of exportedKinds(cwd, file, sourceFile, parser)) {
-		if (settled.has(name) || typeKind === "other") continue;
+	for (const { name, kind: typeKind } of exportedKinds(cwd, file, sourceFile, parser, settled)) {
+		if (typeKind === "other") continue;
 		const exported = exports.find((item) => item.exportedName === name);
 		const source =
 			name === "default" && defaultExport
@@ -332,12 +332,16 @@ function wildcardPackages(sourceFile: ts.SourceFile): string[] {
 	);
 }
 
-/** Every value a module exports, default and `export *` included, and what its type says. */
+/**
+ * Every value a module exports, default and `export *` included, and what its type says. The names
+ * in `settled` are left out, because reading a type can be slow.
+ */
 function exportedKinds(
 	cwd: string,
 	file: string,
 	sourceFile: ts.SourceFile,
 	parser: ts.SourceFileParser,
+	settled: ReadonlySet<string>,
 ): Array<{ name: string; kind: ExportKind }> {
 	return (
 		parser.withChecker(join(cwd, file), (checker) => {
@@ -346,6 +350,7 @@ function exportedKinds(
 				const symbol =
 					exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
 				const { name } = exported;
+				if (settled.has(name)) return [];
 				if (checker.isUnknownSymbol(symbol)) return [{ name, kind: "unresolved" as const }];
 				if (!(symbol.flags & ts.SymbolFlags.Value)) return [];
 				const type = checker.getTypeOfSymbol(symbol);
