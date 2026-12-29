@@ -138,10 +138,12 @@ function combine(declared: readonly JsonSchema[], references: SchemaReferences):
 		const key = references.identity(schema);
 		if (!byContent.has(key) || schema.$ref) byContent.set(key, schema);
 	}
-	const distinct = [...byContent.values()];
-	const parts = distinct.filter(
-		(schema) => !distinct.some((other) => other !== schema && implies(other, schema, references)),
-	);
+	const parts = [...byContent.values()];
+	for (const schema of [...parts]) {
+		// Checked against what is left, so two schemas that imply each other keep one.
+		if (parts.some((other) => other !== schema && implies(other, schema, references)))
+			parts.splice(parts.indexOf(schema), 1);
+	}
 
 	if (parts.length === 1) {
 		return parts[0]!;

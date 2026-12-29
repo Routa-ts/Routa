@@ -617,6 +617,29 @@ export const strictMode = createMiddleware({
 		});
 	});
 
+	it("keeps one of two schemas that document the same and accept different values", () => {
+		for (const [middleware, route] of [
+			["z.coerce.number()", "z.number()"],
+			["z.number()", "z.coerce.number()"],
+		]) {
+			expect(body(inputProject(`{ body: ${middleware} }`, `{ body: ${route} }`))).toEqual({
+				type: "number",
+			});
+			expect(
+				body(
+					inputProject(
+						`{ body: z.object({ size: ${middleware} }) }`,
+						`{ body: z.object({ size: ${route}, id: z.string() }) }`,
+					),
+				),
+			).toEqual({
+				type: "object",
+				required: ["size", "id"],
+				properties: { size: { type: "number" }, id: { type: "string" } },
+			});
+		}
+	});
+
 	it("keeps a caught field of an intersection loose", () => {
 		for (const location of ["query", "body"])
 			expect(

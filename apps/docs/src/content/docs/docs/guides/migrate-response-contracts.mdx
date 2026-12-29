@@ -250,7 +250,7 @@ import by name through a relative path. Routa follows aliases and
 `export { ... } from` or `export * from` re-exports to the declaration. It does not resolve
 package imports or tsconfig path aliases, which report `ROUTA_SCHEMA_UNRESOLVED`, or a
 schema returned by your own function, which reports `ROUTA_SCHEMA_UNSUPPORTED`. A route
-`input` built from a spread or a shared variable also reports `ROUTA_SCHEMA_UNSUPPORTED`.
+`input` built from a spread also reports `ROUTA_SCHEMA_UNSUPPORTED`.
 
 ```ts title="Before (excerpt, now fails)"
 import { User } from "@/schemas/user.js";
