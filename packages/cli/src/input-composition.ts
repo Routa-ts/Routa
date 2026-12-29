@@ -7,8 +7,8 @@ export type InputDeclaration = { owner: string; schema: JsonSchema };
 export type SchemaReferences = {
 	/** The schema a `$ref` names, or the schema itself. */
 	resolve: (schema: JsonSchema) => JsonSchema;
-	/** Text that is equal for schemas with equal content. */
-	identity: (schema: JsonSchema) => string;
+	/** Text that is equal for parts of schemas that document and accept the same. */
+	identity: (part: unknown) => string;
 	/** Whether a schema accepts values it does not document, as one with `.catch()` does. */
 	acceptsAnything: (schema: JsonSchema) => boolean;
 	/** Whether a schema converts values of other JSON types, as `z.coerce.number()` does. */
@@ -140,7 +140,7 @@ function combine(declared: readonly JsonSchema[], references: SchemaReferences):
 	}
 	const distinct = [...byContent.values()];
 	const parts = distinct.filter(
-		(schema) => !distinct.some((other) => other !== schema && implies(other, schema)),
+		(schema) => !distinct.some((other) => other !== schema && implies(other, schema, references)),
 	);
 
 	if (parts.length === 1) {
@@ -281,10 +281,11 @@ function members(
 const relativeKeywords = ["additionalProperties", "unevaluatedProperties", "items", "prefixItems"];
 
 /** Whether `schema` repeats every keyword of `weaker`, so `weaker` adds nothing beside it. */
-function implies(schema: JsonSchema, weaker: JsonSchema): boolean {
+function implies(schema: JsonSchema, weaker: JsonSchema, references: SchemaReferences): boolean {
 	return Object.entries(weaker).every(
 		([key, value]) =>
-			!relativeKeywords.includes(key) && JSON.stringify(schema[key]) === JSON.stringify(value),
+			!relativeKeywords.includes(key)
+			&& references.identity(schema[key]) === references.identity(value),
 	);
 }
 

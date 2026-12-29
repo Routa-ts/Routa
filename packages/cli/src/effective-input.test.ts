@@ -583,6 +583,52 @@ export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(
 		expect(performance.now() - started).toBeLessThan(5000);
 	});
 
+	it("keeps a limit another schema documents with the same text as a caught one", () => {
+		// The second and third schemas share no mode, so a request can only leave it out.
+		const cwd = inputProject(
+			'{ body: z.object({ mode: z.enum(["a"]).catch("a"), id: z.string() }) }',
+			'{ body: z.object({ mode: z.enum(["b"]).optional(), id: z.string() }) }',
+			{
+				files: {
+					"src/routes/things/middleware.ts": `import { createMiddleware } from "@routa-ts/core";
+import { z } from "zod";
+
+export const strictMode = createMiddleware({
+	input: { body: z.object({ mode: z.enum(["a"]).optional(), id: z.string() }) },
+	run: ({ next }) => next(),
+});
+`,
+				},
+			},
+		);
+
+		expect(body(cwd)).toEqual({
+			type: "object",
+			required: ["id"],
+			properties: {
+				mode: {
+					allOf: [
+						{ type: "string", enum: ["a"] },
+						{ type: "string", enum: ["b"] },
+					],
+				},
+				id: { type: "string" },
+			},
+		});
+	});
+
+	it("keeps a caught field of an intersection loose", () => {
+		for (const location of ["query", "body"])
+			expect(
+				check(
+					inputProject(
+						`{ ${location}: z.object({ mode: z.enum(["a"]).catch("a") }).and(z.object({ id: z.string() })) }`,
+						`{ ${location}: z.object({ mode: z.enum(["b"]) }) }`,
+					),
+				),
+			).toEqual([]);
+	});
+
 	it("lets the caught values of a record accept what another body requires", () => {
 		const cwd = inputProject(
 			'{ body: z.record(z.string(), z.enum(["a"]).catch("a")) }',

@@ -341,11 +341,13 @@ ROUTA_INPUT_CONFLICT: src/routes/reports/route.ts: GET /reports input query "mod
 
 Routa compares JSON types, literal and enum values, and the keys objects require or refuse. A
 required field conflicts with a `z.strictObject()` that does not declare it. Checks such as
-`.min()` are not compared. A schema with `.catch()` accepts any
-value, so it never conflicts. Routa cannot read what `z.preprocess()` accepts, so it does not detect
-a conflict with one.
+`.min()` are not compared. A schema that ends in `.catch()` accepts any value, so it never
+conflicts. Routa does not detect a conflict with a check that follows `.catch()`, or with
+`z.preprocess()`, because it cannot read what they accept.
 
-**Fix:** declare schemas that share a value, or use a different field name in one of them.
+**Fix:** declare schemas that share a value, or use a different field name in one of them. When a
+`z.strictObject()` refuses a field the other schema requires, declare the field in it, or use
+`z.object()`.
 
 Schemas of different types can still read the same value: `z.enum(["1", "2"])` and
 `z.coerce.number()` in a parameter, or `z.string()` and `z.coerce.number()` in a body. One OpenAPI

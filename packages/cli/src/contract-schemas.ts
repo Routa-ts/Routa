@@ -2068,8 +2068,8 @@ class SchemaProjector {
 	}
 
 	/**
-	 * Text that is equal for schemas with equal content, whether written in place or through a
-	 * component. Each part of a schema is read once, however many references lead to it, so schemas
+	 * Text that is equal for schemas that document and accept the same, whether written in place or
+	 * through a component. Each part of a schema is read once, however many references lead to it, so schemas
 	 * that share components stay cheap to compare.
 	 */
 	private contentDigest(value: unknown, seen: ReadonlySet<string> = new Set()): string {
@@ -2083,17 +2083,19 @@ class SchemaProjector {
 			return known;
 		}
 
+		const accepts = this.accepts.get(value as JsonSchema);
 		const { $ref, ...siblings } = value as JsonSchema;
 		const key = typeof $ref === "string" ? $ref.replace(componentPrefix, "") : undefined;
 		const target = key === undefined || seen.has(key) ? undefined : this.components.get(key);
 		const within = key !== undefined && target ? new Set(seen).add(key) : seen;
 		const digest =
-			target && Object.keys(siblings).length === 0
+			target && !accepts && Object.keys(siblings).length === 0
 				? this.contentDigest(target.content, within)
 				: createHash("sha256")
 						.update(
 							JSON.stringify([
 								Array.isArray(value),
+								accepts,
 								Object.entries(target ? { ...target.content, ...siblings } : value)
 									.sort(([left], [right]) => compareText(left, right))
 									.map(([name, item]) => [name, this.contentDigest(item, within)]),
