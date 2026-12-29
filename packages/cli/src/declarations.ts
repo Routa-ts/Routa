@@ -426,6 +426,22 @@ export function importedPackage(sourceFile: ts.SourceFile, name: string): string
 	}
 }
 
+/** The project module `import * as name` binds to `name`, or `undefined` for any other name. */
+export function namespaceModule(
+	cwd: string,
+	file: string,
+	sourceFile: ts.SourceFile,
+	name: string,
+): string | undefined {
+	for (const statement of sourceFile.statements) {
+		if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+			continue;
+		const bindings = statement.importClause?.namedBindings;
+		if (bindings && ts.isNamespaceImport(bindings) && bindings.name.text === name)
+			return resolveImportFile(cwd, file, statement.moduleSpecifier.text);
+	}
+}
+
 /**
  * The module specifier a default import binds `name` from in `file`, such as `../errors.js` for
  * `import notFound from "../errors.js"`, or `undefined` when `name` is not a default import.

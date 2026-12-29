@@ -9,8 +9,24 @@ import {
 	isSchemeName,
 	operationAuthenticationOutcomes,
 } from "@routa-ts/contract-rules";
-import { coreCall, coreExportName, objectLiteral, propertyName, unwrapExpression } from "./ast.js";
-import { boundDeclaration, importedPackage, localBinding, packageSource } from "./declarations.js";
+import {
+	coreCall,
+	coreExportName,
+	objectLiteral,
+	propertyName,
+	resolveImportFile,
+	unwrapExpression,
+} from "./ast.js";
+import {
+	boundDeclaration,
+	importedPackage,
+	isPackageSpecifier,
+	localBinding,
+	type ModuleExport,
+	moduleExports,
+	namespaceModule,
+	parseTypeScriptFile,
+} from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata } from "./project.js";
 import { routaConfigMember, spreadObject } from "./services.js";
 import * as ts from "./typescript.js";
@@ -1085,18 +1101,18 @@ export function referencesMiddleware(
 	parser: ts.SourceFileParser,
 	constructor: MiddlewareConstructor | "requiresPrincipal",
 ): boolean {
-	const found = findReference(cwd, file, node, parser, (child) =>
-		(
-			constructor === "requiresPrincipal"
-				? ts.isPropertyAssignment(child)
-					&& propertyName(child.name) === constructor
-					&& unwrapExpression(child.initializer).kind === ts.SyntaxKind.TrueKeyword
-				: coreExportName(child) === constructor
-		)
-			? true
-			: undefined,
+	const matches = (child: ts.Node) =>
+		constructor === "requiresPrincipal"
+			? ts.isPropertyAssignment(child)
+				&& propertyName(child.name) === constructor
+				&& unwrapExpression(child.initializer).kind === ts.SyntaxKind.TrueKeyword
+			: coreExportName(child) === constructor;
+	return (
+		findReference(cwd, file, node, parser, {
+			node: (child) => matches(child) || undefined,
+			package: () => undefined,
+		}) === true
 	);
-	return found === true;
 }
 
 /**
@@ -1112,18 +1128,20 @@ export function referencedPackage(
 	node: ts.Node,
 	parser: ts.SourceFileParser,
 ): string | undefined {
-	return findReference(cwd, file, node, parser, (child, from) => {
-		if (!ts.isIdentifier(child) || namesOnly(child)) return;
-		const specifier =
-			importedPackage(child.getSourceFile(), child.text)
-			?? packageSource(cwd, from, child.text, parser);
-		return specifier === undefined
-			|| isBuiltin(specifier)
-			|| /^(?:zod|@routa-ts\/core)(?:\/|$)/.test(specifier)
-			? undefined
-			: specifier;
+	return findReference(cwd, file, node, parser, {
+		node: () => undefined,
+		package: (specifier) =>
+			isBuiltin(specifier) || /^(?:zod|@routa-ts\/core)(?:\/|$)/.test(specifier)
+				? undefined
+				: specifier,
 	});
 }
+
+/** What a search through project code looks for: a node, or a package the code reaches. */
+type ReferenceMatch<T> = {
+	node: (node: ts.Node) => T | undefined;
+	package: (specifier: string) => T | undefined;
+};
 
 /**
  * The first match in a node and the project code it names, followed through `const` bindings,
@@ -1134,25 +1152,78 @@ function findReference<T>(
 	file: string,
 	node: ts.Node,
 	parser: ts.SourceFileParser,
-	match: (node: ts.Node, file: string) => T | undefined,
+	match: ReferenceMatch<T>,
 	// The bindings already followed, as `file\0name`.
 	seen = new Set<string>(),
 ): T | undefined {
+	const follow = (binding: Omit<ModuleExport, "exportedName">): T | undefined => {
+		const key = `${binding.file}\0${binding.name}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		const target = binding.value ?? binding.from;
+		return target
+			? findReference(cwd, binding.file, target, parser, match, seen)
+			: binding.package === undefined
+				? undefined
+				: match.package(binding.package);
+	};
+	/** Follows one member of a project module, or every export when the member is not known. */
+	const followModule = (module: string, member: string | undefined): T | undefined => {
+		const exports = moduleExports(
+			cwd,
+			module,
+			parseTypeScriptFile(join(cwd, module), parser),
+			parser,
+		);
+		for (const exported of exports) {
+			const found =
+				member === undefined || exported.exportedName === member ? follow(exported) : undefined;
+			if (found !== undefined) return found;
+		}
+	};
 	const visit = (child: ts.Node): T | undefined => {
 		if (ts.isTypeNode(child)) return;
-		const found = match(child, file);
+		const found = match.node(child);
 		if (found !== undefined) return found;
+
+		if (ts.isPropertyAccessExpression(child) || ts.isElementAccessExpression(child)) {
+			const owner = unwrapExpression(child.expression);
+			const module =
+				ts.isIdentifier(owner) && namespaceModule(cwd, file, child.getSourceFile(), owner.text);
+			const member = ts.isPropertyAccessExpression(child)
+				? child.name.text
+				: literalText(child.argumentExpression);
+			if (module && member !== undefined) return followModule(module, member);
+		}
+
+		if (ts.isCallExpression(child) && child.expression.kind === ts.SyntaxKind.ImportKeyword) {
+			const specifier = child.arguments[0] && literalText(child.arguments[0]);
+			const module = specifier && resolveImportFile(cwd, file, specifier);
+			if (module) return followModule(module, undefined);
+			if (specifier && isPackageSpecifier(specifier)) return match.package(specifier);
+		}
+
 		if (!ts.isIdentifier(child)) return ts.forEachChild(child, visit);
 		if (namesOnly(child)) return;
 
-		const binding = localBinding(cwd, file, child.getSourceFile(), child.text, parser);
-		if (binding === "none" || seen.has(`${binding.file}\0${binding.name}`)) return;
-		seen.add(`${binding.file}\0${binding.name}`);
-		const target = binding.value ?? binding.from;
-		return target && findReference(cwd, binding.file, target, parser, match, seen);
+		const sourceFile = child.getSourceFile();
+		const binding = localBinding(cwd, file, sourceFile, child.text, parser);
+		if (binding !== "none") return follow(binding);
+		const module = namespaceModule(cwd, file, sourceFile, child.text);
+		const specifier = importedPackage(sourceFile, child.text);
+		return module
+			? followModule(module, undefined)
+			: specifier === undefined
+				? undefined
+				: match.package(specifier);
 	};
 
 	return visit(node);
+}
+
+function literalText(expression: ts.Expression): string | undefined {
+	const value = unwrapExpression(expression);
+	return ts.isStringLiteralLike(value) ? value.text : undefined;
 }
 
 /**

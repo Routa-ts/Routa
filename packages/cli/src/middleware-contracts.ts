@@ -142,13 +142,19 @@ export function parseMiddlewareFile(
 	)
 		settled.add("default");
 
-	for (const { name, kind } of exportedKinds(cwd, file, sourceFile, parser)) {
-		if (settled.has(name) || kind === "other") continue;
+	for (const { name, kind: typeKind } of exportedKinds(cwd, file, sourceFile, parser)) {
+		if (settled.has(name) || typeKind === "other") continue;
 		const exported = exports.find((item) => item.exportedName === name);
 		const source =
 			name === "default" && defaultExport
 				? { file, node: defaultExport.expression }
 				: { file: exported?.file ?? file, node: exported?.value ?? exported?.from };
+		// Where the type says nothing, the way the value is written still can.
+		const kind =
+			typeKind === "unknown" || typeKind === "unresolved"
+				? ((source.node && writtenKind(cwd, source.file, source.node, parser)) ?? typeKind)
+				: typeKind;
+		if (kind === "other") continue;
 		const builds = (constructor: MiddlewareConstructor | "requiresPrincipal") =>
 			source.node !== undefined
 			&& referencesMiddleware(cwd, source.file, source.node, parser, constructor);
@@ -177,13 +183,7 @@ export function parseMiddlewareFile(
 
 		// A type that says nothing counts as middleware only where the source builds some, or where
 		// Routa does not read the source.
-		if (
-			!certain
-			&& specifiers.length === 0
-			&& (!(constructor || builds("requiresPrincipal"))
-				|| !source.node
-				|| notMiddleware(cwd, source.file, source.node, parser))
-		)
+		if (!certain && specifiers.length === 0 && !constructor && !builds("requiresPrincipal"))
 			continue;
 
 		diagnostics.push(
@@ -472,25 +472,20 @@ function principalValue(
 	return value;
 }
 
-/**
- * Whether an export with no useful type is written as an array, a function, or an object without
- * `run`.
- */
-function notMiddleware(
+/** The kind of a value that is written as a function, an array, or an object without `run`. */
+function writtenKind(
 	cwd: string,
 	file: string,
 	value: ts.Node,
 	parser: ts.SourceFileParser,
-): boolean {
-	// A destructured export takes its value from an initializer that may hold middleware.
-	if (!ts.isExpression(value)) return !ts.isVariableDeclaration(value);
+): ExportKind | undefined {
+	if (!ts.isExpression(value)) return;
 	const shape = unwrapExpression(resolveConstant(cwd, file, value, parser)?.expression ?? value);
-	return (
-		(ts.isObjectLiteralExpression(shape) && memberValue(shape, "run") === undefined)
-		|| ts.isArrayLiteralExpression(shape)
-		|| ts.isArrowFunction(shape)
-		|| ts.isFunctionExpression(shape)
-	);
+	if (ts.isArrowFunction(shape) || ts.isFunctionExpression(shape)) return "other";
+	return ts.isArrayLiteralExpression(shape)
+		|| (ts.isObjectLiteralExpression(shape) && memberValue(shape, "run") === undefined)
+		? "holder"
+		: undefined;
 }
 
 /**

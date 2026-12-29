@@ -264,6 +264,8 @@ export default createRouta({
 			'import { makeGuard } from "@acme/guards";\nconst make = () => makeGuard();\nexport const guard: any = make();',
 			'import { makeGuard } from "@acme/guards";\nexport const guard: any = process.env.OFF ? undefined : makeGuard();',
 			'import { guards } from "@acme/guards";\nexport const { guard }: any = guards;',
+			'export const { guard }: any = await import("@acme/guards");',
+			'const { guards } = await import("../shared/barrel.js");\nexport const guard: any = guards.guard;',
 			'import { guards } from "../shared/barrel.js";\nexport const guard: any = guards.guard;',
 		]) {
 			const cwd = folderProject(source, {
@@ -285,6 +287,53 @@ export default createRouta({
 				},
 			]);
 		}
+	});
+
+	it("follows a relative namespace import to the member an any value uses", () => {
+		const local = 'import * as local from "../shared/guards.js";\n';
+		for (const value of ["local.make()", 'local["make"]()'])
+			expect(
+				check(folderProject(`${local}export const guard: any = ${value};`)).diagnostics,
+			).toEqual([expect.objectContaining({ code: "ROUTA_MIDDLEWARE_UNRESOLVED", file: folder })]);
+
+		expect(
+			check(
+				folderProject(`${local}export const limit: any = local.limit;`, {
+					"src/shared/guards.ts": `${shared}export const limit = 3;\n`,
+				}),
+			).diagnostics,
+		).toEqual([]);
+	});
+
+	it("leaves factories and registries typed any alone, except one that holds requireAuth()", () => {
+		const packaged = {
+			"node_modules/@acme/guards/package.json": JSON.stringify({
+				name: "@acme/guards",
+				type: "module",
+				exports: "./index.ts",
+			}),
+			"node_modules/@acme/guards/index.ts": `${core}export const makeGuard = () => ${closed};\n`,
+		};
+		const source = `import { makeGuard } from "@acme/guards";
+export const factory: any = () => makeGuard();
+export const registry: any = { guard: makeGuard() };
+export const list: any = [makeGuard()];
+`;
+		expect(check(folderProject(source, packaged)).diagnostics).toEqual([]);
+
+		expect(
+			check(
+				folderProject(
+					'import { requireAuth } from "@routa-ts/core";\nexport const guards: any = { signedIn: requireAuth() };\nexport const build: any = () => requireAuth();',
+					authenticated,
+				),
+			).diagnostics,
+		).toEqual([
+			expect.objectContaining({
+				code: "ROUTA_AUTH_REQUIREMENT_UNRESOLVED",
+				message: expect.stringContaining("exports guards"),
+			}),
+		]);
 	});
 
 	it("leaves any values alone when only Node.js, Zod or a type comes from outside", () => {
