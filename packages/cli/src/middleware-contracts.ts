@@ -1213,6 +1213,9 @@ type UnnamedSchema = { key: string; schema: ts.Expression; file: string };
 function unnamedSchema(middleware: string, { key, schema, file }: UnnamedSchema): Diagnostic {
 	const value = unwrapExpression(schema);
 	const named = ts.isIdentifier(value) || ts.isPropertyAccessExpression(value);
+	// `registry.report` is exported through `registry`.
+	let owner = value;
+	while (ts.isPropertyAccessExpression(owner)) owner = unwrapExpression(owner.expression);
 	return {
 		code: "ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED",
 		severity: named ? "error" : "warning",
@@ -1221,7 +1224,7 @@ function unnamedSchema(middleware: string, { key, schema, file }: UnnamedSchema)
 			? `Middleware ${middleware} provides ${key} with schema ${value.getText()}, whose output type generated types cannot name.`
 			: `Middleware ${middleware} provides ${key} with an output type generated types cannot name, so ctx.${key} is unknown, in full or in part.`,
 		suggestion: named
-			? `Export ${value.getText()} from ${file}.`
+			? `Export ${owner.getText()} from ${file}.`
 			: "Declare the schema as an exported const and name it in provides, or export the type it uses.",
 	};
 }

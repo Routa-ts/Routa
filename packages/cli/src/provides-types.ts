@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { unwrapExpression } from "./ast.js";
+import { isAsserted, unwrapExpression } from "./ast.js";
 import { resolveConstant } from "./declarations.js";
 import { exportedReference, generatedSpecifier } from "./services.js";
 import * as ts from "./typescript.js";
@@ -31,7 +31,8 @@ export function providedType(
 	const seen = new Set<ts.Node>();
 	const read = (expression: ts.Expression, from: string): string =>
 		zodType(expression, (part) => {
-			const reference = schemaReference(cwd, from, part, parser);
+			// A cast changes the schema's type, so the schema it names no longer says it.
+			const reference = isAsserted(part) ? undefined : schemaReference(cwd, from, part, parser);
 			if (reference) return `import("@routa-ts/core").SchemaOutput<${reference}>`;
 
 			const output = outputType(cwd, from, part, parser);
@@ -116,36 +117,60 @@ function outputType(
 	});
 }
 
+/** How deep TypeScript writes objects out before it writes `any` instead. */
+const maxWrittenDepth = 10;
+
+/** How many types a written type may repeat before Routa refers to the schemas it is made of. */
+const maxWrittenTypes = 5000;
+
 /**
  * The named types a type is written with, by name and symbol id. Returns `undefined` for a type
- * TypeScript cannot write out: an object without a name that refers to itself, whose text says
- * `any`, a `unique symbol`, or an object whose index type its own keys break.
+ * TypeScript cannot write out: an object without a name that refers to itself or is nested too
+ * deep, whose text says `any`, a `unique symbol`, or an object whose index type its own keys break.
+ * A type that would repeat its parts too often is not written out either.
  */
 function typeNames(checker: ts.Checker, root: ts.Type): Map<string, Set<number>> | undefined {
 	const names = new Map<string, Set<number>>();
-	const seen = new Set<number>();
+	/** How many types each type is written with, or `undefined` when it cannot be. */
+	const counts = new Map<number, number | undefined>();
+	/** The types being read, from the root to the current one. */
 	const path = new Set<number>();
+	let depth = 0;
 	const add = ({ name, id }: { name: string; id: number }) =>
 		names.set(name, (names.get(name) ?? new Set()).add(id));
-	const visit = (type: ts.Type | undefined): boolean => {
-		if (!type) return true;
-		if (type.flags & ts.TypeFlags.UniqueESSymbol) return false;
+	const total = (types: ReadonlyArray<ts.Type | undefined>): number | undefined => {
+		let sum = 1;
+		for (const type of types) {
+			const count = type ? visit(type) : 1;
+			if (count === undefined || sum + count > maxWrittenTypes) return;
+			sum += count;
+		}
+		return sum;
+	};
+	const visit = (type: ts.Type): number | undefined => {
 		if (path.has(type.id)) {
 			// TypeScript writes a type that refers to itself by its alias, or as `any` without one.
 			const alias = type.getAliasSymbol();
 			if (alias) add(alias);
-			return alias !== undefined;
+			return alias && 1;
 		}
-		if (seen.has(type.id)) return true;
-		seen.add(type.id);
+		if (!counts.has(type.id)) {
+			path.add(type.id);
+			counts.set(type.id, count(type));
+			path.delete(type.id);
+		}
+		return counts.get(type.id);
+	};
+	const count = (type: ts.Type): number | undefined => {
+		if (type.flags & ts.TypeFlags.UniqueESSymbol) return;
 
 		const alias = type === root ? undefined : type.getAliasSymbol();
 		if (alias) {
 			add(alias);
-			return type.getAliasTypeArguments().every(visit);
+			return total(type.getAliasTypeArguments());
 		}
 
-		if (type.isUnionType() || type.isIntersectionType()) return type.getTypes().every(visit);
+		if (type.isUnionType() || type.isIntersectionType()) return total(type.getTypes());
 
 		const symbol = type.getSymbol();
 		if (
@@ -153,38 +178,41 @@ function typeNames(checker: ts.Checker, root: ts.Type): Map<string, Set<number>>
 			&& symbol.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Interface | ts.SymbolFlags.Enum)
 		) {
 			add(symbol);
-			return !isReference(type) || checker.getTypeArguments(type).every(visit);
+			return isReference(type) ? total(checker.getTypeArguments(type)) : 1;
 		}
 
-		if (!type.isObjectType()) return true;
-		if (isReference(type)) return checker.getTypeArguments(type).every(visit);
+		if (!type.isObjectType()) return 1;
+		if (isReference(type)) return total(checker.getTypeArguments(type));
+		if (depth >= maxWrittenDepth) return;
 
-		path.add(type.id);
 		const properties = checker
 			.getPropertiesOfType(type)
 			.map((item) => checker.getTypeOfSymbol(item));
-		const written =
-			properties.every(visit)
-			&& checker.getIndexInfosOfType(type).every(
-				({ keyType, valueType }) =>
-					visit(valueType)
-					// `.catchall()` can infer an index type its own keys break, which has no valid text.
-					&& (!(keyType.flags & ts.TypeFlags.String)
-						|| properties.every((item) => !item || checker.isTypeAssignableTo(item, valueType))),
-			)
-			&& [ts.SignatureKind.Call, ts.SignatureKind.Construct]
+		const indexes = checker.getIndexInfosOfType(type);
+		// `.catchall()` can infer an index type its own keys break, which has no valid text.
+		const broken = indexes.some(
+			({ keyType, valueType }) =>
+				keyType.flags & ts.TypeFlags.String
+				&& properties.some((item) => item && !checker.isTypeAssignableTo(item, valueType)),
+		);
+		if (broken) return;
+
+		depth += 1;
+		const written = total([
+			...properties,
+			...indexes.map((item) => item.valueType),
+			...[ts.SignatureKind.Call, ts.SignatureKind.Construct]
 				.flatMap((kind) => checker.getSignaturesOfType(type, kind))
-				.every(
-					(signature) =>
-						signature.parameters.every((_, index) =>
-							visit(checker.getParameterType(signature, index)),
-						) && visit(checker.getReturnTypeOfSignature(signature)),
-				);
-		path.delete(type.id);
+				.flatMap((signature) => [
+					...signature.parameters.map((_, index) => checker.getParameterType(signature, index)),
+					checker.getReturnTypeOfSignature(signature),
+				]),
+		]);
+		depth -= 1;
 		return written;
 	};
 
-	return visit(root) ? names : undefined;
+	return visit(root) === undefined ? undefined : names;
 }
 
 function isReference(type: ts.Type): type is ts.TypeReference {

@@ -328,6 +328,28 @@ export const withReport = createMiddleware({ provides: { report: ${schema} }, ru
 	});
 
 	it.each([
+		["a named schema", 'Report as z.ZodType<Pick<User, "id">>', "{ id: string; }"],
+		[
+			"an inline schema",
+			"z.object({ id: z.string() }) as unknown as z.ZodType<User>",
+			'import("../src/user.js").User',
+		],
+		[
+			"a schema inside another",
+			"z.array(Report as z.ZodType<User>)",
+			'Array<import("../src/user.js").User>',
+		],
+	])("types %s by its cast", async (_form, schema, type) => {
+		const cwd = provide(
+			schema,
+			'import type { User } from "../../../user.js";\nimport { Report } from "../../../services.js";\nvoid Report;\nexport type Reader = User;',
+			{ "src/user.ts": "export interface User { id: string; name?: string }\n" },
+		);
+
+		expect(providedType(cwd)).toBe(type);
+	});
+
+	it.each([
 		["z.optional(z.string())", "string | undefined"],
 		["z.object({ id: z.optional(z.string()) })", '{\n\treadonly "id"?: string | undefined;\n}'],
 	])("types the function form %s", (schema, type) => {
@@ -371,6 +393,54 @@ export const withReport = createMiddleware({ provides: { report: Report }, run: 
 				"const id: string | undefined = read.kids[0]?.kids[0]?.id; void id;",
 			),
 		);
+	});
+
+	it("refers to shared schemas instead of writing out a type that repeats them", () => {
+		const nested = Array.from({ length: 24 }, (_, index) =>
+			index === 0
+				? "export const N0 = z.object({ id: z.string().min(1) });"
+				: `export const N${index} = z.object({ a: N${index - 1}, b: N${index - 1} });`,
+		).join("\n");
+		const started = performance.now();
+		const type = providedType(
+			provide(
+				"Report",
+				'import { N23 } from "../../../nested.js";\nconst Report = z.object({ left: N23, right: N23 });',
+				{
+					"src/nested.ts": `import { z } from "zod";\n${nested}\n`,
+				},
+			),
+		);
+
+		expect(type).toBe(
+			'{\n\treadonly "left": import("@routa-ts/core").SchemaOutput<typeof import("../src/nested.js")["N23"]>;\n\treadonly "right": import("@routa-ts/core").SchemaOutput<typeof import("../src/nested.js")["N23"]>;\n}',
+		);
+		expect(performance.now() - started).toBeLessThan(5000);
+	});
+
+	it("types private schemas nested deeper than TypeScript writes out", async () => {
+		const nested = Array.from({ length: 16 }, (_, index) =>
+			index === 0
+				? "const N0 = z.object({ id: z.string().min(1) });"
+				: `const N${index} = z.object({ a: N${index - 1} });`,
+		).join("\n");
+		const cwd = provide("N15", nested);
+
+		expect(providedType(cwd)).not.toContain("any");
+		expect(providedType(cwd)).toContain("id: string");
+		await check(cwd);
+	});
+
+	it("suggests exporting the object that holds a private schema", () => {
+		expect(
+			validateProject(
+				provide(
+					"registry.report",
+					"interface Hidden { id: string }\nconst registry = { report: z.custom<Hidden>() };",
+				),
+				{ write: false },
+			).diagnostics.map((item) => item.suggestion),
+		).toEqual([`Export registry from ${folder}.`]);
 	});
 
 	const privateType = "interface Hidden { id: string }\n";

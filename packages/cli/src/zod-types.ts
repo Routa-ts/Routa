@@ -1,5 +1,6 @@
 import {
 	callName,
+	isAsserted,
 	objectLiteral,
 	objectProperties,
 	propertyName,
@@ -37,6 +38,11 @@ export function zodType(
 	other: SchemaTypeReader = () => undefined,
 ): string {
 	const unwrapped = unwrapExpression(expression);
+	const asserted = isAsserted(expression) ? other(expression) : undefined;
+
+	if (asserted !== undefined) {
+		return asserted;
+	}
 
 	if (!ts.isCallExpression(unwrapped)) {
 		return other(unwrapped) ?? "unknown";
