@@ -408,6 +408,24 @@ export function namedImports(
 	);
 }
 
+/** The package a module imports `name` from in any form: named, default, or a whole namespace. */
+export function importedPackage(sourceFile: ts.SourceFile, name: string): string | undefined {
+	for (const statement of sourceFile.statements) {
+		if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+			continue;
+		const clause = statement.importClause;
+		const bindings = clause?.namedBindings;
+		const binds =
+			clause?.name?.text === name
+			|| (bindings !== undefined
+				&& (ts.isNamespaceImport(bindings)
+					? bindings.name.text === name
+					: bindings.elements.some((element) => element.name.text === name)));
+		if (binds && isPackageSpecifier(statement.moduleSpecifier.text))
+			return statement.moduleSpecifier.text;
+	}
+}
+
 /**
  * The module specifier a default import binds `name` from in `file`, such as `../errors.js` for
  * `import notFound from "../errors.js"`, or `undefined` when `name` is not a default import.
@@ -555,11 +573,13 @@ export function resolveConstant(
 	let name: string | undefined;
 	let expression = unwrapExpression(value);
 	const seen = new Set<string>();
-	while (ts.isIdentifier(expression) && !isUndefined(expression) && !coreExportName(expression)) {
+	while (ts.isIdentifier(expression) && !coreExportName(expression)) {
 		const key = `${file}#${expression.text}`;
 		if (seen.has(key)) return;
 		seen.add(key);
 		const binding = localBinding(cwd, file, expression.getSourceFile(), expression.text, parser);
+		// The global `undefined`, which a module's own binding of that name hides.
+		if (isUndefined(expression) && binding !== "none" && !binding.value && !binding.from) break;
 		// A barrel can end at a core export without an initializer. Keep the reference
 		// in its own module so the checker can resolve its original export name.
 		if (terminal === "preserve-reference" && binding !== "none" && !binding.value) break;

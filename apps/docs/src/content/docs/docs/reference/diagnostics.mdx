@@ -391,7 +391,7 @@ Suggestion: Write it as export const audit = createMiddleware({ ... }), with the
 
 Routa recognizes these exports by their type. A type such as `any` or `object` does not say what
 a value is, so Routa refuses the export when its source mentions a Routa middleware constructor or
-when it comes from a package:
+when a package exports it or returns it from a call:
 
 ```txt
 ROUTA_MIDDLEWARE_UNRESOLVED: src/routes/middleware.ts: Export audit may be middleware. Its type does not say, so Routa cannot tell whether it should run.

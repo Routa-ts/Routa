@@ -3,6 +3,7 @@ import { authorizationProblem } from "@routa-ts/contract-rules";
 import {
 	callName,
 	coreCall,
+	coreExportName,
 	isUndefined,
 	objectLiteral,
 	objectProperties,
@@ -21,6 +22,7 @@ import {
 	boundDeclaration,
 	localBinding,
 	type DeclarationReader,
+	importedPackage,
 	isPackageSpecifier,
 	moduleExports,
 	packageSource,
@@ -154,11 +156,17 @@ export function parseMiddlewareFile(
 		const constructor = middlewareConstructors.find(builds);
 		// A list or registry of requireAuth() guards leaves the routes below public.
 		if (kind === "holder" && !builds("requireAuth")) continue;
+		const certain = kind !== "unknown" && kind !== "unresolved";
+		// `tsc` reports a value from a package it cannot resolve, whatever the value is.
+		const origin =
+			source.node && kind !== "unresolved"
+				? packageOrigin(cwd, source.file, source.node, parser)
+				: undefined;
 		const specifiers =
 			exported?.package !== undefined
 				? [exported.package]
-				: source.node && ts.isIdentifier(source.node)
-					? [packageSource(cwd, source.file, source.node.text, parser) ?? []].flat()
+				: origin !== undefined
+					? [origin]
 					: exported || name === "default"
 						? []
 						: wildcardPackages(sourceFile);
@@ -166,7 +174,7 @@ export function parseMiddlewareFile(
 		// A type that says nothing counts as middleware only where the source builds some, or where
 		// Routa does not read the source.
 		if (
-			kind === "unknown"
+			!certain
 			&& specifiers.length === 0
 			&& (!(constructor || builds("requiresPrincipal"))
 				|| !source.node
@@ -177,7 +185,7 @@ export function parseMiddlewareFile(
 		diagnostics.push(
 			unreadExport(file, name, {
 				specifiers,
-				certain: kind !== "unknown",
+				certain,
 				mutable: exported?.mutable ?? false,
 				constructor: constructor ?? "createMiddleware",
 			}),
@@ -282,6 +290,30 @@ function reassignable(value: ts.Node): boolean {
 	);
 }
 
+/**
+ * The package or path alias a value comes from: one it is imported from, or one whose function,
+ * such as `makeGuard()` or `acme.makeGuard()`, returns it. Core's own functions do not count.
+ */
+function packageOrigin(
+	cwd: string,
+	file: string,
+	value: ts.Node,
+	parser: ts.SourceFileParser,
+): string | undefined {
+	if (!ts.isExpression(value)) return;
+	const found = resolveConstant(cwd, file, value, parser);
+	const from = found?.file ?? file;
+	let node = unwrapExpression(found?.expression ?? value);
+	while (ts.isCallExpression(node) || ts.isPropertyAccessExpression(node)) {
+		if (coreExportName(node)) return;
+		node = unwrapExpression(node.expression);
+	}
+	if (!ts.isIdentifier(node) || coreExportName(node)) return;
+	return (
+		importedPackage(node.getSourceFile(), node.text) ?? packageSource(cwd, from, node.text, parser)
+	);
+}
+
 /** The packages and path aliases a module's `export *` names, whose exports Routa cannot follow. */
 function wildcardPackages(sourceFile: ts.SourceFile): string[] {
 	return sourceFile.statements.flatMap((statement) =>
@@ -309,10 +341,10 @@ function exportedKinds(
 				const symbol =
 					exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
 				const { name } = exported;
-				if (checker.isUnknownSymbol(symbol)) return [{ name, kind: "unknown" as const }];
+				if (checker.isUnknownSymbol(symbol)) return [{ name, kind: "unresolved" as const }];
 				if (!(symbol.flags & ts.SymbolFlags.Value)) return [];
 				const type = checker.getTypeOfSymbol(symbol);
-				return [{ name, kind: type ? exportKind(checker, type) : ("unknown" as const) }];
+				return [{ name, kind: type ? exportKind(checker, type) : ("unresolved" as const) }];
 			});
 		}) ?? []
 	);
@@ -333,19 +365,26 @@ const middlewareFields = new Set([
  *
  * - `middleware`: a middleware contract
  * - `unknown`: nothing useful, such as `any`, `object`, or an object a contract could be assigned to
+ * - `unresolved`: TypeScript cannot resolve it, such as a value from a missing package
  * - `holder`: an object that is not a contract but could hold one, such as a list or a registry
  * - `other`: a function or a primitive
  */
-type ExportKind = "middleware" | "unknown" | "holder" | "other";
+type ExportKind = "middleware" | "unknown" | "unresolved" | "holder" | "other";
 
-const exportKinds: readonly ExportKind[] = ["middleware", "unknown", "holder", "other"];
+const exportKinds: readonly ExportKind[] = [
+	"middleware",
+	"unknown",
+	"unresolved",
+	"holder",
+	"other",
+];
 
 const contractMembers = new Set(["run", "requiresPrincipal", ...middlewareFields]);
 
 /** Reads {@link ExportKind} from a type. A union is the first kind any of its members is. */
 function exportKind(checker: ts.Checker, type: ts.Type): ExportKind {
-	if (type.flags & (ts.TypeFlags.AnyOrUnknown | ts.TypeFlags.NonPrimitive) || type.isErrorType())
-		return "unknown";
+	if (type.isErrorType()) return "unresolved";
+	if (type.flags & (ts.TypeFlags.AnyOrUnknown | ts.TypeFlags.NonPrimitive)) return "unknown";
 
 	if (type.isUnionType()) {
 		const members = (type.getTypes() ?? []).map((member) => exportKind(checker, member));
@@ -697,8 +736,7 @@ export function parseRouteFileMiddleware(
 
 /**
  * The value an object gives a member: the expression of a property or shorthand, `"unreadable"`
- * for a getter or method, or `undefined` when the object does not declare it or sets it to
- * `undefined`.
+ * for a getter or method, or `undefined` when the object does not declare it.
  */
 function memberValue(
 	object: ts.ObjectLiteralExpression,
@@ -708,7 +746,6 @@ function memberValue(
 	const declared = object.properties.some(
 		(property) => !ts.isSpreadAssignment(property) && propertyName(property.name) === name,
 	);
-	if (value && isUndefined(value)) return undefined;
 	return value ?? (declared ? "unreadable" : undefined);
 }
 
@@ -732,6 +769,8 @@ function constantStrings(
 	const items: string[] = [];
 	for (const element of list.expression.elements) {
 		if (ts.isSpreadElement(element)) {
+			const operand = resolveConstant(cwd, list.file, element.expression, parser);
+			if (!operand || isUndefined(operand.expression)) return;
 			const spread = constantStrings(cwd, list.file, element.expression, parser, lists);
 			if (!spread) return;
 			items.push(...spread);

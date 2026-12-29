@@ -253,6 +253,40 @@ export default createRouta({
 		}
 	});
 
+	it("refuses an any value a package builds, however the package is imported", () => {
+		for (const source of [
+			'import { makeGuard } from "@acme/guards";\nexport const guard: any = makeGuard();',
+			'import makeGuard from "@acme/guards";\nexport const guard: any = makeGuard();',
+			'import * as acme from "@acme/guards";\nexport const guard: any = acme.makeGuard();',
+			'import { makeGuard } from "@acme/guards";\nconst built: any = makeGuard();\nexport const guard: any = built;',
+		]) {
+			const cwd = folderProject(source, {
+				"node_modules/@acme/guards/package.json": JSON.stringify({
+					name: "@acme/guards",
+					type: "module",
+					exports: "./index.ts",
+				}),
+				"node_modules/@acme/guards/index.ts": `${core}export const makeGuard = () => ${closed};\nexport default makeGuard;\n`,
+			});
+
+			expect(check(cwd).diagnostics).toEqual([
+				{
+					code: "ROUTA_MIDDLEWARE_UNRESOLVED",
+					file: folder,
+					message:
+						'Export guard from "@acme/guards" may be middleware. Its type does not say, so Routa cannot tell whether it should run.',
+				},
+			]);
+		}
+	});
+
+	it("leaves a schema alone when its package is not installed, which tsc reports", () => {
+		const source =
+			'import { object } from "@acme/missing";\nexport const Schema = object({});\nexport const Alias = object;';
+
+		expect(check(folderProject(source))).toEqual({ diagnostics: [], chain: [] });
+	});
+
 	it("names every package an export * could take the middleware from", () => {
 		const cwd = folderProject('export * from "@acme/tools";\nexport * from "@acme/guards";');
 		for (const [name, source] of [
@@ -400,6 +434,21 @@ const openapi = { permissions, security };
 
 		expect(check(cwd).diagnostics).toEqual([]);
 		expect(documented(cwd).permissions).toEqual(["audit.read"]);
+	});
+
+	it("reads a const a module names undefined, and refuses to spread the real one", () => {
+		const shadowed = folderProject(
+			contract("openapi: { permissions: undefined }", 'const undefined = ["audit.read"];\n'),
+		);
+		expect(check(shadowed).diagnostics).toEqual([]);
+		expect(documented(shadowed).permissions).toEqual(["audit.read"]);
+
+		const spread = folderProject(
+			contract("openapi: { permissions: [...absent] }", "const absent: any = undefined;\n"),
+		);
+		expect(check(spread).diagnostics).toEqual([
+			expect.objectContaining({ message: "Cannot read permissions of middleware guard." }),
+		]);
 	});
 
 	it("reads a field set to undefined as omitted", () => {
