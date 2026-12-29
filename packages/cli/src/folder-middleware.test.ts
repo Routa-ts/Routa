@@ -209,3 +209,122 @@ export enum Mode { On }
 		expect(await status(cwd)).toBe(204);
 	});
 });
+
+describe("middleware contract fields", () => {
+	const contract = (fields: string, before = "") =>
+		`${core}${before}
+export const session = createMiddleware({ provides: { session: z.string() }, run: ({ next }) => next({ session: "s" }) });
+export const guard = createMiddleware({ ${fields}, run: ({ next }) => next() });
+`.replace("\n", '\nimport { z } from "zod";\n');
+	const documented = (cwd: string) => {
+		const operation = (generateOpenApi(cwd) as Record<string, any>).paths["/things"].get;
+		return { permissions: operation["x-routa-authz"], security: operation.security };
+	};
+
+	it.each([
+		["const lists", "openapi: { permissions, security }"],
+		["a const openapi object", "openapi"],
+		["const names in the list", "openapi: { permissions: [read], security: [scheme] }"],
+	])("documents permissions and security given as %s", (_form, fields) => {
+		const cwd = folderProject(
+			contract(
+				fields,
+				`const read = "audit.read";
+const scheme = { session: [] };
+const permissions = [read] as const;
+const security = [scheme];
+const openapi = { permissions, security };
+`,
+			),
+			{ "src/shared/unused.ts": "export {};\n" },
+		);
+
+		expect(check(cwd).diagnostics).toEqual([]);
+		expect(documented(cwd)).toEqual({
+			permissions: ["audit.read"],
+			security: [{ session: [] }],
+		});
+	});
+
+	it("documents permissions an imported const lists", () => {
+		const cwd = folderProject(
+			contract(
+				"openapi: { permissions: auditPermissions }",
+				'import { auditPermissions } from "../shared/permissions.js";\n',
+			),
+			{ "src/shared/permissions.ts": 'export const auditPermissions = ["audit.read"];\n' },
+		);
+
+		expect(check(cwd).diagnostics).toEqual([]);
+		expect(documented(cwd).permissions).toEqual(["audit.read"]);
+	});
+
+	it("checks the order of requirements a const lists", () => {
+		const { diagnostics } = check(
+			folderProject(contract("requires", 'const requires = ["tenant"] as const;\n')),
+		);
+
+		expect(diagnostics.map((item) => item.code)).toEqual(["ROUTA_MIDDLEWARE_ORDER"]);
+	});
+
+	it.each([
+		["permissions", "openapi: { permissions: list() }"],
+		["permissions", "openapi: { permissions: [...list()] }"],
+		["permissions", "openapi: { permissions: mutable }"],
+		["security", "openapi: { security: schemes() }"],
+		["security", "openapi: { security: [{ [list()[0]!]: [] }] }"],
+		["openapi", "openapi: document()"],
+		["openapi", "openapi: { ...document() }"],
+		["openapi", 'get openapi() { return { permissions: ["audit.read"] }; }'],
+		["requires", "requires: list() as never"],
+	])("refuses %s it cannot read in { %s }", (field, fields) => {
+		const { diagnostics } = check(
+			folderProject(
+				contract(
+					fields,
+					`const list = () => ["audit.read"];
+const schemes = () => [{ session: [] }];
+const document = () => ({ permissions: list() });
+let mutable = ["audit.read"];
+`,
+				),
+			),
+		);
+
+		expect(diagnostics).toEqual([
+			{
+				code: "ROUTA_MIDDLEWARE_UNRESOLVED",
+				file: folder,
+				message: `Cannot read ${field} of middleware guard.`,
+			},
+		]);
+	});
+});
+
+describe("middleware contract spreads", () => {
+	const spread = (value: string) =>
+		folderProject(
+			`${core}const base = ${value};\nexport const guard = createMiddleware({ ...base, rejects: {}, run: ({ next }) => next() });`,
+		);
+
+	it.each(["openapi", "requires", "provides", "input"])(
+		"refuses a spread that sets %s, which Routa does not read",
+		(field) => {
+			const { diagnostics } = check(
+				spread(`{ ${field}: ${field === "requires" ? "[]" : "{}"} } as const`),
+			);
+
+			expect(diagnostics).toEqual([
+				{
+					code: "ROUTA_MIDDLEWARE_UNRESOLVED",
+					file: folder,
+					message: `Cannot read ${field} of middleware guard.`,
+				},
+			]);
+		},
+	);
+
+	it("accepts a spread that sets no contract field Routa reads", () => {
+		expect(check(spread("{}"))).toEqual({ diagnostics: [], chain: ["guard"] });
+	});
+});

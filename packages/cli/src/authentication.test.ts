@@ -3275,7 +3275,10 @@ export const protect = policy({ action: "orders.list", check: () => true });`,
 				...files("requireAuth()"),
 				"src/routes/middleware.ts": `${start} const options = { requires: [] as const }; const audit = createMiddleware({ ...options, ${run} }); export const legacy = audit;`,
 			}),
-		).toEqual([expect.objectContaining({ code: "ROUTA_SCHEMA_UNSUPPORTED" })]);
+		).toEqual([
+			expect.objectContaining({ code: "ROUTA_MIDDLEWARE_UNRESOLVED" }),
+			expect.objectContaining({ code: "ROUTA_SCHEMA_UNSUPPORTED" }),
+		]);
 	});
 
 	it("runs folder middleware declared through a renamed constructor", () => {

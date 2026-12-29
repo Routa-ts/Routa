@@ -33,6 +33,7 @@ import { readRouteFile } from "./route-file.js";
 import {
 	resolvedCoreName,
 	callsCoreFactory,
+	mayHoldConfigMember,
 	middlewareRequirement,
 	requirementContract,
 } from "./services.js";
@@ -535,10 +536,14 @@ export function parseRouteFileMiddleware(
 	// that sets it. A getter, or a spread Routa cannot follow after a known list, could change
 	// the chain, so it is reported instead.
 	type MiddlewareList = { list: ts.Expression; from: string };
-	// "unknown": a spread Routa cannot read may set the list; "unreadable": it may replace a
-	// known list, so the effective chain cannot be read.
+	// "unknown": a member Routa cannot read, whose type declares no list, which matters only when
+	// it could replace a known one; "unreadable": the effective chain cannot be read.
 	type Effective = MiddlewareList | "unknown" | "unreadable" | undefined;
 	const summaries = new Map<ts.ObjectLiteralExpression, Effective>();
+	const hides = (kind: "value" | "key", node: ts.Expression, from: string): Effective =>
+		mayHoldConfigMember(cwd, parser, { kind, file: from, node }, "middleware")
+			? "unreadable"
+			: "unknown";
 	const effectiveList = (
 		object: ts.ObjectLiteralExpression,
 		from: string,
@@ -565,7 +570,7 @@ export function parseRouteFileMiddleware(
 					effective = after(effectiveList(inner, spread.file, path));
 					path.delete(inner);
 				} else if (!inner) {
-					effective = after("unknown");
+					effective = after(hides("value", property.expression, from));
 				}
 				continue;
 			}
@@ -573,8 +578,7 @@ export function parseRouteFileMiddleware(
 			if (named === undefined && ts.isComputedPropertyName(property.name)) {
 				const key = resolveConstant(cwd, from, property.name.expression, parser)?.expression;
 				if (!key || !ts.isStringLiteralLike(key)) {
-					// A key Routa cannot read may be middleware.
-					effective = after("unknown");
+					effective = after(hides("key", property.name.expression, from));
 					continue;
 				}
 				named = key.text;
@@ -602,7 +606,6 @@ export function parseRouteFileMiddleware(
 			unresolved.push("middleware");
 			return [];
 		}
-		// A spread Routa cannot read with no known list keeps its earlier meaning: no list.
 		return typeof effective === "object" ? [effective] : [];
 	};
 
@@ -646,24 +649,42 @@ export function parseRouteFileMiddleware(
 }
 
 /**
- * Extracts string literals from an object property's array value.
- *
- * @param source - The object literal to read from
- * @param property - The property name to inspect
- * @returns The string values found in the property's array, or an empty array when the property is missing or not an array of strings
+ * The value an object gives a member: the expression of a property or shorthand, `"unreadable"`
+ * for a getter or method, or `undefined` when the object does not declare it.
  */
-function stringArrayProperty(source: ts.ObjectLiteralExpression, property: string): string[] {
-	const item = objectProperty(source, property);
-	const list = item && unwrapExpression(item.initializer);
+function memberValue(
+	object: ts.ObjectLiteralExpression,
+	name: string,
+): ts.Expression | "unreadable" | undefined {
+	const value = propertyValue(object, name);
+	const declared = object.properties.some(
+		(property) => !ts.isSpreadAssignment(property) && propertyName(property.name) === name,
+	);
+	return value ?? (declared ? "unreadable" : undefined);
+}
 
-	if (!list || !ts.isArrayLiteralExpression(list)) {
-		return [];
+/** A list of strings written in place or through `const` bindings, or `undefined`. */
+function constantStrings(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+): string[] | undefined {
+	const list = resolveConstant(cwd, file, value, parser);
+	if (!list || !ts.isArrayLiteralExpression(list.expression)) return;
+	const items: string[] = [];
+	for (const element of list.expression.elements) {
+		if (ts.isSpreadElement(element)) {
+			const spread = constantStrings(cwd, list.file, element.expression, parser);
+			if (!spread) return;
+			items.push(...spread);
+			continue;
+		}
+		const item = resolveConstant(cwd, list.file, element, parser)?.expression;
+		if (!item || !ts.isStringLiteralLike(item)) return;
+		items.push(item.text);
 	}
-
-	return list.elements.flatMap((element) => {
-		const expression = unwrapExpression(element);
-		return ts.isStringLiteralLike(expression) ? [expression.text] : [];
-	});
+	return items;
 }
 
 /**
@@ -758,21 +779,38 @@ function middlewareMetadata(
 			`Cannot read every contract field of principal guard ${name}: it uses a computed key, an accessor or a spread.`,
 			"Write each field, such as action, requires and denial, as a plain property.",
 		);
-	const requiresValue = propertyValue(contract, "requires");
-	const requiresList = requiresValue && unwrapExpression(requiresValue);
-	if (
-		(principal || declaration.authorization)
-		&& requiresList
-		&& (!ts.isArrayLiteralExpression(requiresList)
-			|| requiresList.elements.some(
-				(element) => !ts.isStringLiteralLike(unwrapExpression(element)),
-			))
-	)
+	const unreadable = (field: string) =>
 		report(
 			"ROUTA_MIDDLEWARE_UNRESOLVED",
-			`The requires of principal guard ${name} must be an array of string literals.`,
-			'Write requires: ["order"] in place, optionally with as const.',
+			`Cannot read ${field} of middleware ${name}.`,
+			`Write ${field} in place with literal values, or name a const that does.`,
 		);
+	for (const [index, property] of contract.properties.entries()) {
+		// Every spread in a principal guard is already an error.
+		if (!ts.isSpreadAssignment(property) || principal || declaration.authorization) continue;
+		const later = contract.properties.slice(index + 1);
+		for (const field of ["requires", "provides", "input", "openapi"]) {
+			if (
+				!later.some((item) => !ts.isSpreadAssignment(item) && propertyName(item.name) === field)
+				&& mayHoldConfigMember(
+					cwd,
+					parser,
+					{ kind: "value", file: declarationFile, node: property.expression },
+					field,
+				)
+			)
+				unreadable(field);
+		}
+	}
+	const requiresValue = memberValue(contract, "requires");
+	const requires =
+		requiresValue === undefined
+			? []
+			: requiresValue === "unreadable"
+				? undefined
+				: constantStrings(cwd, declarationFile, requiresValue, parser);
+	if (!requires) unreadable("requires");
+	const openapi = middlewareOpenApi(cwd, declarationFile, contract, parser, unreadable);
 	const action = declaration.authorization && propertyValue(contract, "action");
 	const literal = action
 		? resolveConstant(cwd, declarationFile, action, parser)?.expression
@@ -798,7 +836,7 @@ function middlewareMetadata(
 		...((principal || declaration.authorization) && { requiresPrincipal: true, declarationFile }),
 		file,
 		name,
-		requires: stringArrayProperty(contract, "requires"),
+		requires: requires ?? [],
 		...(requirement.services && { requiresServices: requirement.services }),
 		provides: provides.keys,
 		providesTypes: Object.fromEntries(
@@ -808,12 +846,8 @@ function middlewareMetadata(
 			]),
 		),
 		rejects: middlewareRejects(cwd, rejects, parser),
-		security: middlewareSecurity(contract),
-		permissions: declaration.authorization
-			? label
-				? [label]
-				: []
-			: middlewarePermissions(contract),
+		security: openapi.security,
+		permissions: declaration.authorization ? (label ? [label] : []) : openapi.permissions,
 	};
 
 	middlewareContracts.set(metadata, {
@@ -939,45 +973,71 @@ function authorizationDenial(
 	return undefined;
 }
 
+/**
+ * Reads the security and permissions a contract documents, following `const` bindings. A part it
+ * cannot read is reported by name, because OpenAPI would otherwise describe the operation without
+ * it.
+ */
 function middlewareOpenApi(
+	cwd: string,
+	file: string,
 	contract: ts.ObjectLiteralExpression,
-): ts.ObjectLiteralExpression | undefined {
-	const property = objectProperty(contract, "openapi");
-	return property ? objectLiteral(property.initializer) : undefined;
+	parser: ts.SourceFileParser,
+	unreadable: (field: string) => void,
+): { security: Array<Record<string, string[]>>; permissions: string[] } {
+	const none = { security: [], permissions: [] };
+	const value = memberValue(contract, "openapi");
+	if (!value) return none;
+	const found = value === "unreadable" ? undefined : resolveConstant(cwd, file, value, parser);
+	const openapi = objectLiteral(found?.expression);
+	if (
+		!found
+		|| !openapi
+		|| openapi.properties.some(
+			(property) => ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name),
+		)
+	) {
+		unreadable("openapi");
+		return none;
+	}
+	const read = <T>(field: string, list: (value: ts.Expression) => T[] | undefined): T[] => {
+		const member = memberValue(openapi, field);
+		const items = member && member !== "unreadable" ? list(member) : member && undefined;
+		if (member && !items) unreadable(field);
+		return items ?? [];
+	};
+	return {
+		security: read("security", (list) => constantSecurity(cwd, found.file, list, parser)),
+		permissions: read("permissions", (list) => constantStrings(cwd, found.file, list, parser)),
+	};
 }
 
-function middlewarePermissions(contract: ts.ObjectLiteralExpression): string[] {
-	const openapi = middlewareOpenApi(contract);
-	return openapi ? stringArrayProperty(openapi, "permissions") : [];
-}
-
-function middlewareSecurity(contract: ts.ObjectLiteralExpression): Array<Record<string, string[]>> {
-	const openapi = middlewareOpenApi(contract);
-	const property = openapi && objectProperty(openapi, "security");
-	const expression = property && unwrapExpression(property.initializer);
-	if (!expression || !ts.isArrayLiteralExpression(expression)) return [];
-	return expression.elements.flatMap((element) => {
-		const object = objectLiteral(element);
-		if (!object) return [];
-		return [
-			Object.fromEntries(
-				objectProperties(object).flatMap((item) => {
-					const name = propertyName(item.name);
-					const value = unwrapExpression(item.initializer);
-					return name && ts.isArrayLiteralExpression(value)
-						? [
-								[
-									name,
-									value.elements.flatMap((entry) =>
-										ts.isStringLiteralLike(entry) ? [entry.text] : [],
-									),
-								],
-							]
-						: [];
-				}),
-			),
-		];
-	});
+/** OpenAPI security requirements written in place or through `const` bindings, or `undefined`. */
+function constantSecurity(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+): Array<Record<string, string[]>> | undefined {
+	const list = resolveConstant(cwd, file, value, parser);
+	if (!list || !ts.isArrayLiteralExpression(list.expression)) return;
+	const requirements: Array<Record<string, string[]>> = [];
+	for (const element of list.expression.elements) {
+		const found = resolveConstant(cwd, list.file, element, parser);
+		const requirement = objectLiteral(found?.expression);
+		if (!found || !requirement) return;
+		const schemes: Record<string, string[]> = {};
+		for (const property of requirement.properties) {
+			const name = ts.isSpreadAssignment(property) ? undefined : propertyName(property.name);
+			const member = name === undefined ? undefined : memberValue(requirement, name);
+			const scopes =
+				member && member !== "unreadable" && constantStrings(cwd, found.file, member, parser);
+			if (name === undefined || !scopes) return;
+			schemes[name] = scopes;
+		}
+		requirements.push(schemes);
+	}
+	return requirements;
 }
 
 function middlewareRejects(
