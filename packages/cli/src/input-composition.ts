@@ -31,7 +31,7 @@ export function combineBodies(
 	references: SchemaReferences,
 ): { schema: JsonSchema; problems: InputProblem[] } {
 	const schemas = declarations.map((item) => item.schema);
-	const conflict = schemas.length > 1 && unsatisfiable(schemas, references);
+	const conflict = schemas.length > 1 && unsatisfiable(schemas, references, "json");
 
 	return {
 		schema: combine(schemas, references),
@@ -71,13 +71,17 @@ export function combineParameters(
 		const schemas = parts.flatMap((part) => (part.schema ? [part.schema] : []));
 		const typed = withoutPlainText(schemas, references);
 
-		if (schemas.length === parts.length && typesOf(typed, references)?.size === 0) {
-			problems.push({ kind: "unsupported", name, owners });
+		if (
+			schemas.length < parts.length
+			|| (parts.length > 1 && unsatisfiable(typed, references, "text"))
+		) {
+			if (isRequired) problems.push({ kind: "conflict", name, owners });
 			continue;
 		}
 
-		if (schemas.length < parts.length || (parts.length > 1 && unsatisfiable(typed, references))) {
-			if (isRequired) problems.push({ kind: "conflict", name, owners });
+		// Some text satisfies every schema, but only as values of different JSON types.
+		if (parts.length > 1 && unsatisfiable(typed, references, "json")) {
+			problems.push({ kind: "unsupported", name, owners });
 			continue;
 		}
 
@@ -204,21 +208,32 @@ function propertyOf(schema: JsonSchema, name: string): JsonSchema | false | unde
 		: (schema.additionalProperties as JsonSchema | false | undefined);
 }
 
-/** The JSON types every schema accepts, or `undefined` when none names a type. */
-function typesOf(
-	schemas: readonly JsonSchema[],
-	references: SchemaReferences,
-): Set<string> | undefined {
+/**
+ * What a value is when schemas read it: a JSON value, or the text of a parameter, which a number
+ * or boolean schema converts.
+ */
+type Reading = "json" | "text";
+
+const textTypes = ["string", "number", "integer", "boolean"];
+
+/** The types every schema accepts, or `undefined` when none names a type. */
+function typesOf(schemas: readonly JsonSchema[], reading: Reading): Set<string> | undefined {
 	let shared: Set<string> | undefined;
 
 	for (const item of schemas) {
-		const { type } = references.resolve(item);
+		const { type } = item;
 		if (type === undefined) continue;
 		// Every integer is a number, so an integer schema meets a number schema at integers.
 		const own = new Set(
 			[type as string | string[]]
 				.flat()
-				.flatMap((name) => (name === "number" ? ["number", "integer"] : [name])),
+				.flatMap((name) =>
+					reading === "text" && textTypes.includes(name)
+						? textTypes
+						: name === "number"
+							? ["number", "integer"]
+							: [name],
+				),
 		);
 		shared = shared ? new Set([...shared].filter((name) => own.has(name))) : own;
 	}
@@ -237,6 +252,7 @@ const maxCombinations = 1000;
 function unsatisfiable(
 	schemas: readonly JsonSchema[],
 	references: SchemaReferences,
+	reading: Reading,
 	budget = { left: maxCombinations },
 ): boolean {
 	if (budget.left-- <= 0) return false;
@@ -250,37 +266,46 @@ function unsatisfiable(
 		const every = [...others, ...((allOf ?? []) as JsonSchema[])];
 		const [some = [{}], ...rest] = [anyOf, oneOf].filter(Array.isArray) as JsonSchema[][];
 		return some.every((option) =>
-			unsatisfiable([...every, option, ...rest.map((oneOf) => ({ oneOf }))], references, budget),
+			unsatisfiable(
+				[...every, option, ...rest.map((oneOf) => ({ oneOf }))],
+				references,
+				reading,
+				budget,
+			),
 		);
 	}
 
-	const types = typesOf(parts, references);
+	const types = typesOf(parts, reading);
 	if (types?.size === 0) return true;
 
 	const listed = parts.find((part) => "const" in part || Array.isArray(part.enum));
 
 	if (listed) {
 		const values = "const" in listed ? [listed.const] : (listed.enum as unknown[]);
-		return !values.some((value) => parts.every((part) => accepts(part, value)));
+		return !values.some((value) => parts.every((part) => accepts(part, value, reading)));
 	}
 
 	return [...new Set(parts.flatMap(requiredOf))].some((name) => {
 		const values = parts.flatMap((part) => propertyOf(part, name) ?? []);
 		return (
 			values.includes(false)
-			|| (values.length > 1 && unsatisfiable(values as JsonSchema[], references, budget))
+			|| (values.length > 1 && unsatisfiable(values as JsonSchema[], references, reading, budget))
 		);
 	});
 }
 
 /** Whether a literal value satisfies the type and literal keywords of a schema. */
-function accepts(schema: JsonSchema, value: unknown): boolean {
-	const types = typesOf([schema], { resolve: (own) => own, identity: JSON.stringify });
+function accepts(schema: JsonSchema, value: unknown, reading: Reading): boolean {
+	const literals = "const" in schema ? [schema.const] : (schema.enum as unknown[] | undefined);
 
-	return (
-		(types === undefined
-			|| types.has(value === null ? "null" : Number.isInteger(value) ? "integer" : typeof value))
-		&& (!("const" in schema) || schema.const === value)
-		&& (!Array.isArray(schema.enum) || schema.enum.includes(value))
-	);
+	if (reading === "text") {
+		// A coerced boolean reads any text, and a coerced number reads the text of one.
+		return literals
+			? literals.some((literal) => String(literal) === String(value))
+			: !["number", "integer"].includes(schema.type as string)
+					|| (String(value).trim() !== "" && !Number.isNaN(Number(value)));
+	}
+
+	const type = value === null ? "null" : Number.isInteger(value) ? "integer" : typeof value;
+	return (typesOf([schema], reading)?.has(type) ?? true) && (!literals || literals.includes(value));
 }

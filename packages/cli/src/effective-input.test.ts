@@ -344,6 +344,33 @@ export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(
 		]);
 	});
 
+	it("does not call text both sides can read a conflict", () => {
+		const cwd = inputProject(
+			'{ query: z.object({ page: z.union([z.literal("all"), z.coerce.number()]) }) }',
+			'{ query: z.object({ page: z.enum(["1", "2"]) }) }',
+		);
+
+		// ?page=1 satisfies both, but one OpenAPI parameter cannot say so.
+		expect(check(cwd).map((item) => item.code)).toEqual(["ROUTA_SCHEMA_UNSUPPORTED"]);
+	});
+
+	it("reports text no typed parameter reads as a conflict", () => {
+		const cwd = inputProject(
+			'{ query: z.object({ page: z.enum(["first", "last"]) }) }',
+			"{ query: z.object({ page: z.coerce.number() }) }",
+		);
+
+		expect(check(cwd).map((item) => item.code)).toEqual(["ROUTA_INPUT_CONFLICT"]);
+	});
+
+	it("reads an input set to undefined as no input", () => {
+		for (const cwd of [
+			inputProject("undefined", "undefined"),
+			inputProject("absent", "", { before: "const absent = undefined;" }),
+		])
+			expect(Object.keys(parameters(cwd))).toEqual(["path thingId!"]);
+	});
+
 	it("reports a middleware input Routa cannot read, at the middleware", () => {
 		for (const [input, before] of [
 			["build()", "const build = () => ({ query: z.object({ page: z.string() }) });"],

@@ -9,6 +9,7 @@ import {
 } from "@routa-ts/contract-rules";
 import {
 	coreExportName,
+	isUndefined,
 	objectLiteral,
 	propertyName,
 	propertyValue,
@@ -1193,7 +1194,13 @@ class SchemaProjector {
 		declared: SchemaSource,
 	): ProjectedOperation["input"] {
 		const value = propertyValue(contract, "input");
+
 		const found = value && resolveConstant(this.cwd, declared.file, value, this.parser);
+
+		if (found && isUndefined(found.expression)) {
+			return {};
+		}
+
 		const input = objectLiteral(found?.expression);
 		const source = found && found.file !== declared.file ? this.source(found.file) : declared;
 		const result: ProjectedOperation["input"] = {};
