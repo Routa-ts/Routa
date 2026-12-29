@@ -55,7 +55,11 @@ export function combineParameters(
 	const [first, ...rest] = declarations;
 
 	if (first && rest.length === 0) {
-		return { schema: first.schema, problems: [] };
+		const { required: _required, ...optional } = first.schema;
+		return {
+			schema: references.acceptsAnything(first.schema) ? optional : first.schema,
+			problems: [],
+		};
 	}
 
 	const properties: Record<string, JsonSchema> = {};
@@ -136,12 +140,18 @@ function combine(declared: readonly JsonSchema[], references: SchemaReferences):
 		return parts[0]!;
 	}
 
-	if (!parts.every(isOpenObject)) {
-		return { allOf: parts };
+	const loose = parts.map((part) => loosened(part, references));
+	// A component that holds such a value is written out, so the value can merge with the others.
+	const objects = parts.map((part, index) =>
+		loose[index] === part ? part : references.resolve(part),
+	);
+
+	if (!objects.every(isOpenObject)) {
+		return { allOf: loose };
 	}
 
-	const names = new Set(parts.flatMap((part) => Object.keys(propertiesOf(part))));
-	const required = [...new Set(parts.flatMap(requiredOf))];
+	const names = new Set(objects.flatMap((part) => Object.keys(propertiesOf(part))));
+	const required = [...new Set(objects.flatMap(requiredOf))];
 	return {
 		type: "object",
 		...(required.length > 0 ? { required } : {}),
@@ -149,7 +159,7 @@ function combine(declared: readonly JsonSchema[], references: SchemaReferences):
 			Array.from(names, (name) => [
 				name,
 				combine(
-					parts.flatMap((part) => {
+					objects.flatMap((part) => {
 						const property = propertyOf(part, name);
 						return property ? [property] : [];
 					}),
@@ -158,6 +168,62 @@ function combine(declared: readonly JsonSchema[], references: SchemaReferences):
 			]),
 		),
 	};
+}
+
+/** Keywords that hold one schema, a list of schemas, or schemas by name. */
+const nestedKeywords = ["properties", "items", "additionalProperties", "allOf", "anyOf", "oneOf"];
+
+/**
+ * A schema whose nested values that accept anything are `{}`, written out through the components
+ * that hold them, or the schema itself when it holds none.
+ */
+function loosened(
+	schema: JsonSchema,
+	references: SchemaReferences,
+	// Each component is read once. One still being read is `undefined`, so recursion ends.
+	components = new Map<string, JsonSchema | undefined>(),
+): JsonSchema {
+	if (references.acceptsAnything(schema)) return {};
+
+	const { $ref, ...siblings } = schema;
+
+	if (typeof $ref === "string") {
+		if (!components.has($ref)) {
+			components.set($ref, undefined);
+			const content = references.resolve({ $ref });
+			const loose = loosened(content, references, components);
+			components.set($ref, loose === content ? undefined : loose);
+		}
+
+		const loose = components.get($ref);
+		return loose ? { ...loose, ...siblings } : schema;
+	}
+
+	const nested = (value: unknown): unknown => {
+		if (typeof value !== "object" || value === null) return value;
+		const entries = Object.entries(value);
+		const loose = entries.map(([, item]) =>
+			typeof item === "object" && item !== null
+				? loosened(item as JsonSchema, references, components)
+				: (item as unknown),
+		);
+		if (loose.every((item, index) => item === entries[index]![1])) return value;
+		return Array.isArray(value)
+			? loose
+			: Object.fromEntries(entries.map(([name], index) => [name, loose[index]]));
+	};
+	const changes = nestedKeywords.flatMap((keyword) => {
+		const value = schema[keyword];
+		if (value === undefined) return [];
+		const loose =
+			keyword === "items" || keyword === "additionalProperties"
+				? typeof value === "object" && value !== null
+					? loosened(value as JsonSchema, references, components)
+					: value
+				: nested(value);
+		return loose === value ? [] : [[keyword, loose] as const];
+	});
+	return changes.length > 0 ? { ...schema, ...Object.fromEntries(changes) } : schema;
 }
 
 /** Keywords whose meaning depends on the keywords beside them. */

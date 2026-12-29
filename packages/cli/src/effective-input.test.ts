@@ -476,6 +476,71 @@ export const third = createMiddleware({ input: { query: z.object({ mode: z.enum(
 		expect(parameters(cwd)).toMatchObject({ "query mode!": { type: "string", enum: ["b"] } });
 	});
 
+	it("lets a caught field inside a named body accept any value", () => {
+		const audit =
+			'export const Audit = z.object({ mode: z.enum(["a"]).catch("a"), kept: z.string() });';
+		expect(
+			body(
+				inputProject("{ body: Audit }", '{ body: z.object({ mode: z.enum(["b"]) }) }', {
+					before: audit,
+				}),
+			),
+		).toEqual({
+			type: "object",
+			required: ["kept", "mode"],
+			properties: { mode: { type: "string", enum: ["b"] }, kept: { type: "string" } },
+		});
+
+		// A strict object cannot merge, so its caught fields keep their name and lose their limits.
+		expect(
+			body(
+				inputProject(
+					"{ body: Outer }",
+					'{ body: z.object({ audit: z.strictObject({ mode: z.enum(["b"]) }) }) }',
+					{
+						before:
+							'export const Audit = z.strictObject({ mode: z.enum(["a"]).catch("a") });\nexport const Outer = z.object({ audit: Audit.describe("Trail.") });',
+					},
+				),
+			),
+		).toEqual({
+			type: "object",
+			required: ["audit"],
+			properties: {
+				audit: {
+					allOf: [
+						{
+							type: "object",
+							properties: { mode: {} },
+							additionalProperties: false,
+							description: "Trail.",
+						},
+						{
+							type: "object",
+							required: ["mode"],
+							properties: { mode: { type: "string", enum: ["b"] } },
+							additionalProperties: false,
+						},
+					],
+				},
+			},
+		});
+	});
+
+	it("requires nothing from a location that catches invalid values", () => {
+		const caught = '{ query: z.object({ tenant: z.string() }).catch({ tenant: "public" }) }';
+
+		for (const cwd of [
+			inputProject(caught),
+			inputProject("", caught),
+			inputProject(caught, "{ query: z.object({}) }"),
+		])
+			expect(parameters(cwd)).toEqual({
+				"path thingId!": { type: "string" },
+				"query tenant": { type: "string" },
+			});
+	});
+
 	it("does not constrain a value by a schema that preprocesses it", () => {
 		const cwd = inputProject(
 			'{ query: z.object({ mode: z.preprocess((value) => String(value).slice(0, 1), z.enum(["a"])) }) }',
