@@ -45,12 +45,10 @@ export function zodType(
 	const call = callName(unwrapped);
 	const callee = unwrapExpression(unwrapped.expression);
 
-	if (call === "optional" && ts.isPropertyAccessExpression(callee)) {
-		return `${zodType(callee.expression, other)} | undefined`;
-	}
-
-	if (call === "exactOptional" && ts.isPropertyAccessExpression(callee)) {
-		return zodType(callee.expression, other);
+	if ((call === "optional" || call === "exactOptional") && ts.isPropertyAccessExpression(callee)) {
+		// `z.optional(schema)` or `schema.optional()`.
+		const type = zodType(unwrapped.arguments[0] ?? callee.expression, other);
+		return call === "optional" ? `${type} | undefined` : type;
 	}
 
 	if (call === "object") {

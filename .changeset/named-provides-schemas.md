@@ -5,7 +5,7 @@
 Type middleware `provides` keys whose schema is named. `provides: { report: Report }` now types `ctx.report` as `z.output<typeof Report>` in handlers, later middleware, and authorization policies, whether `Report` is imported, exported by the same file, or a private `const`. Before, the key was `unknown`.
 
 - Parts of an inline schema that Routa could not read, such as `z.string().min(1)`, `z.uuid()`, `z.date()`, or a nested named schema, get their output type instead of `unknown`. Other inline schemas keep the types they had.
-- `routa check` reports `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED` for a private schema whose output uses a type no other module can name, and warns about an inline one.
+- `routa check` reports `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED` for a private schema whose output it cannot write out, such as one that uses an unexported type, a type from a package, or itself. It warns about an inline one.
 
 Migration:
 

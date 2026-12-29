@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { project } from "../test/project.js";
 import { run } from "./index.js";
@@ -256,6 +258,119 @@ export const withReport = createMiddleware({ provides: { report: ${schema} }, ru
 
 		expect(providedType(cwd)).toBe(type);
 		await check(cwd);
+	});
+
+	const database = {
+		"node_modules/@acme/db/package.json": JSON.stringify({
+			name: "@acme/db",
+			type: "module",
+			types: "./index.d.ts",
+		}),
+		"node_modules/@acme/db/index.d.ts": "export interface Database { query(): void }\n",
+	};
+	const provide = (schema: string, before = "", files: Record<string, string> = {}) =>
+		reportProject(
+			`${before}
+export const withReport = createMiddleware({ provides: { report: ${schema} }, run: ({ next }) => next({ report: null as never }) });`,
+			"",
+			files,
+		);
+
+	it.each([
+		[
+			"a brand",
+			'z.object({ id: z.string().brand<"ReportId">() })',
+			'{ id: string & import("zod").$brand<"ReportId">; }',
+		],
+		[
+			"any JSON",
+			"z.json()",
+			'string | number | boolean | import("zod").JSONType[] | { [key: string]: import("zod").JSONType; } | null',
+		],
+	])("types a private schema of %s", async (_name, schema, type) => {
+		const cwd = provide("Report", `const Report = ${schema};`);
+
+		expect(providedType(cwd)).toBe(type);
+		await check(cwd);
+	});
+
+	it("types private schemas of a template literal and a recursive exported type", async () => {
+		const id = provide("Report", "const Report = z.custom<`id-${string}`>();");
+		expect(providedType(id)).toBe("`id-${string}`");
+
+		const tree = provide(
+			"Report",
+			'import type { Tree } from "../../../tree.js";\nconst Report = z.custom<Tree>();',
+			{ "src/tree.ts": "export type Tree = { v: string; kids: Tree[] };\n" },
+		);
+		expect(providedType(tree)).toBe('{ v: string; kids: import("../src/tree.js").Tree[]; }');
+		await check(tree);
+	});
+
+	it("types a private schema of a Node.js class", async () => {
+		const cwd = provide(
+			"Report",
+			'import { Readable } from "node:stream";\nconst Report = z.instanceof(Readable);',
+		);
+		const types = join(cwd, "node_modules/@types");
+		mkdirSync(types, { recursive: true });
+		symlinkSync(
+			join(import.meta.dirname, "../../../node_modules/@types/node"),
+			join(types, "node"),
+			"dir",
+		);
+		const tsconfig = JSON.parse(readFileSync(join(cwd, "tsconfig.json"), "utf8"));
+		tsconfig.compilerOptions.types = ["node"];
+		writeFileSync(join(cwd, "tsconfig.json"), JSON.stringify(tsconfig));
+
+		expect(providedType(cwd)).toBe('import("node:stream").Readable');
+		await check(cwd);
+	});
+
+	it.each([
+		["z.optional(z.string())", "string | undefined"],
+		["z.object({ id: z.optional(z.string()) })", '{\n\treadonly "id"?: string | undefined;\n}'],
+	])("types the function form %s", (schema, type) => {
+		expect(providedType(provide(schema))).toBe(type);
+	});
+
+	it.each([
+		[
+			"shares a global's name",
+			"interface Response { mine: string }\nconst Report = z.custom<Response>();",
+		],
+		[
+			"comes from a package",
+			'import type { Database } from "@acme/db";\nconst Report = z.custom<Database>();',
+		],
+		[
+			"refers to itself",
+			"const Report = z.object({ id: z.string(), get kids() { return z.array(Report); } });",
+		],
+		[
+			"has keys its index type does not allow",
+			"const Report = z.object({ id: z.string() }).catchall(z.number());",
+		],
+		[
+			"has a private symbol key",
+			"const key: unique symbol = Symbol();\nconst Report = z.custom<{ [key]: string }>();",
+		],
+	])("reports a private const whose type %s", (_name, before) => {
+		expect(
+			validateProject(provide("Report", before, database), { write: false }).diagnostics.map(
+				(item) => `${item.code} ${item.suggestion}`,
+			),
+		).toEqual([`ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED Export Report from ${folder}.`]);
+	});
+
+	it("types a recursive schema the file exports", async () => {
+		await check(
+			reportProject(
+				`export const Report = z.object({ id: z.string(), get kids() { return z.array(Report); } });
+export const withReport = createMiddleware({ provides: { report: Report }, run: ({ next }) => next({ report: { id: "a", kids: [] } }) });`,
+				"const id: string | undefined = read.kids[0]?.kids[0]?.id; void id;",
+			),
+		);
 	});
 
 	const privateType = "interface Hidden { id: string }\n";

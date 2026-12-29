@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { join, relative } from "node:path";
+import { isAbsolute, join, relative } from "node:path";
 import { unwrapExpression } from "./ast.js";
 import { resolveConstant } from "./declarations.js";
 import { exportedReference, generatedSpecifier } from "./services.js";
@@ -96,33 +96,130 @@ function outputType(
 		// `any` would turn off checks in handlers.
 		if (output.flags & ts.TypeFlags.Any) return "unknown";
 
-		const node = checker.typeToTypeNode(output, undefined, typeText);
-		if (!node || !namesGlobalTypes(checker, node)) return { unnamed: true };
+		const names = typeNames(checker, output);
+		if (!names) return { unnamed: true };
 
 		let unnamed = false;
 		const text = checker
 			.typeToString(output, undefined, typeText)
-			.replace(/import\("([^"]+)"\)/g, (_import, module: string) => {
-				const specifier = projectSpecifier(cwd, module);
+			.replace(/import\("([^"]+)"\)\.([\w$]+)/g, (_import, module: string, name: string) => {
+				const specifier = moduleSpecifier(cwd, module, name);
 				unnamed ||= specifier === undefined;
-				return `import(${JSON.stringify(specifier)})`;
+				return `import(${JSON.stringify(specifier)}).${name}`;
 			});
-		return unnamed ? { unnamed: true } : text;
+		// A name without an import must mean the same global type outside this module.
+		const isGlobal = (name: string) => {
+			const global = checker.resolveName(name, ts.SymbolFlags.Type);
+			return global && [...(names.get(name) ?? [])].every((id) => id === global.id);
+		};
+		return unnamed || !bareNames(text).every(isGlobal) ? { unnamed: true } : text;
 	});
 }
 
-/** Whether every type a type node names without an import is global, such as `Date`. */
-function namesGlobalTypes(checker: ts.Checker, node: ts.Node): boolean {
-	if (ts.isTypeQueryNode(node)) return false;
-	if (ts.isTypeReferenceNode(node)) {
-		const root = ts.isIdentifier(node.typeName) ? node.typeName : undefined;
-		if (!root || !checker.resolveName(root.text, ts.SymbolFlags.Type)) return false;
-	}
-	return ts.forEachChild(node, (child) => !namesGlobalTypes(checker, child) || undefined) !== true;
+/**
+ * The named types a type is written with, by name and symbol id. Returns `undefined` for a type
+ * TypeScript cannot write out: an object without a name that refers to itself, whose text says
+ * `any`, a `unique symbol`, or an object whose index type its own keys break.
+ */
+function typeNames(checker: ts.Checker, root: ts.Type): Map<string, Set<number>> | undefined {
+	const names = new Map<string, Set<number>>();
+	const seen = new Set<number>();
+	const path = new Set<number>();
+	const add = ({ name, id }: { name: string; id: number }) =>
+		names.set(name, (names.get(name) ?? new Set()).add(id));
+	const visit = (type: ts.Type | undefined): boolean => {
+		if (!type) return true;
+		if (type.flags & ts.TypeFlags.UniqueESSymbol) return false;
+		if (path.has(type.id)) {
+			// TypeScript writes a type that refers to itself by its alias, or as `any` without one.
+			const alias = type.getAliasSymbol();
+			if (alias) add(alias);
+			return alias !== undefined;
+		}
+		if (seen.has(type.id)) return true;
+		seen.add(type.id);
+
+		const alias = type === root ? undefined : type.getAliasSymbol();
+		if (alias) {
+			add(alias);
+			return type.getAliasTypeArguments().every(visit);
+		}
+
+		if (type.isUnionType() || type.isIntersectionType()) return type.getTypes().every(visit);
+
+		const symbol = type.getSymbol();
+		if (
+			symbol
+			&& symbol.flags & (ts.SymbolFlags.Class | ts.SymbolFlags.Interface | ts.SymbolFlags.Enum)
+		) {
+			add(symbol);
+			return !isReference(type) || checker.getTypeArguments(type).every(visit);
+		}
+
+		if (!type.isObjectType()) return true;
+		if (isReference(type)) return checker.getTypeArguments(type).every(visit);
+
+		path.add(type.id);
+		const properties = checker
+			.getPropertiesOfType(type)
+			.map((item) => checker.getTypeOfSymbol(item));
+		const written =
+			properties.every(visit)
+			&& checker.getIndexInfosOfType(type).every(
+				({ keyType, valueType }) =>
+					visit(valueType)
+					// `.catchall()` can infer an index type its own keys break, which has no valid text.
+					&& (!(keyType.flags & ts.TypeFlags.String)
+						|| properties.every((item) => !item || checker.isTypeAssignableTo(item, valueType))),
+			)
+			&& [ts.SignatureKind.Call, ts.SignatureKind.Construct]
+				.flatMap((kind) => checker.getSignaturesOfType(type, kind))
+				.every(
+					(signature) =>
+						signature.parameters.every((_, index) =>
+							visit(checker.getParameterType(signature, index)),
+						) && visit(checker.getReturnTypeOfSignature(signature)),
+				);
+		path.delete(type.id);
+		return written;
+	};
+
+	return visit(root) ? names : undefined;
 }
 
-/** How `.routa/` imports a project module TypeScript names by its path without an extension. */
-function projectSpecifier(cwd: string, module: string): string | undefined {
+function isReference(type: ts.Type): type is ts.TypeReference {
+	return type.isObjectType() && (type.objectFlags & ts.ObjectFlags.Reference) !== 0;
+}
+
+const typeKeywords = new Set(
+	"any asserts bigint boolean extends false infer is keyof never new null number object readonly string symbol this true typeof undefined unique unknown void".split(
+		" ",
+	),
+);
+
+/** The type names in type text that it neither imports nor uses as a key or parameter name. */
+function bareNames(text: string): string[] {
+	const names = text
+		.replace(/import\("[^"]*"\)(\.[\w$]+)+/g, " ")
+		.replace(/"(?:[^"\\]|\\.)*"/g, " ")
+		.replace(/`(?:[^`\\]|\\.)*`/g, (template) =>
+			Array.from(template.matchAll(/\$\{([^}]*)\}/g), ([, type]) => type).join(" "),
+		)
+		.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)(?!\??:|[\w$(])/g);
+	return Array.from(names, ([, name]) => name!).filter((name) => !typeKeywords.has(name));
+}
+
+/** The names Zod exports for types its schemas' outputs use, which live in its internal modules. */
+const zodTypes = new Set(["$brand", "JSONType"]);
+
+/**
+ * How `.routa/` imports a type TypeScript finds in `module`: a path without an extension for a
+ * file, or the name of an ambient module such as `node:stream`. Returns `undefined` for a type in a
+ * package, whose public import Routa does not know.
+ */
+function moduleSpecifier(cwd: string, module: string, name: string): string | undefined {
+	if (!isAbsolute(module)) return module.startsWith(".") ? undefined : module;
+	if (/\/node_modules\/zod\//.test(module) && zodTypes.has(name)) return "zod";
 	for (const root of [cwd, realpathSync(cwd)]) {
 		const file = relative(root, module);
 		if (!file.startsWith("..") && !file.includes("node_modules")) {

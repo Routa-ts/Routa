@@ -70,8 +70,8 @@ export const withReport = createMiddleware({
 | A `const` the file exports                                 | A reference to the schema's output                       |
 | A `const` private to the file                              | The schema's output, written out as TypeScript infers it |
 
-A private `const` whose output uses a type no other module can name, such as
-`z.custom<Hidden>()` with an unexported interface, fails `routa check` with
+A private `const` whose output Routa cannot write out, such as `z.custom<Hidden>()` with an
+unexported interface, a type from a package, or a schema that refers to itself, fails `routa check` with
 [`ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`](/docs/reference/diagnostics/#routa_middleware_provides_unresolved).
 Export the schema to fix it.
 
