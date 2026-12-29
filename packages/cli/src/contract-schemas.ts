@@ -749,7 +749,7 @@ class SchemaProjector {
 								code: "ROUTA_SCHEMA_UNSUPPORTED",
 								message: `${at}: ${by} declare different types, which one OpenAPI schema cannot describe`,
 								suggestion:
-									"Declare the value with the same type in each of them. Where its type does not matter, declare a parameter as z.string() and leave the field out of a body schema.",
+									"Declare the value with the same type in each of them. Where its type does not matter, declare a parameter as z.string() and leave the field out of a body schema that accepts other fields.",
 							},
 				);
 			}

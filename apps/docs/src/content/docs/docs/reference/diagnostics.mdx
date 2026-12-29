@@ -973,9 +973,12 @@ path alias, reports which outcome:
 ROUTA_SCHEMA_UNSUPPORTED: src/routes/todos/route.ts: Unsupported schema for OpenAPI (route outcome "notFound" is imported from "@acme/outcomes", a package or path alias. Routa follows only relative imports to this project's source): notFound
 ```
 
-A route and its middleware that declare one value with different types, such as `z.string()` and
-`z.coerce.number()` for a body field, report this code too. Both can read the text `"1"`, but one
-OpenAPI schema cannot describe that:
+Schemas of a route and its middleware that read one value as different types report this code when
+a request can still satisfy both. For a body field, that is `z.string()` beside
+`z.coerce.number()`: both accept the text `"1"`, but one OpenAPI schema cannot describe that. A
+plain `z.number()` beside `z.string()` shares no value, so it reports
+[`ROUTA_INPUT_CONFLICT`](#routa_input_conflict) instead. A parameter declared as plain `z.string()`
+combines with any type without a diagnostic.
 
 ```txt
 ROUTA_SCHEMA_UNSUPPORTED: src/routes/refunds/route.ts: POST /refunds input body: middleware withReason and the route declare different types, which one OpenAPI schema cannot describe
@@ -990,9 +993,10 @@ a check built by your own function, and URL options whose `normalize` value it c
 and write URL options as an object literal. For an outcome Routa cannot read, write it in
 place, or declare it as an `export const` object with `as const` in a project file and
 import it by name, such as `import { notFound } from "../../errors.js"`, through a relative
-path. A default import or a package import reports this code. For a value declared with different
+path. A default import or a package import reports this code. For a value read as different
 types, use the same type in each schema. Where the type does not matter, declare a parameter as
-`z.string()`, and leave a body field out of the schema that does not need it.
+`z.string()`, or leave a body field out of the schema that does not need it. Keep the field in a
+`z.strictObject()`, which refuses fields it does not declare.
 
 ### `ROUTA_SCHEMA_UNRESOLVED`
 
