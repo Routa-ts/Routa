@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	coreExportName,
+	isUndefined,
 	objectLiteral,
 	propertyName,
 	resolveImportFile,
@@ -554,7 +555,7 @@ export function resolveConstant(
 	let name: string | undefined;
 	let expression = unwrapExpression(value);
 	const seen = new Set<string>();
-	while (ts.isIdentifier(expression) && !coreExportName(expression)) {
+	while (ts.isIdentifier(expression) && !isUndefined(expression) && !coreExportName(expression)) {
 		const key = `${file}#${expression.text}`;
 		if (seen.has(key)) return;
 		seen.add(key);

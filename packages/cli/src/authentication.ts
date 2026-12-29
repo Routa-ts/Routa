@@ -1072,23 +1072,29 @@ export type MiddlewareConstructor =
 	| "requireAuth";
 
 /**
- * Whether a node names a core middleware constructor directly, or names project
+ * Whether a node names a core middleware constructor, or sets `requiresPrincipal: true`, directly, or names project
  * code that does, followed through `const` bindings, functions, imports, and re-exports at any
  * depth. Package code is not followed.
  *
  * @param file - The module the node is written in, relative to the project root
  * @param seen - The bindings already followed, as `file\0name`
  */
-export function referencesCore(
+export function referencesMiddleware(
 	cwd: string,
 	file: string,
 	node: ts.Node,
 	parser: ts.SourceFileParser,
-	constructor: MiddlewareConstructor,
+	constructor: MiddlewareConstructor | "requiresPrincipal",
 	seen = new Set<string>(),
 ): boolean {
 	const visit = (child: ts.Node): boolean => {
-		if (coreExportName(child) === constructor) {
+		if (
+			constructor === "requiresPrincipal"
+				? ts.isPropertyAssignment(child)
+					&& propertyName(child.name) === constructor
+					&& unwrapExpression(child.initializer).kind === ts.SyntaxKind.TrueKeyword
+				: coreExportName(child) === constructor
+		) {
 			return true;
 		}
 
@@ -1106,7 +1112,8 @@ export function referencesCore(
 			seen.add(`${binding.file}\0${binding.name}`);
 			const target = binding.value ?? binding.from;
 			return (
-				target !== undefined && referencesCore(cwd, binding.file, target, parser, constructor, seen)
+				target !== undefined
+				&& referencesMiddleware(cwd, binding.file, target, parser, constructor, seen)
 			);
 		}
 

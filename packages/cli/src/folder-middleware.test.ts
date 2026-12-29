@@ -150,8 +150,16 @@ describe("folder middleware exports", () => {
 		]) {
 			expect(
 				check(
-					folderProject(`import { requireAuth } from "@routa-ts/core";\n${tail}`, {
-						"src/routa.ts": `import { bearer, createRouta } from "@routa-ts/core";
+					folderProject(`import { requireAuth } from "@routa-ts/core";\n${tail}`, authenticated),
+				).diagnostics,
+			).toEqual([
+				expect.objectContaining({ code: "ROUTA_AUTH_REQUIREMENT_UNRESOLVED", file: folder }),
+			]);
+		}
+	});
+
+	const authenticated = {
+		"src/routa.ts": `import { bearer, createRouta } from "@routa-ts/core";
 import { z } from "zod";
 
 export default createRouta({
@@ -161,12 +169,40 @@ export default createRouta({
 	},
 });
 `,
-					}),
-				).diagnostics,
-			).toEqual([
-				expect.objectContaining({ code: "ROUTA_AUTH_REQUIREMENT_UNRESOLVED", file: folder }),
-			]);
-		}
+	};
+
+	it.each([
+		[
+			"a function returns as any",
+			'const make = (): any => ({ requiresPrincipal: true, run: () => ({ type: "ok" }) });\nexport const guard = make();',
+		],
+		[
+			"annotated any",
+			'export const guard: any = { requiresPrincipal: true, run: () => ({ type: "ok" }) };',
+		],
+	])("refuses a principal guard %s, which startup would refuse", (_form, source) => {
+		expect(check(folderProject(source, authenticated)).diagnostics).toEqual([
+			expect.objectContaining({ code: "ROUTA_MIDDLEWARE_UNRESOLVED", file: folder }),
+		]);
+	});
+
+	it("refuses a default export of a guard the file also exports by name, as startup does", () => {
+		const { diagnostics, chain } = check(
+			folderProject(
+				'import { createAuthorizationMiddleware, requireAuth } from "@routa-ts/core";\nexport const signedIn = requireAuth();\nexport const mayRead = createAuthorizationMiddleware({ check: () => true });\nexport default mayRead;',
+				authenticated,
+			),
+		);
+
+		expect(chain).toEqual(["signedIn", "mayRead"]);
+		expect(diagnostics).toEqual([
+			{
+				code: "ROUTA_AUTHORIZATION_UNRESOLVED",
+				file: folder,
+				message:
+					"The default export is middleware. Routa reads only named exports, so it would not run.",
+			},
+		]);
 	});
 
 	it("says that an any value may be middleware instead of claiming it is", () => {
@@ -315,6 +351,44 @@ const openapi = { permissions, security };
 		});
 	});
 
+	it("reads lists that spread other const lists", () => {
+		const cwd = folderProject(
+			contract(
+				"openapi: { permissions }",
+				'const read = ["audit.read"];\nconst permissions = [...read, "audit.write"];\n',
+			),
+		);
+
+		expect(check(cwd).diagnostics).toEqual([]);
+		expect(documented(cwd).permissions).toEqual(["audit.read", "audit.write"]);
+	});
+
+	it("reads repeated spreads once and refuses lists that spread each other", () => {
+		const doubled = Array.from({ length: 24 }, (_, index) =>
+			index === 0
+				? "const p0: string[] = [];"
+				: `const p${index} = [...p${index - 1}, ...p${index - 1}];`,
+		).join("\n");
+		const started = performance.now();
+		expect(
+			check(folderProject(contract("openapi: { permissions: p23 }", doubled))).diagnostics,
+		).toEqual([]);
+		expect(performance.now() - started).toBeLessThan(2000);
+
+		expect(
+			check(
+				folderProject(
+					contract(
+						"openapi: { permissions: left }",
+						"const left: string[] = [...right];\nconst right: string[] = [...left];\n",
+					),
+				),
+			).diagnostics,
+		).toEqual([
+			expect.objectContaining({ message: "Cannot read permissions of middleware guard." }),
+		]);
+	});
+
 	it("documents permissions an imported const lists", () => {
 		const cwd = folderProject(
 			contract(
@@ -335,6 +409,14 @@ const openapi = { permissions, security };
 
 		expect(check(cwd)).toEqual({ diagnostics: [], chain: ["session", "guard"] });
 		expect(check(folderProject(contract("openapi: undefined"))).diagnostics).toEqual([]);
+		for (const fields of [
+			"requires: absent",
+			"openapi: absent",
+			"openapi: { permissions: absent }",
+		])
+			expect(
+				check(folderProject(contract(fields, "const absent = undefined;\n"))).diagnostics,
+			).toEqual([]);
 	});
 
 	it("checks the order of requirements a const lists", () => {
@@ -401,6 +483,15 @@ describe("middleware contract spreads", () => {
 			]);
 		},
 	);
+
+	it("reads a field written after a spread that also sets it", () => {
+		const source = `${core}const base = { openapi: { permissions: ["base"] } };
+export const guard = createMiddleware({ ...base, openapi: { permissions: ["own"] }, rejects: {}, run: ({ next }) => next() });`;
+		const { diagnostics, routes } = validateProject(folderProject(source), { write: false });
+
+		expect(diagnostics).toEqual([]);
+		expect(routes[0]!.middleware[0]!.permissions).toEqual(["own"]);
+	});
 
 	it("accepts a spread that sets no contract field Routa reads", () => {
 		expect(check(spread("{}"))).toEqual({ diagnostics: [], chain: ["guard"] });

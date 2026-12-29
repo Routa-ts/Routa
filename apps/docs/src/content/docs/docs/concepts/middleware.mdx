@@ -154,13 +154,16 @@ middleware contracts from it; the export order is the execution order.
 export { withLocale, withSession } from "../middleware/context.js";
 ```
 
-Routa runs only the exports `routa check` reads. It reads middleware written as a
-`createMiddleware({ ... })` call with the contract in place, a `const` alias of it, and a
-re-export of either through relative imports. An alias beside the original, such as
-`export const legacy = withLocale`, does not run it a second time.
+Routa runs only the exports `routa check` reads. It reads middleware written with the contract in
+place, as a `createMiddleware({ ... })` call or a call of a [typed helper](#service-requirements),
+a `const` alias of it, and a re-export of either through relative imports.
+
+A `const` alias of ordinary middleware beside the original, such as
+`export const legacy = withLocale`, does not run it a second time. Every other name is its own
+entry in the chain: a second name in an export list, and an alias of a guard, both run again.
 
 `routa check` refuses any other export whose type is a middleware contract, so a folder never
-loses middleware silently. That covers a default export, the result of a function call, a
+loses middleware silently. That covers a default export, the result of any other function call, a
 destructured or `let` alias, and middleware from a package or path alias:
 
 ```text

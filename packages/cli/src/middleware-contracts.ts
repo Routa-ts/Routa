@@ -14,7 +14,7 @@ import {
 import {
 	type AuthenticationMetadata,
 	type MiddlewareConstructor,
-	referencesCore,
+	referencesMiddleware,
 	requireAuthMiddleware,
 } from "./authentication.js";
 import {
@@ -148,9 +148,9 @@ export function parseMiddlewareFile(
 			name === "default" && defaultExport
 				? { file, node: defaultExport.expression }
 				: { file: exported?.file ?? file, node: exported?.value ?? exported?.from };
-		const builds = (constructor: MiddlewareConstructor) =>
+		const builds = (constructor: MiddlewareConstructor | "requiresPrincipal") =>
 			source.node !== undefined
-			&& referencesCore(cwd, source.file, source.node, parser, constructor);
+			&& referencesMiddleware(cwd, source.file, source.node, parser, constructor);
 		const constructor = middlewareConstructors.find(builds);
 		// A list or registry of requireAuth() guards leaves the routes below public.
 		if (kind === "holder" && !builds("requireAuth")) continue;
@@ -168,7 +168,9 @@ export function parseMiddlewareFile(
 		if (
 			kind === "unknown"
 			&& specifiers.length === 0
-			&& (!constructor || !source.node || notMiddleware(cwd, source.file, source.node, parser))
+			&& (!(constructor || builds("requiresPrincipal"))
+				|| !source.node
+				|| notMiddleware(cwd, source.file, source.node, parser))
 		)
 			continue;
 
@@ -451,7 +453,10 @@ function principalValue(
 	return value;
 }
 
-/** Whether an export with no useful type is written as an object, an array or a function. */
+/**
+ * Whether an export with no useful type is written as an array, a function, or an object without
+ * `run`.
+ */
 function notMiddleware(
 	cwd: string,
 	file: string,
@@ -461,7 +466,7 @@ function notMiddleware(
 	if (!ts.isExpression(value)) return true;
 	const shape = unwrapExpression(resolveConstant(cwd, file, value, parser)?.expression ?? value);
 	return (
-		ts.isObjectLiteralExpression(shape)
+		(ts.isObjectLiteralExpression(shape) && memberValue(shape, "run") === undefined)
 		|| ts.isArrayLiteralExpression(shape)
 		|| ts.isArrowFunction(shape)
 		|| ts.isFunctionExpression(shape)
@@ -707,19 +712,27 @@ function memberValue(
 	return value ?? (declared ? "unreadable" : undefined);
 }
 
-/** A list of strings written in place or through `const` bindings, or `undefined`. */
+/**
+ * A list of strings written in place or through `const` bindings, empty for `undefined`. Returns
+ * `undefined` for anything else.
+ */
 function constantStrings(
 	cwd: string,
 	file: string,
 	value: ts.Expression,
 	parser: ts.SourceFileParser,
+	// Each list is read once. One still being read is `undefined`, so lists that spread each other end.
+	lists = new Map<ts.Node, string[] | undefined>(),
 ): string[] | undefined {
 	const list = resolveConstant(cwd, file, value, parser);
+	if (list && isUndefined(list.expression)) return [];
 	if (!list || !ts.isArrayLiteralExpression(list.expression)) return;
+	if (lists.has(list.expression)) return lists.get(list.expression);
+	lists.set(list.expression, undefined);
 	const items: string[] = [];
 	for (const element of list.expression.elements) {
 		if (ts.isSpreadElement(element)) {
-			const spread = constantStrings(cwd, list.file, element.expression, parser);
+			const spread = constantStrings(cwd, list.file, element.expression, parser, lists);
 			if (!spread) return;
 			items.push(...spread);
 			continue;
@@ -728,6 +741,7 @@ function constantStrings(
 		if (!item || !ts.isStringLiteralLike(item)) return;
 		items.push(item.text);
 	}
+	lists.set(list.expression, items);
 	return items;
 }
 
@@ -1033,6 +1047,7 @@ function middlewareOpenApi(
 	const value = memberValue(contract, "openapi");
 	if (!value) return none;
 	const found = value === "unreadable" ? undefined : resolveConstant(cwd, file, value, parser);
+	if (found && isUndefined(found.expression)) return none;
 	const openapi = objectLiteral(found?.expression);
 	if (
 		!found
@@ -1064,6 +1079,7 @@ function constantSecurity(
 	parser: ts.SourceFileParser,
 ): Array<Record<string, string[]>> | undefined {
 	const list = resolveConstant(cwd, file, value, parser);
+	if (list && isUndefined(list.expression)) return [];
 	if (!list || !ts.isArrayLiteralExpression(list.expression)) return;
 	const requirements: Array<Record<string, string[]>> = [];
 	for (const element of list.expression.elements) {
