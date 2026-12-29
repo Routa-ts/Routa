@@ -1,5 +1,6 @@
 import { createMiddleware } from "@routa-ts/core";
 import { z } from "zod";
+import { AuditScope } from "../schemas/audit.js";
 
 const permissions = ["audits.read"] as const;
 
@@ -10,9 +11,10 @@ export const audit = createMiddleware({
 		query: z.object({ page: z.string() }),
 	},
 	openapi: { permissions },
+	provides: { auditScope: AuditScope },
 	rejects: { closed: { status: 410, schema: z.object({ message: z.string() }) } },
 	run: ({ input, next }) =>
 		input.headers["x-audit"] === "closed"
 			? { type: "closed", data: { message: "Audits are closed." } }
-			: next(),
+			: next({ auditScope: { page: input.query.page, openedAt: new Date(0) } }),
 });

@@ -42,6 +42,7 @@ import {
 	requirementContract,
 } from "./services.js";
 import * as ts from "./typescript.js";
+import { providedType } from "./provides-types.js";
 import { typeForExpression, zodObjectShape, zodType } from "./zod-types.js";
 
 /** A folder `middleware.ts` file's middleware, in export order, and what Routa reports about it. */
@@ -541,6 +542,7 @@ type MiddlewareSource = {
 	providesUnresolved: boolean;
 	/** Why its requirement interface cannot be read, when it has one. */
 	requirementDiagnostics: Diagnostic[];
+	warnings: Diagnostic[];
 };
 
 /**
@@ -843,6 +845,8 @@ function middlewareMetadata(
 	const diagnostics: Diagnostic[] = [...requirement.diagnostics];
 	const report = (code: string, message: string, suggestion: string) =>
 		diagnostics.push({ code, message, suggestion, file: declarationFile, severity: "error" });
+	const unnamed = provides.unnamed.map((item) => unnamedSchema(name, item));
+	diagnostics.push(...unnamed.filter((item) => item.severity === "error"));
 	const hidden = mayHidePrincipal(cwd, declarationFile, contract, parser, (field) => {
 		if (!principal && !declaration.authorization)
 			report(
@@ -965,6 +969,7 @@ function middlewareMetadata(
 		usesDenial: !!declaration.authorization || denial !== undefined,
 		providesUnresolved: provides.unresolved,
 		requirementDiagnostics: diagnostics,
+		warnings: unnamed.filter((item) => item.severity === "warning"),
 	});
 	return metadata;
 }
@@ -1201,6 +1206,26 @@ function middlewareRejects(
 	);
 }
 
+/** A provided schema whose output type generated types cannot name, and where it is written. */
+type UnnamedSchema = { key: string; schema: ts.Expression; file: string };
+
+/** Reports a provided key that would be `unknown`: an error for a named schema, which can be exported. */
+function unnamedSchema(middleware: string, { key, schema, file }: UnnamedSchema): Diagnostic {
+	const value = unwrapExpression(schema);
+	const named = ts.isIdentifier(value) || ts.isPropertyAccessExpression(value);
+	return {
+		code: "ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED",
+		severity: named ? "error" : "warning",
+		file,
+		message: named
+			? `Middleware ${middleware} provides ${key} with schema ${value.getText()}, whose output type generated types cannot name.`
+			: `Middleware ${middleware} provides ${key} with an output type generated types cannot name, so ctx.${key} is unknown, in full or in part.`,
+		suggestion: named
+			? `Export ${value.getText()} from ${file}.`
+			: "Declare the schema as an exported const and name it in provides, or export the type it uses.",
+	};
+}
+
 /**
  * Extracts the context keys and value types provided by a middleware contract.
  *
@@ -1220,41 +1245,39 @@ function middlewareProvides(
 	keys: string[];
 	types: Record<string, string>;
 	unresolved: boolean;
+	unnamed: UnnamedSchema[];
 } {
 	const value = propertyValue(contract, "provides");
 
 	if (!value) {
-		return { keys: [], types: {}, unresolved: false };
+		return { keys: [], types: {}, unresolved: false, unnamed: [] };
 	}
 
 	const expression = unwrapExpression(value);
-	const provides = ts.isIdentifier(expression)
-		? boundDeclaration(cwd, file, expression.text, parser, objectLiteral)?.contract
-		: objectLiteral(expression);
-	const entries = provides?.properties.map((property) => {
-		const name =
-			ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)
-				? propertyName(property.name)
-				: undefined;
+	const bound = ts.isIdentifier(expression)
+		? boundDeclaration(cwd, file, expression.text, parser, objectLiteral)
+		: undefined;
+	const provides = bound?.contract ?? objectLiteral(expression);
+	const from = bound?.file ?? file;
+	const names = provides?.properties.map((property) =>
+		ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)
+			? propertyName(property.name)
+			: undefined,
+	);
 
-		return name === undefined
-			? undefined
-			: ([
-					name,
-					ts.isPropertyAssignment(property) ? zodType(property.initializer) : "unknown",
-				] as const);
-	});
-
-	if (!entries || entries.some((entry) => entry === undefined)) {
-		return { keys: [], types: {}, unresolved: true };
+	if (!provides || !names || names.includes(undefined)) {
+		return { keys: [], types: {}, unresolved: true, unnamed: [] };
 	}
 
-	const resolved = entries as ReadonlyArray<readonly [string, string]>;
-	return {
-		keys: resolved.map(([key]) => key),
-		types: Object.fromEntries(resolved),
-		unresolved: false,
-	};
+	const keys = names as string[];
+	const unnamed: UnnamedSchema[] = [];
+	const types = keys.map((key) => {
+		const schema = propertyValue(provides, key)!;
+		const provided = providedType(cwd, from, schema, parser);
+		if (provided.unnamed) unnamed.push({ key, schema, file: from });
+		return [key, provided.type] as const;
+	});
+	return { keys, types: Object.fromEntries(types), unresolved: false, unnamed };
 }
 
 /**

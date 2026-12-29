@@ -11,6 +11,7 @@ import { checks } from "./checks/index.js";
 import { type ContractSchemaProjection, projectContractSchemas } from "./contract-schemas.js";
 import { parseTypeScriptFile } from "./declarations.js";
 import { writeGeneratedState } from "./generate.js";
+import { middlewareContract } from "./middleware-contracts.js";
 import { applicationCorrelation } from "./request-identity.js";
 import { discoverRoutes } from "./route-discovery.js";
 import {
@@ -231,9 +232,25 @@ function readProject(cwd: string, parser: ts.SourceFileParser): ProjectModel {
 			...correlation.warnings,
 			...services.warnings,
 			...discovered.filter((item) => item.severity === "warning"),
+			...middlewareWarnings(routes),
 			...schemas.warnings,
 		],
 	};
+}
+
+/** The warnings about the middleware routes run, each once however many routes run it. */
+function middlewareWarnings(routes: readonly RouteMetadata[]): Diagnostic[] {
+	const warnings = new Map<string, Diagnostic>();
+
+	for (const route of routes) {
+		for (const item of [route.middleware, ...Object.values(route.methodMiddleware)].flat()) {
+			for (const warning of middlewareContract(item)?.warnings ?? []) {
+				warnings.set(`${warning.file}\0${warning.message}`, warning);
+			}
+		}
+	}
+
+	return [...warnings.values()];
 }
 
 /**

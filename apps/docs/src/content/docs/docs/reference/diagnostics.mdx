@@ -439,10 +439,22 @@ Routa also reports this code for:
 ### `ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`
 
 A middleware `provides` is something `routa check` cannot read, such as a function call, a
-spread, or a computed key.
+spread, or a computed key, or the type of a provided value cannot appear in generated types.
 
 **Fix:** declare `provides` as an object literal, or name a `const` object literal declared
 locally or imported. Routa would otherwise miss the context the middleware provides.
+
+Each value can be an inline schema, or name a schema that is imported, exported by the same file,
+or a `const` private to it. Generated types write out a private schema's output, so a private
+schema fails when its output uses a type that is private too:
+
+```txt
+ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED: src/routes/reports/middleware.ts: Middleware withReport provides report with schema Report, whose output type generated types cannot name.
+Suggestion: Export Report from src/routes/reports/middleware.ts.
+```
+
+**Fix:** export the schema. For an inline schema in the same situation, `routa check` prints this
+code as a warning and types that part of the context `unknown`.
 
 ### `ROUTA_CONTEXT_RESERVED`
 
