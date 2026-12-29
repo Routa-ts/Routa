@@ -13,7 +13,7 @@ Routa is an MIT-licensed project. By contributing, you agree that your contribut
 
 Routa development requires Node.js 24.11+ on the Node 24 line, or Node.js 26+.
 Install [Vite Plus](https://viteplus.dev/guide/) before running the commands below.
-The repository pins Vite Plus 1.3.0 and uses pnpm 11.9.0 as its underlying dependency
+The repository pins Vite Plus 1.12.0 and uses pnpm 11.9.0 as its underlying dependency
 resolver. Use `vp` as the development command interface.
 
 ```sh
