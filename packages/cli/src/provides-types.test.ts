@@ -118,6 +118,21 @@ export const withReport = createMiddleware({ provides: { report: Report }, ${nex
 			equalsValues,
 		],
 		[
+			"a const the file exports by default",
+			`const Report = ${report};
+export default Report;
+export const withReport = createMiddleware({ provides: { report: Report }, ${next} });`,
+			equalsValues,
+		],
+		[
+			"a private type the file exports a schema of by default",
+			`interface Hidden { id: string; owner?: string }
+const Report = z.custom<Hidden>();
+export default Report;
+export const withReport = createMiddleware({ provides: { report: Report }, ${next} });`,
+			"const same: Equal<Read, { id: string; owner?: string }> = true; void same; const id: string = read.id; void id;",
+		],
+		[
 			"a const private to the file",
 			`const Report = ${report};
 export const withReport = createMiddleware({ provides: { report: Report }, ${next} });`,
@@ -377,6 +392,38 @@ export const withReport = createMiddleware({ provides: { report: ${schema} }, ru
 			"has a private symbol key",
 			"const key: unique symbol = Symbol();\nconst Report = z.custom<{ [key]: string }>();",
 		],
+		[
+			"is declared with a private name",
+			"interface Hidden { id: string; owner?: string }\nconst Report: z.ZodType<Hidden> = z.object({ id: z.string() });",
+		],
+		[
+			"comes from a const declared with a private name",
+			"interface Hidden { id: string; owner?: string }\nconst Base: z.ZodType<Hidden> = z.object({ id: z.string() });\nconst Report = Base;",
+		],
+		[
+			"is cast to a private name",
+			"interface Hidden { id: string; owner?: string }\nconst Report = z.object({ id: z.string() }) as z.ZodType<Hidden>;",
+		],
+		[
+			"has a type parameter limited to a private name",
+			"interface Response { mine: string }\nconst Report = z.custom<<T extends Response>(value: T) => T>();",
+		],
+		[
+			"has a type parameter limited to an imported name",
+			'import type { Database } from "@acme/db";\nconst Report = z.custom<<T extends Database>(value: T) => T>();',
+		],
+		[
+			"has a type parameter that defaults to a private name",
+			"interface Response { mine: string }\nconst Report = z.custom<<T = Response>(value: T) => T>();",
+		],
+		[
+			"repeats private schemas too often",
+			`${Array.from({ length: 24 }, (_, index) =>
+				index === 0
+					? "const N0 = z.object({ id: z.string().min(1) });"
+					: `const N${index} = z.object({ a: N${index - 1}, b: N${index - 1} });`,
+			).join("\n")}\nconst Report = N23;`,
+		],
 	])("reports a private const whose type %s", (_name, before) => {
 		expect(
 			validateProject(provide("Report", before, database), { write: false }).diagnostics.map(
@@ -444,6 +491,38 @@ export const withReport = createMiddleware({ provides: { report: Report }, run: 
 
 		expect(type).not.toContain("unknown");
 		expect(left).toContain(right!.slice(0, right!.lastIndexOf(";")));
+	});
+
+	it("types a schema nested too deep the same whichever key repeats it first", () => {
+		const nested = Array.from({ length: 9 }, (_, index) =>
+			index === 0
+				? "const N0 = z.object({ id: z.string().min(1) });"
+				: `const N${index} = z.object({ a: N${index - 1} });`,
+		).join("\n");
+		const shallow = "shallow: N8";
+		const deep = "deep: z.object({ a: z.object({ b: z.object({ c: N8 }) }) })";
+		const lines = (keys: string[]) =>
+			providedType(
+				provide("Report", `${nested}\nconst Report = z.object({ ${keys.join(", ")} });`),
+			)!
+				.split("\n")
+				.sort();
+
+		expect(lines([shallow, deep]).join("\n")).not.toContain("any");
+		expect(lines([shallow, deep])).toEqual(lines([deep, shallow]));
+	});
+
+	it.each([
+		["<T>(value: T) => T", "<T>(value: T) => T"],
+		[
+			"<T extends Date, K = T>(run: (value: T) => Promise<K>) => Promise<K>",
+			"<T extends Date, K = T>(run: (value: T) => Promise<K>) => Promise<K>",
+		],
+	])("types a private schema of the generic function %s", async (written, type) => {
+		const cwd = provide("Report", `const Report = z.custom<${written}>();`);
+
+		expect(providedType(cwd)).toBe(type);
+		await check(cwd);
 	});
 
 	it("types an optional function as one that may be missing", async () => {

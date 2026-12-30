@@ -4,6 +4,7 @@ import {
 	callName,
 	coreCall,
 	coreExportName,
+	isAsserted,
 	objectLiteral,
 	propertyName,
 	resolveImportFile,
@@ -953,7 +954,7 @@ export function contractTypeReference(
 
 /** How `.routa/` imports a project source file. */
 export function generatedSpecifier(file: string): string {
-	return "../" + file.split(sep).join("/").replace(/\.ts$/, ".js");
+	return `../${file.split(sep).join("/").replace(/\.ts$/, ".js")}`;
 }
 
 /**
@@ -1000,7 +1001,17 @@ export function exportedReference(
 	const own = moduleExports(cwd, file, source, parser).find(
 		(item) => item.file === file && item.name === name,
 	);
-	return own && member(generatedSpecifier(file), own.exportedName);
+	const exported = own?.exportedName ?? (exportsByDefault(source, name) ? "default" : undefined);
+	return exported && member(generatedSpecifier(file), exported);
+}
+
+/** Whether a module has `export default name`. */
+function exportsByDefault(source: ts.SourceFile, name: string): boolean {
+	return source.statements.some((statement) => {
+		if (!ts.isExportAssignment(statement) || statement.isExportEquals) return false;
+		const value = unwrapExpression(statement.expression);
+		return ts.isIdentifier(value) && value.text === name && !isAsserted(statement.expression);
+	});
 }
 
 /** One middleware that requires services, where it runs in a route's chains. */

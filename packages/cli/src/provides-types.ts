@@ -1,7 +1,7 @@
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { isAsserted, unwrapExpression } from "./ast.js";
-import { resolveConstant } from "./declarations.js";
+import { localBinding } from "./declarations.js";
 import { exportedReference, generatedSpecifier } from "./services.js";
 import * as ts from "./typescript.js";
 import { zodType } from "./zod-types.js";
@@ -44,12 +44,13 @@ export function providedType(
 			if (typeof output === "string") return output;
 
 			// A private const can still hold parts another module can name.
-			const constant = ts.isIdentifier(part) && resolveConstant(cwd, from, part, parser);
-			if (constant && !constants.has(constant.expression)) {
-				constants.set(constant.expression, undefined);
-				constants.set(constant.expression, read(constant.expression, constant.file));
+			const constant = privateConstant(cwd, from, part, parser);
+			if (constant && !constants.has(constant.value)) {
+				constants.set(constant.value, undefined);
+				const written = read(constant.value, constant.file);
+				constants.set(constant.value, written.length > maxWrittenText ? undefined : written);
 			}
-			const text = constant ? constants.get(constant.expression) : undefined;
+			const text = constant && constants.get(constant.value);
 			if (text !== undefined) return text;
 
 			unnamed ||= output !== undefined;
@@ -58,6 +59,27 @@ export function providedType(
 
 	const type = read(schema, file);
 	return { type, unnamed, inline };
+}
+
+/**
+ * The `const` in the same module a name refers to, with its initializer. Returns `undefined` for a
+ * `const` with a type annotation, because its initializer does not say its type.
+ */
+function privateConstant(
+	cwd: string,
+	file: string,
+	name: ts.Expression,
+	parser: ts.SourceFileParser,
+): { file: string; value: ts.Expression } | undefined {
+	if (!ts.isIdentifier(name)) return;
+	const binding = localBinding(cwd, file, name.getSourceFile(), name.text, parser);
+	if (binding === "none" || !binding.value || !ts.isExpression(binding.value)) return;
+	const declaration = binding.value.parent;
+	return ts.isVariableDeclaration(declaration)
+		&& !declaration.type
+		&& declaration.parent.flags & ts.NodeFlags.Const
+		? { file: binding.file, value: binding.value }
+		: undefined;
 }
 
 /** The `typeof` query for a schema another module can name, such as `Report` or `schemas.Report`. */
@@ -104,8 +126,8 @@ function outputType(
 		// `any` would turn off checks in handlers.
 		if (output.flags & ts.TypeFlags.Any) return "unknown";
 
-		const names = typeNames(checker, output);
-		if (!names) return { unnamed: true };
+		const written = typeNames(checker, output);
+		if (!written) return { unnamed: true };
 
 		let unnamed = false;
 		const text = checker
@@ -115,12 +137,15 @@ function outputType(
 				unnamed ||= specifier === undefined;
 				return `import(${JSON.stringify(specifier)}).${name}`;
 			});
-		// A name without an import must mean the same global type outside this module.
-		const isGlobal = (name: string) => {
+		// A name without an import must be a type parameter the text declares, or mean the same global
+		// type outside this module.
+		const meansTheSame = (name: string) => {
+			const ids = written.names.get(name);
+			if (!ids) return written.parameters.has(name);
 			const global = checker.resolveName(name, ts.SymbolFlags.Type);
-			return global && [...(names.get(name) ?? [])].every((id) => id === global.id);
+			return global !== undefined && [...ids].every((id) => id === global.id);
 		};
-		return unnamed || !bareNames(text).every(isGlobal) ? { unnamed: true } : text;
+		return unnamed || !bareNames(text).every(meansTheSame) ? { unnamed: true } : text;
 	});
 }
 
@@ -130,19 +155,32 @@ const maxWrittenDepth = 10;
 /** How many types a written type may repeat before Routa refers to the schemas it is made of. */
 const maxWrittenTypes = 5000;
 
+/** How long the text of a private `const` may be before Routa asks to export its schema. */
+const maxWrittenText = 100_000;
+
+/** The names a type is written with. */
+type WrittenNames = {
+	/** The symbol ids of the types each name means. */
+	names: Map<string, Set<number>>;
+	/** The type parameters its generic functions declare. */
+	parameters: Set<string>;
+};
+
 /**
- * The named types a type is written with, by name and symbol id. Returns `undefined` for a type
- * TypeScript cannot write out: an object without a name that refers to itself or is nested too
- * deep, whose text says `any`, a `unique symbol`, or an object whose index type its own keys break.
- * A type that would repeat its parts too often is not written out either.
+ * The names a type is written with. Returns `undefined` for a type TypeScript cannot write out: an
+ * object without a name that refers to itself or is nested too deep, whose text says `any`, a
+ * `unique symbol`, or an object whose index type its own keys break. A type that would repeat its parts too often is not written out either.
  */
-function typeNames(checker: ts.Checker, root: ts.Type): Map<string, Set<number>> | undefined {
+function typeNames(checker: ts.Checker, root: ts.Type): WrittenNames | undefined {
 	const names = new Map<string, Set<number>>();
-	/** How many types each type is written with, or `undefined` when it cannot be. */
-	const counts = new Map<number, number | undefined>();
+	const parameters = new Set<string>();
+	/** How many types each type is written with, and how many objects deep it goes. */
+	const sizes = new Map<number, { count: number; height: number }>();
 	/** The types being read, from the root to the current one. */
 	const path = new Set<number>();
 	let depth = 0;
+	/** The deepest object read so far in the type being read. */
+	let deepest = 0;
 	const add = ({ name, id }: { name: string; id: number }) =>
 		names.set(name, (names.get(name) ?? new Set()).add(id));
 	const total = (types: ReadonlyArray<ts.Type | undefined>): number | undefined => {
@@ -161,12 +199,21 @@ function typeNames(checker: ts.Checker, root: ts.Type): Map<string, Set<number>>
 			if (alias) add(alias);
 			return alias && 1;
 		}
-		if (!counts.has(type.id)) {
-			path.add(type.id);
-			counts.set(type.id, count(type));
-			path.delete(type.id);
+		const known = sizes.get(type.id);
+		if (known) {
+			// It can fit where it was first read and still be too deep here.
+			if (depth + known.height > maxWrittenDepth) return;
+			deepest = Math.max(deepest, depth + known.height);
+			return known.count;
 		}
-		return counts.get(type.id);
+		const before = deepest;
+		deepest = depth;
+		path.add(type.id);
+		const written = count(type);
+		path.delete(type.id);
+		if (written !== undefined) sizes.set(type.id, { count: written, height: deepest - depth });
+		deepest = Math.max(before, deepest);
+		return written;
 	};
 	const count = (type: ts.Type): number | undefined => {
 		if (type.flags & ts.TypeFlags.UniqueESSymbol) return;
@@ -204,22 +251,31 @@ function typeNames(checker: ts.Checker, root: ts.Type): Map<string, Set<number>>
 		);
 		if (broken) return;
 
+		const signatures = [ts.SignatureKind.Call, ts.SignatureKind.Construct].flatMap((kind) =>
+			checker.getSignaturesOfType(type, kind),
+		);
+		const generics = signatures.flatMap((signature) => signature.getTypeParameters());
+		for (const generic of generics) {
+			const symbol = generic.getSymbol();
+			if (symbol) parameters.add(symbol.name);
+		}
+
 		depth += 1;
+		deepest = Math.max(deepest, depth);
 		const written = total([
 			...properties,
 			...indexes.map((item) => item.valueType),
-			...[ts.SignatureKind.Call, ts.SignatureKind.Construct]
-				.flatMap((kind) => checker.getSignaturesOfType(type, kind))
-				.flatMap((signature) => [
-					...signature.parameters.map((_, index) => checker.getParameterType(signature, index)),
-					checker.getReturnTypeOfSignature(signature),
-				]),
+			...generics.map((generic) => checker.getConstraintOfTypeParameter(generic)),
+			...signatures.flatMap((signature) => [
+				...signature.parameters.map((_, index) => checker.getParameterType(signature, index)),
+				checker.getReturnTypeOfSignature(signature),
+			]),
 		]);
 		depth -= 1;
 		return written;
 	};
 
-	return visit(root) === undefined ? undefined : names;
+	return visit(root) === undefined ? undefined : { names, parameters };
 }
 
 function isReference(type: ts.Type): type is ts.TypeReference {

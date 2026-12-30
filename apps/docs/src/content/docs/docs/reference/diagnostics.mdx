@@ -446,8 +446,8 @@ locally or imported. Routa would otherwise miss the context the middleware provi
 
 Each value can be an inline schema, or name a schema that is imported, exported by the same file,
 or a `const` private to it. Generated types write out a private schema's output, so a private
-schema fails when its output uses a type that is private too or comes from a package, or refers to
-itself:
+schema fails when its output uses a type that is private too or comes from a package, refers to
+itself, or is too large to write out:
 
 ```txt
 ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED: src/routes/reports/middleware.ts: Middleware withReport provides report with schema Report, whose output type generated types cannot name.

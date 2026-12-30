@@ -81,7 +81,8 @@ requires the key sees a union of their types, because it may run after either. H
 their own chain provides.
 
 A private `const` whose output Routa cannot write out, such as `z.custom<Hidden>()` with an
-unexported interface, a type from a package, or a schema that refers to itself, fails `routa check` with
+unexported interface, a type from a package, or a schema that refers to itself or is too large,
+fails `routa check` with
 [`ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`](/docs/reference/diagnostics/#routa_middleware_provides_unresolved).
 Export the schema to fix it.
 
