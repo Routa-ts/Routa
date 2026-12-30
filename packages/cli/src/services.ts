@@ -998,8 +998,9 @@ export function exportedReference(
 		if (element) return member(specifier, element.propertyName?.text ?? name);
 	}
 
+	// Without a declaration, it is a re-export of another module's value that only shares the name.
 	const own = moduleExports(cwd, file, source, parser).find(
-		(item) => item.file === file && item.name === name,
+		(item) => item.file === file && item.name === name && (item.value ?? item.from),
 	);
 	const exported = own?.exportedName ?? (exportsByDefault(source, name) ? "default" : undefined);
 	return exported && member(generatedSpecifier(file), exported);

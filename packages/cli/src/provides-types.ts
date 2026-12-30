@@ -140,14 +140,11 @@ function outputType(
 		// A name without an import must be a type parameter the text declares, or mean the same global
 		// type outside this module.
 		const meansTheSame = (name: string) => {
+			// The checker does not say what a type parameter defaults to, which can be a type of this
+			// module with the name of a global type or of another function's type parameter.
+			if (checker.resolveName(name, ts.SymbolFlags.Type, schema, true)) return false;
 			const ids = written.names.get(name);
-			if (!ids) {
-				// One function's parameter can share its name with a private type another one uses.
-				return (
-					written.parameters.has(name)
-					&& !checker.resolveName(name, ts.SymbolFlags.Type, schema, true)
-				);
-			}
+			if (!ids) return written.parameters.has(name);
 			const global = checker.resolveName(name, ts.SymbolFlags.Type);
 			return global !== undefined && [...ids].every((id) => id === global.id);
 		};

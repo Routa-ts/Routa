@@ -421,6 +421,10 @@ export const withReport = createMiddleware({ provides: { report: ${schema} }, ru
 			"interface Hidden { id: string }\nconst Report = z.custom<{ first: <Hidden>(value: Hidden) => Hidden; second: <T = Hidden>(value: T) => T }>();",
 		],
 		[
+			"has a private default that shares the name of a global it also uses",
+			"interface Date { mine: string }\nconst Report = z.custom<{ first: globalThis.Date; second: <T = Date>(value: T) => T }>();",
+		],
+		[
 			"repeats private schemas too often",
 			`${Array.from({ length: 24 }, (_, index) =>
 				index === 0
@@ -526,6 +530,27 @@ export const withReport = createMiddleware({ provides: { report: Report }, run: 
 		const cwd = provide("Report", `const Report = z.custom<${written}>();`);
 
 		expect(providedType(cwd)).toBe(type);
+		await check(cwd);
+	});
+
+	it("types a private schema by its own output when the file re-exports the name from a package", async () => {
+		const cwd = provide(
+			"Report",
+			'const Report = z.object({ id: z.string() });\nexport { Report } from "@acme/schemas";',
+			{
+				"node_modules/@acme/schemas/package.json": JSON.stringify({
+					name: "@acme/schemas",
+					type: "module",
+					exports: { types: "./index.d.ts", default: "./index.js" },
+				}),
+				"node_modules/@acme/schemas/index.d.ts":
+					'import { z } from "zod";\nexport declare const Report: z.ZodObject<{ other: z.ZodNumber }>;\n',
+				"node_modules/@acme/schemas/index.js":
+					'import { z } from "zod";\nexport const Report = z.object({ other: z.number() });\n',
+			},
+		);
+
+		expect(providedType(cwd)).toBe("{ id: string; }");
 		await check(cwd);
 	});
 
