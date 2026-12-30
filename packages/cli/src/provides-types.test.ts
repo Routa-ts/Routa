@@ -431,6 +431,84 @@ export const withReport = createMiddleware({ provides: { report: Report }, run: 
 		await check(cwd);
 	});
 
+	it("types a private schema each time another one repeats it", () => {
+		const nested = Array.from({ length: 12 }, (_, index) =>
+			index === 0
+				? "const N0 = z.object({ id: z.string().min(1) });"
+				: `const N${index} = z.object({ a: N${index - 1} });`,
+		).join("\n");
+		const type = providedType(
+			provide("Report", `${nested}\nconst Report = z.object({ left: N11, right: N11 });`),
+		)!;
+		const [left, right] = type.split('readonly "right": ');
+
+		expect(type).not.toContain("unknown");
+		expect(left).toContain(right!.slice(0, right!.lastIndexOf(";")));
+	});
+
+	it("types an optional function as one that may be missing", async () => {
+		const cwd = provide("z.custom<() => string>().optional()");
+		expect(providedType(cwd)).toBe("(() => string) | undefined");
+
+		const member = provide("z.object({ format: z.custom<() => string>().optional() })");
+		expect(providedType(member)).toBe('{\n\treadonly "format"?: (() => string) | undefined;\n}');
+		await check(member);
+	});
+
+	/** Two folders provide `ctx.report`, with `first` and `second` as its schemas. */
+	const providers = (first: string, second: string, read: string) =>
+		project({
+			"src/routa.ts":
+				'import { createRouta } from "@routa-ts/core";\n\nexport default createRouta({});\n',
+			"src/schemas.ts": `import { z } from "zod";
+export const Sales = z.object({ id: z.string(), total: z.number() });
+export const Audit = z.object({ id: z.string(), actor: z.string() });
+`,
+			"src/later.ts": `import { createMiddleware } from "@routa-ts/core";
+export const later = createMiddleware({ requires: ["report"], run: ({ ctx, next }) => { ${read} return next(); } });
+`,
+			...Object.fromEntries(
+				Object.entries({ audits: first, sales: second }).flatMap(([name, schema]) => [
+					[
+						`src/routes/${name}/middleware.ts`,
+						`import { createMiddleware } from "@routa-ts/core";
+import { z } from "zod";
+import { Audit, Sales } from "../../schemas.js";
+void z; void Audit; void Sales;
+export const provide = createMiddleware({ provides: { report: ${schema} }, run: ({ next }) => next({ report: null as never }) });
+export { later } from "../../later.js";
+`,
+					],
+					[
+						`src/routes/${name}/route.ts`,
+						`import { createRoute, createRouteRoot } from "@routa-ts/core";
+export default createRouteRoot("/${name}")({ get: createRoute({ responses: { ok: { status: 204 } }, run: () => ({ type: "ok" }) }) });
+`,
+					],
+				]),
+			),
+		});
+
+	it("gives middleware every type a required key may have when named schemas differ", async () => {
+		await check(providers("Audit", "Sales", "ctx.report.id.trim();"));
+
+		const result = await run(["check"], {
+			cwd: providers("Audit", "Sales", "ctx.report.total.toFixed();"),
+		});
+		expect(result.code).toBe(1);
+		expect(`${result.stdout}${result.stderr}`).toContain("Property 'total' does not exist");
+	});
+
+	it("keeps the last provider's type for a key only inline schemas give", async () => {
+		await check(
+			providers(
+				"z.object({ id: z.string() })",
+				"z.object({ id: z.string(), total: z.number() })",
+				"ctx.report.total.toFixed();",
+			),
+		);
+	});
+
 	it("suggests exporting the object that holds a private schema", () => {
 		expect(
 			validateProject(

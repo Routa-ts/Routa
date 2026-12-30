@@ -11,6 +11,8 @@ export type ProvidedType = {
 	type: string;
 	/** Whether part of the type is `unknown` because generated types cannot name it. */
 	unnamed: boolean;
+	/** Whether the type is read from inline Zod calls alone, without a named schema. */
+	inline: boolean;
 };
 
 /**
@@ -28,9 +30,12 @@ export function providedType(
 	parser: ts.SourceFileParser,
 ): ProvidedType {
 	let unnamed = false;
-	const seen = new Set<ts.Node>();
+	let inline = true;
+	// The text of each private const, or `undefined` while it is being read, so recursion ends.
+	const constants = new Map<ts.Node, string | undefined>();
 	const read = (expression: ts.Expression, from: string): string =>
 		zodType(expression, (part) => {
+			inline = false;
 			// A cast changes the schema's type, so the schema it names no longer says it.
 			const reference = isAsserted(part) ? undefined : schemaReference(cwd, from, part, parser);
 			if (reference) return `import("@routa-ts/core").SchemaOutput<${reference}>`;
@@ -40,17 +45,19 @@ export function providedType(
 
 			// A private const can still hold parts another module can name.
 			const constant = ts.isIdentifier(part) && resolveConstant(cwd, from, part, parser);
-			if (constant && !seen.has(constant.expression)) {
-				seen.add(constant.expression);
-				return read(constant.expression, constant.file);
+			if (constant && !constants.has(constant.expression)) {
+				constants.set(constant.expression, undefined);
+				constants.set(constant.expression, read(constant.expression, constant.file));
 			}
+			const text = constant ? constants.get(constant.expression) : undefined;
+			if (text !== undefined) return text;
 
 			unnamed ||= output !== undefined;
 			return undefined;
 		});
 
 	const type = read(schema, file);
-	return { type, unnamed };
+	return { type, unnamed, inline };
 }
 
 /** The `typeof` query for a schema another module can name, such as `Report` or `schemas.Report`. */

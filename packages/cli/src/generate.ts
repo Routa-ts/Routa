@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { allowedSchemes, type AuthenticationMetadata } from "./authentication.js";
 import { compareText } from "./compare-text.js";
+import { middlewareContract } from "./middleware-contracts.js";
 import type { MiddlewareMetadata, RouteMetadata } from "./project.js";
 import {
 	contractTypeReference,
@@ -266,16 +267,35 @@ function ctxByKeyType(
 ): string {
 	// Middleware that requires ctx.auth sees it before any requireAuth guard narrows it.
 	const ctx = new Map<string, string>(authentication ? [["auth", "RoutaAuth"]] : []);
+	const provided = new Map<string, { types: Set<string>; named: boolean }>();
 
 	for (const route of routes) {
 		const chains = [route.middleware, ...Object.values(route.methodMiddleware)];
 
-		for (const chain of chains) {
-			for (const middleware of chain) {
-				for (const key of middleware.provides) {
-					ctx.set(key, middleware.providesTypes[key] ?? "unknown");
-				}
+		for (const middleware of chains.flat()) {
+			for (const key of middleware.provides) {
+				const { types, named } = provided.get(key) ?? { types: new Set<string>(), named: false };
+				const type = middleware.providesTypes[key] ?? "unknown";
+				ctx.set(key, type);
+				provided.set(key, {
+					types: types.add(type),
+					named: named || (middlewareContract(middleware)?.namedProvides.has(key) ?? false),
+				});
 			}
+		}
+	}
+
+	// Middleware that requires a key may run after any of its providers. Keys only inline schemas
+	// provide keep the last one's type, as they did before named schemas had one.
+	for (const [key, { types, named }] of provided) {
+		if (named && types.size > 1) {
+			ctx.set(
+				key,
+				[...types]
+					.sort(compareText)
+					.map((type) => `(${type})`)
+					.join(" | "),
+			);
 		}
 	}
 

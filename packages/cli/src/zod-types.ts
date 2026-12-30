@@ -54,7 +54,8 @@ export function zodType(
 	if ((call === "optional" || call === "exactOptional") && ts.isPropertyAccessExpression(callee)) {
 		// `z.optional(schema)` or `schema.optional()`.
 		const type = zodType(unwrapped.arguments[0] ?? callee.expression, other);
-		return call === "optional" ? `${type} | undefined` : type;
+		// Without parentheses, `undefined` would join a function type's result.
+		return call === "optional" ? `${type.includes("=>") ? `(${type})` : type} | undefined` : type;
 	}
 
 	if (call === "object") {

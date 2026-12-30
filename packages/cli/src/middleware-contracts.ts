@@ -540,6 +540,8 @@ type MiddlewareSource = {
 	rejects: RejectSource;
 	usesDenial: boolean;
 	providesUnresolved: boolean;
+	/** The provided keys whose type comes from a named schema. */
+	namedProvides: ReadonlySet<string>;
 	/** Why its requirement interface cannot be read, when it has one. */
 	requirementDiagnostics: Diagnostic[];
 	warnings: Diagnostic[];
@@ -968,6 +970,7 @@ function middlewareMetadata(
 		rejects,
 		usesDenial: !!declaration.authorization || denial !== undefined,
 		providesUnresolved: provides.unresolved,
+		namedProvides: provides.named,
 		requirementDiagnostics: diagnostics,
 		warnings: unnamed.filter((item) => item.severity === "warning"),
 	});
@@ -1249,11 +1252,12 @@ function middlewareProvides(
 	types: Record<string, string>;
 	unresolved: boolean;
 	unnamed: UnnamedSchema[];
+	named: ReadonlySet<string>;
 } {
 	const value = propertyValue(contract, "provides");
 
 	if (!value) {
-		return { keys: [], types: {}, unresolved: false, unnamed: [] };
+		return { keys: [], types: {}, unresolved: false, unnamed: [], named: new Set() };
 	}
 
 	const expression = unwrapExpression(value);
@@ -1269,18 +1273,20 @@ function middlewareProvides(
 	);
 
 	if (!provides || !names || names.includes(undefined)) {
-		return { keys: [], types: {}, unresolved: true, unnamed: [] };
+		return { keys: [], types: {}, unresolved: true, unnamed: [], named: new Set() };
 	}
 
 	const keys = names as string[];
 	const unnamed: UnnamedSchema[] = [];
+	const named = new Set<string>();
 	const types = keys.map((key) => {
 		const schema = propertyValue(provides, key)!;
 		const provided = providedType(cwd, from, schema, parser);
 		if (provided.unnamed) unnamed.push({ key, schema, file: from });
+		if (!provided.inline) named.add(key);
 		return [key, provided.type] as const;
 	});
-	return { keys, types: Object.fromEntries(types), unresolved: false, unnamed };
+	return { keys, types: Object.fromEntries(types), unresolved: false, unnamed, named };
 }
 
 /**
