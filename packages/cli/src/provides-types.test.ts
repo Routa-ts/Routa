@@ -417,6 +417,10 @@ export const withReport = createMiddleware({ provides: { report: ${schema} }, ru
 			"interface Response { mine: string }\nconst Report = z.custom<<T = Response>(value: T) => T>();",
 		],
 		[
+			"has a type parameter named like a private type another one defaults to",
+			"interface Hidden { id: string }\nconst Report = z.custom<{ first: <Hidden>(value: Hidden) => Hidden; second: <T = Hidden>(value: T) => T }>();",
+		],
+		[
 			"repeats private schemas too often",
 			`${Array.from({ length: 24 }, (_, index) =>
 				index === 0

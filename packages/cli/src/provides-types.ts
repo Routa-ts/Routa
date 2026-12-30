@@ -141,7 +141,13 @@ function outputType(
 		// type outside this module.
 		const meansTheSame = (name: string) => {
 			const ids = written.names.get(name);
-			if (!ids) return written.parameters.has(name);
+			if (!ids) {
+				// One function's parameter can share its name with a private type another one uses.
+				return (
+					written.parameters.has(name)
+					&& !checker.resolveName(name, ts.SymbolFlags.Type, schema, true)
+				);
+			}
 			const global = checker.resolveName(name, ts.SymbolFlags.Type);
 			return global !== undefined && [...ids].every((id) => id === global.id);
 		};
