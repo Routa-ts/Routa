@@ -533,6 +533,42 @@ export const withReport = createMiddleware({ provides: { report: Report }, run: 
 		await check(cwd);
 	});
 
+	it("types a member of an object by the object's cast", async () => {
+		const cwd = provide(
+			"(registry as { report: z.ZodType<{ id: string; owner?: string }> }).report",
+			"export const registry = { report: z.object({ id: z.string() }) };",
+		);
+
+		expect(providedType(cwd)).toBe("{ id: string; owner?: string | undefined; }");
+		await check(cwd);
+	});
+
+	it.each([
+		["a named import", 'import type { Report } from "../../../types.js";'],
+		["a named import marked as a type", 'import { type Report } from "../../../types.js";'],
+		["a default import", 'import type Report from "../../../types.js";'],
+	])("types a private schema that shares its name with a type from %s", async (_form, line) => {
+		const files = {
+			"src/types.ts":
+				"export interface Report { id: string }\nexport default interface Other { id: string }\n",
+		};
+		const cwd = provide("Report", `${line}\nconst Report = z.object({ id: z.string() });`, files);
+		expect(providedType(cwd)).toBe("{ id: string; }");
+		await check(cwd);
+
+		const parts = provide(
+			"Report",
+			`${line}\nimport { Hidden } from "../../../hidden.js";\nconst Report = z.object({ hidden: Hidden });`,
+			{
+				...files,
+				"src/hidden.ts":
+					'import { z } from "zod";\ninterface Private { id: string }\nexport const Hidden = z.custom<Private>();\n',
+			},
+		);
+		expect(providedType(parts)).toContain('typeof import("../src/hidden.js")["Hidden"]');
+		await check(parts);
+	});
+
 	it("types a private schema by its own output when the file re-exports the name from a package", async () => {
 		const cwd = provide(
 			"Report",

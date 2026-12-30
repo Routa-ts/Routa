@@ -987,14 +987,15 @@ export function exportedReference(
 				: undefined;
 		const clause = statement.importClause;
 		const bindings = clause?.namedBindings;
-		if (!specifier || !clause) continue;
+		// A value the module declares can share its name with a type it imports.
+		if (!specifier || !clause || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
 		if (clause.name?.text === name) return member(specifier, "default");
 		if (!bindings) continue;
 		if (ts.isNamespaceImport(bindings)) {
 			if (bindings.name.text === name) return `typeof import(${JSON.stringify(specifier)})`;
 			continue;
 		}
-		const element = bindings.elements.find((item) => item.name.text === name);
+		const element = bindings.elements.find((item) => item.name.text === name && !item.isTypeOnly);
 		if (element) return member(specifier, element.propertyName?.text ?? name);
 	}
 

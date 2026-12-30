@@ -204,6 +204,8 @@ export function localBinding(
 	parser: ts.SourceFileParser,
 	seen = new Set<string>(),
 ): Omit<ModuleExport, "exportedName"> | "none" {
+	let typeOnly = false;
+
 	for (const statement of sourceFile.statements) {
 		if (ts.isVariableStatement(statement)) {
 			for (const declaration of statement.declarationList.declarations) {
@@ -246,7 +248,9 @@ export function localBinding(
 		}
 
 		if (clause?.phaseModifier === ts.SyntaxKind.TypeKeyword || imported?.isTypeOnly) {
-			return "none";
+			// The module can still declare a value with the type's name.
+			typeOnly = true;
+			continue;
 		}
 
 		const found =
@@ -264,7 +268,7 @@ export function localBinding(
 		return found || { file, name, ...(isPackageSpecifier(specifier) && { package: specifier }) };
 	}
 
-	return { file, name };
+	return typeOnly ? "none" : { file, name };
 }
 
 /**

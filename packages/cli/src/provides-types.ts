@@ -36,8 +36,7 @@ export function providedType(
 	const read = (expression: ts.Expression, from: string): string =>
 		zodType(expression, (part) => {
 			inline = false;
-			// A cast changes the schema's type, so the schema it names no longer says it.
-			const reference = isAsserted(part) ? undefined : schemaReference(cwd, from, part, parser);
+			const reference = schemaReference(cwd, from, part, parser);
 			if (reference) return `import("@routa-ts/core").SchemaOutput<${reference}>`;
 
 			const output = outputType(cwd, from, part, parser);
@@ -89,6 +88,8 @@ function schemaReference(
 	expression: ts.Expression,
 	parser: ts.SourceFileParser,
 ): string | undefined {
+	// A cast changes the schema's type, so the value it names no longer says it.
+	if (isAsserted(expression)) return;
 	const node = unwrapExpression(expression);
 
 	if (ts.isIdentifier(node)) {
