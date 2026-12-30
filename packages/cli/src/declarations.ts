@@ -391,7 +391,7 @@ export function packageSource(
 }
 
 /** A module's named imports: each local name, the name it imports, and the module specifier. */
-export function namedImports(
+function namedImports(
 	sourceFile: ts.SourceFile,
 ): Array<{ local: string; imported: string; specifier: string }> {
 	return sourceFile.statements.flatMap((statement) =>
