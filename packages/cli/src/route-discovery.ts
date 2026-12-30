@@ -105,7 +105,7 @@ export function discoverRoutes(
 				file: relativeFile,
 				routePath: path,
 				suggestion:
-					"Call createRoute from @routa-ts/core directly as the method's value, with the contract as an object literal. An aliased or namespace import works; a createRoute re-exported from another module or a contract built elsewhere does not.",
+					"Call createRoute from @routa-ts/core directly as the method's value, with the contract as an object literal. An aliased or namespace import works; a createRoute re-exported from another module, a contract built elsewhere, or a method added by a spread or computed key does not.",
 			});
 		}
 

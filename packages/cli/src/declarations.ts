@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	coreExportName,
+	isUndefined,
 	objectLiteral,
 	propertyName,
 	resolveImportFile,
@@ -407,6 +408,89 @@ export function namedImports(
 	);
 }
 
+/** The package a module imports `name` from in any form: named, default, or a whole namespace. */
+export function importedPackage(sourceFile: ts.SourceFile, name: string): string | undefined {
+	for (const statement of sourceFile.statements) {
+		if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+			continue;
+		const clause = statement.importClause;
+		const bindings = clause?.namedBindings;
+		const binds =
+			clause?.name?.text === name
+			|| (bindings !== undefined
+				&& (ts.isNamespaceImport(bindings)
+					? bindings.name.text === name
+					: bindings.elements.some((element) => element.name.text === name)));
+		if (binds && isPackageSpecifier(statement.moduleSpecifier.text))
+			return statement.moduleSpecifier.text;
+	}
+}
+
+/**
+ * The value a module exports as default, which {@link moduleExports} leaves out: the expression of
+ * `export default`, or the function or class declared with it.
+ */
+export function defaultExportValue(sourceFile: ts.SourceFile): ts.Node | undefined {
+	for (const statement of sourceFile.statements) {
+		if (ts.isExportAssignment(statement) && !statement.isExportEquals) return statement.expression;
+		if (
+			(ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement))
+			&& hasModifier(statement, ts.SyntaxKind.DefaultKeyword)
+		)
+			return statement;
+	}
+}
+
+/**
+ * The project modules whose default export a module binds to `name`: through `import name from` or
+ * `import { default as name } from`, or, for the name `default`, through `export { default as other } from`.
+ */
+export function defaultExportModules(
+	cwd: string,
+	file: string,
+	sourceFile: ts.SourceFile,
+	name: string,
+): string[] {
+	return sourceFile.statements.flatMap((statement) => {
+		if (
+			!(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))
+			|| !statement.moduleSpecifier
+			|| !ts.isStringLiteral(statement.moduleSpecifier)
+		)
+			return [];
+		const binds = ts.isImportDeclaration(statement)
+			? statement.importClause?.name?.text === name
+				|| (statement.importClause?.namedBindings !== undefined
+					&& ts.isNamedImports(statement.importClause.namedBindings)
+					&& statement.importClause.namedBindings.elements.some(
+						(element) => element.name.text === name && element.propertyName?.text === "default",
+					))
+			: name === "default"
+				&& statement.exportClause !== undefined
+				&& ts.isNamedExports(statement.exportClause)
+				&& statement.exportClause.elements.some(
+					(element) => (element.propertyName ?? element.name).text === "default",
+				);
+		return binds ? (resolveImportFile(cwd, file, statement.moduleSpecifier.text) ?? []) : [];
+	});
+}
+
+/** The project module `import * as name` binds to `name`, or `undefined` for any other name. */
+export function namespaceModule(
+	cwd: string,
+	file: string,
+	sourceFile: ts.SourceFile,
+	name: string,
+): string | undefined {
+	for (const statement of sourceFile.statements) {
+		if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+			continue;
+		const bindings = statement.importClause?.namedBindings;
+		if (bindings && ts.isNamespaceImport(bindings) && bindings.name.text === name)
+			return resolveImportFile(cwd, file, statement.moduleSpecifier.text);
+	}
+}
+
 /**
  * The module specifier a default import binds `name` from in `file`, such as `../errors.js` for
  * `import notFound from "../errors.js"`, or `undefined` when `name` is not a default import.
@@ -559,6 +643,8 @@ export function resolveConstant(
 		if (seen.has(key)) return;
 		seen.add(key);
 		const binding = localBinding(cwd, file, expression.getSourceFile(), expression.text, parser);
+		// The global `undefined`, which a module's own binding of that name hides.
+		if (isUndefined(expression) && binding !== "none" && !binding.value && !binding.from) break;
 		// A barrel can end at a core export without an initializer. Keep the reference
 		// in its own module so the checker can resolve its original export name.
 		if (terminal === "preserve-reference" && binding !== "none" && !binding.value) break;

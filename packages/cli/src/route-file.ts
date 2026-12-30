@@ -4,6 +4,14 @@ import * as ts from "./typescript.js";
 /** The HTTP methods a route file may declare. Routa generates OPTIONS itself. */
 const httpMethods: ReadonlySet<string> = new Set(["get", "post", "put", "patch", "delete", "head"]);
 
+/** A spread or computed key of a route root, which may declare members Routa does not read. */
+export type UnreadMember = {
+	readonly kind: "value" | "key";
+	readonly node: ts.Expression;
+	/** The methods it could declare: every one the root does not write out after it. */
+	readonly methods: readonly string[];
+};
+
 /** A route file as Routa reads it from source, without running it. */
 export type RouteFile = {
 	/** The object passed to the `createRouteRoot(path)` route: route-file middleware and services. */
@@ -12,6 +20,8 @@ export type RouteFile = {
 	readonly contracts: ReadonlyMap<string, ts.ObjectLiteralExpression>;
 	/** Lowercase methods whose value is not a `createRoute({ ... })` call Routa can read. */
 	readonly unresolvedMethods: readonly string[];
+	/** The root's spreads and computed keys, which may add or replace methods. */
+	readonly unreadMembers: readonly UnreadMember[];
 	/** Whether the root declares an `options` key, which Routa generates instead. */
 	readonly explicitOptions: boolean;
 };
@@ -42,10 +52,27 @@ export function readRouteFile(sourceFile: ts.SourceFile): RouteFile | undefined 
 function methodContracts(root: ts.ObjectLiteralExpression): RouteFile {
 	const contracts = new Map<string, ts.ObjectLiteralExpression>();
 	const unresolved = new Set<string>();
+	const unreadMembers: UnreadMember[] = [];
 	let explicitOptions = false;
 
-	for (const property of root.properties) {
-		const key = ts.isSpreadAssignment(property) ? undefined : propertyName(property.name);
+	for (const [index, property] of root.properties.entries()) {
+		if (ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name)) {
+			const later = new Set(
+				root.properties
+					.slice(index + 1)
+					.map((item) => (ts.isSpreadAssignment(item) ? undefined : propertyName(item.name))),
+			);
+			unreadMembers.push({
+				kind: ts.isSpreadAssignment(property) ? "value" : "key",
+				node: ts.isSpreadAssignment(property)
+					? property.expression
+					: (property.name as ts.ComputedPropertyName).expression,
+				methods: [...httpMethods].filter((method) => !later.has(method)),
+			});
+			continue;
+		}
+
+		const key = propertyName(property.name);
 
 		if (key === "options") {
 			explicitOptions = true;
@@ -69,7 +96,7 @@ function methodContracts(root: ts.ObjectLiteralExpression): RouteFile {
 		}
 	}
 
-	return { root, contracts, unresolvedMethods: [...unresolved], explicitOptions };
+	return { root, contracts, unresolvedMethods: [...unresolved], unreadMembers, explicitOptions };
 }
 
 function rootObject(sourceFile: ts.SourceFile): ts.ObjectLiteralExpression | undefined {

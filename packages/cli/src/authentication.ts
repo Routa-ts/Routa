@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { isBuiltin } from "node:module";
 import { join } from "node:path";
 import {
 	type AuthenticationOutcomeName,
@@ -8,8 +9,26 @@ import {
 	isSchemeName,
 	operationAuthenticationOutcomes,
 } from "@routa-ts/contract-rules";
-import { coreCall, coreExportName, objectLiteral, propertyName, unwrapExpression } from "./ast.js";
-import { boundDeclaration, localBinding, type ModuleExport } from "./declarations.js";
+import {
+	coreCall,
+	coreExportName,
+	objectLiteral,
+	propertyName,
+	resolveImportFile,
+	unwrapExpression,
+} from "./ast.js";
+import {
+	boundDeclaration,
+	defaultExportModules,
+	defaultExportValue,
+	importedPackage,
+	isPackageSpecifier,
+	localBinding,
+	type ModuleExport,
+	moduleExports,
+	namespaceModule,
+	parseTypeScriptFile,
+} from "./declarations.js";
 import type { Diagnostic, MiddlewareMetadata } from "./project.js";
 import { routaConfigMember, spreadObject } from "./services.js";
 import * as ts from "./typescript.js";
@@ -1065,168 +1084,152 @@ function requestedSchemes(call: ts.CallExpression): string[] | "unresolved" | un
 	return names;
 }
 
-/**
- * Reads a folder `middleware.ts` export that is not a `createMiddleware` contract. A literal
- * `requireAuth(...)` call bound to a `const` becomes the guard's metadata under its export name,
- * also through `const` aliases and re-exports. Routa runs only the exports it reads, so an export
- * that builds a guard any other way, such as through a factory, a destructuring, or a `let`, is an
- * error: the routes below would stay public. An exported function or class is not a guard, whatever
- * it builds. Startup refuses any guard export the metadata does not list, including one package
- * code builds.
- *
- * @param file - The folder `middleware.ts`, relative to the project root
- * @param exported - The export and the module that declares it
- * @param readsMiddleware - Whether an expression reads as a `createMiddleware` contract
- */
-export function folderGuard(
-	cwd: string,
-	file: string,
-	exported: ModuleExport,
-	parser: ts.SourceFileParser,
-	authentication: AuthenticationMetadata | undefined,
-	readsMiddleware: (expression: ts.Expression, file: string) => boolean,
-): { metadata?: MiddlewareMetadata; diagnostics: Diagnostic[] } {
-	const value = folderValue(cwd, exported, parser, readsMiddleware);
-	const name = exported.exportedName;
-
-	if (value === "other") {
-		return { diagnostics: [] };
-	}
-
-	if (value !== "builds") {
-		return requireAuthMiddleware(value.call, value.file, authentication, { file, name })!;
-	}
-
-	return {
-		diagnostics: [
-			{
-				code: "ROUTA_AUTH_REQUIREMENT_UNRESOLVED",
-				severity: "error",
-				message: `${file} exports ${name}, which builds a requireAuth() guard routa check cannot read, so the guard would not run.`,
-				file,
-				suggestion: `Export a literal call, such as export const ${name} = requireAuth({ schemes: ["userToken"] }), with scheme names written inline.`,
-			},
-		],
-	};
-}
-
-/** How deep Routa follows `const` aliases before it stops reading a value. */
-const maxAliasDepth = 8;
+/** The `@routa-ts/core` functions that build middleware. */
+export type MiddlewareConstructor =
+	| "createMiddleware"
+	| "createAuthorizationMiddleware"
+	| "requireAuth";
 
 /**
- * Classifies a folder export's value, following `const` aliases, imports, and re-exports: the
- * literal `requireAuth(...)` call a `const` binds it to, `builds` when it builds a guard another
- * way, or `other`.
- */
-function folderValue(
-	cwd: string,
-	exported: ModuleExport,
-	parser: ts.SourceFileParser,
-	readsMiddleware: (expression: ts.Expression, file: string) => boolean,
-): { file: string; call: ts.CallExpression } | "other" | "builds" {
-	let binding: Omit<ModuleExport, "exportedName"> | "none" = exported;
-
-	for (
-		let depth = 0;
-		binding !== "none" && binding.value && ts.isExpression(binding.value);
-		depth += 1
-	) {
-		const node = unwrapExpression(binding.value);
-		// Code can reassign a `let` or `var` binding after Routa reads it, so only a `const` holds
-		// the guard Routa reads.
-		const fixed = !reassignable(binding.value);
-
-		if (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isClassExpression(node)) {
-			return "other";
-		}
-
-		if (!ts.isIdentifier(node)) {
-			const call = fixed && coreCall(node, "requireAuth");
-
-			if (call) {
-				return { file: binding.file, call };
-			}
-
-			return !readsMiddleware(node, binding.file)
-				&& referencesGuard(cwd, binding.file, node, parser)
-				? "builds"
-				: "other";
-		}
-
-		if (!fixed || coreExportName(node) !== undefined || depth === maxAliasDepth) {
-			return referencesGuard(cwd, binding.file, node, parser) ? "builds" : "other";
-		}
-
-		binding = localBinding(cwd, binding.file, node.getSourceFile(), node.text, parser);
-	}
-
-	return binding !== "none"
-		&& binding.from
-		&& referencesGuard(cwd, binding.file, binding.from, parser)
-		? "builds"
-		: "other";
-}
-
-/** Whether a value initializes a `let` or `var` binding, which code can reassign. */
-function reassignable(value: ts.Node): boolean {
-	return (
-		ts.isVariableDeclaration(value.parent) && (value.parent.parent.flags & ts.NodeFlags.Const) === 0
-	);
-}
-
-/**
- * Whether a node names a core guard constructor directly, or names project
- * code that does, followed through `const` bindings, functions, imports, and re-exports at any
- * depth. Package code is not followed.
+ * Whether a node names a core middleware constructor, or sets `requiresPrincipal: true`, directly
+ * or through project code.
  *
  * @param file - The module the node is written in, relative to the project root
- * @param seen - The bindings already followed, as `file\0name`
  */
-export function referencesGuard(
+export function referencesMiddleware(
 	cwd: string,
 	file: string,
 	node: ts.Node,
 	parser: ts.SourceFileParser,
-	constructor:
-		| "requireAuth"
-		| "createAuthorizationMiddleware"
-		| "requiresPrincipal" = "requireAuth",
-	seen = new Set<string>(),
+	constructor: MiddlewareConstructor | "requiresPrincipal",
 ): boolean {
-	const visit = (child: ts.Node): boolean => {
-		if (
-			constructor === "requiresPrincipal"
-				? ts.isPropertyAssignment(child)
-					&& propertyName(child.name) === constructor
-					&& unwrapExpression(child.initializer).kind === ts.SyntaxKind.TrueKeyword
-				: coreExportName(child) === constructor
-		) {
-			return true;
+	const matches = (child: ts.Node) =>
+		constructor === "requiresPrincipal"
+			? ts.isPropertyAssignment(child)
+				&& propertyName(child.name) === constructor
+				&& unwrapExpression(child.initializer).kind === ts.SyntaxKind.TrueKeyword
+			: coreExportName(child) === constructor;
+	return (
+		findReference(cwd, file, node, parser, {
+			node: (child) => matches(child) || undefined,
+			package: () => undefined,
+		}) === true
+	);
+}
+
+/**
+ * The package or path alias a node reaches, directly or through project code, whose values Routa
+ * cannot follow. Node.js, Zod and Routa itself do not count, because Routa knows that what they
+ * return is not middleware, or reads it.
+ *
+ * @param file - The module the node is written in, relative to the project root
+ */
+export function referencedPackage(
+	cwd: string,
+	file: string,
+	node: ts.Node,
+	parser: ts.SourceFileParser,
+): string | undefined {
+	return findReference(cwd, file, node, parser, {
+		node: () => undefined,
+		package: (specifier) =>
+			isBuiltin(specifier) || /^(?:zod|@routa-ts\/core)(?:\/|$)/.test(specifier)
+				? undefined
+				: specifier,
+	});
+}
+
+/** What a search through project code looks for: a node, or a package the code reaches. */
+type ReferenceMatch<T> = {
+	node: (node: ts.Node) => T | undefined;
+	package: (specifier: string) => T | undefined;
+};
+
+/**
+ * The first match in a node and the project code it names, followed through `const` bindings,
+ * functions, imports, and re-exports at any depth. Types and package code are not followed.
+ */
+function findReference<T>(
+	cwd: string,
+	file: string,
+	node: ts.Node,
+	parser: ts.SourceFileParser,
+	match: ReferenceMatch<T>,
+	// The bindings already followed, as `file\0name`.
+	seen = new Set<string>(),
+): T | undefined {
+	const follow = (binding: Omit<ModuleExport, "exportedName">): T | undefined => {
+		const key = `${binding.file}\0${binding.name}`;
+		if (seen.has(key)) return;
+		seen.add(key);
+		const target = binding.value ?? binding.from;
+		if (target) return findReference(cwd, binding.file, target, parser, match, seen);
+		if (binding.package !== undefined) return match.package(binding.package);
+		const source = parseTypeScriptFile(join(cwd, binding.file), parser);
+		return firstFound(defaultExportModules(cwd, binding.file, source, binding.name), (module) =>
+			followModule(module, "default"),
+		);
+	};
+	/** Follows one member of a project module, or every export when the member is not known. */
+	const followModule = (module: string, member: string | undefined): T | undefined => {
+		const source = parseTypeScriptFile(join(cwd, module), parser);
+		const named = moduleExports(cwd, module, source, parser).filter(
+			(exported) => member === undefined || exported.exportedName === member,
+		);
+		const value =
+			member === undefined || member === "default" ? defaultExportValue(source) : undefined;
+		return firstFound(value ? [...named, { file: module, name: "default", value }] : named, follow);
+	};
+	const visit = (child: ts.Node): T | undefined => {
+		if (ts.isTypeNode(child)) return;
+		const found = match.node(child);
+		if (found !== undefined) return found;
+
+		if (ts.isPropertyAccessExpression(child) || ts.isElementAccessExpression(child)) {
+			const owner = unwrapExpression(child.expression);
+			const module =
+				ts.isIdentifier(owner) && namespaceModule(cwd, file, child.getSourceFile(), owner.text);
+			const member = ts.isPropertyAccessExpression(child)
+				? child.name.text
+				: literalText(child.argumentExpression);
+			if (module && member !== undefined) return followModule(module, member);
 		}
 
-		if (ts.isIdentifier(child)) {
-			if (namesOnly(child)) {
-				return false;
-			}
-
-			const binding = localBinding(cwd, file, child.getSourceFile(), child.text, parser);
-
-			if (binding === "none" || seen.has(`${binding.file}\0${binding.name}`)) {
-				return false;
-			}
-
-			seen.add(`${binding.file}\0${binding.name}`);
-			const target = binding.value ?? binding.from;
-			return (
-				target !== undefined
-				&& referencesGuard(cwd, binding.file, target, parser, constructor, seen)
-			);
+		if (ts.isCallExpression(child) && child.expression.kind === ts.SyntaxKind.ImportKeyword) {
+			const specifier = child.arguments[0] && literalText(child.arguments[0]);
+			const module = specifier && resolveImportFile(cwd, file, specifier);
+			if (module) return followModule(module, undefined);
+			if (specifier && isPackageSpecifier(specifier)) return match.package(specifier);
 		}
 
-		return ts.forEachChild(child, visit) === true;
+		if (!ts.isIdentifier(child)) return ts.forEachChild(child, visit);
+		if (namesOnly(child)) return;
+
+		const sourceFile = child.getSourceFile();
+		const binding = localBinding(cwd, file, sourceFile, child.text, parser);
+		if (binding !== "none") return follow(binding);
+		const module = namespaceModule(cwd, file, sourceFile, child.text);
+		const specifier = importedPackage(sourceFile, child.text);
+		return module
+			? followModule(module, undefined)
+			: specifier === undefined
+				? undefined
+				: match.package(specifier);
 	};
 
 	return visit(node);
+}
+
+function firstFound<T, U>(items: readonly T[], find: (item: T) => U | undefined): U | undefined {
+	for (const item of items) {
+		const found = find(item);
+		if (found !== undefined) return found;
+	}
+}
+
+function literalText(expression: ts.Expression): string | undefined {
+	const value = unwrapExpression(expression);
+	return ts.isStringLiteralLike(value) ? value.text : undefined;
 }
 
 /**

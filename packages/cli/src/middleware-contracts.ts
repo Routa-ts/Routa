@@ -3,6 +3,7 @@ import { authorizationProblem } from "@routa-ts/contract-rules";
 import {
 	callName,
 	coreCall,
+	isUndefined,
 	objectLiteral,
 	objectProperties,
 	objectProperty,
@@ -12,15 +13,20 @@ import {
 } from "./ast.js";
 import {
 	type AuthenticationMetadata,
-	folderGuard,
-	referencesGuard,
+	type MiddlewareConstructor,
+	referencedPackage,
+	referencesMiddleware,
 	requireAuthMiddleware,
 } from "./authentication.js";
 import {
 	boundDeclaration,
+	defaultExportModules,
+	defaultExportValue,
 	localBinding,
 	type DeclarationReader,
+	isPackageSpecifier,
 	moduleExports,
+	packageSource,
 	resolveConstant,
 	outcomeEntries,
 	parseTypeScriptFile,
@@ -31,6 +37,7 @@ import { readRouteFile } from "./route-file.js";
 import {
 	resolvedCoreName,
 	callsCoreFactory,
+	mayHoldConfigMember,
 	middlewareRequirement,
 	requirementContract,
 } from "./services.js";
@@ -41,16 +48,19 @@ import { typeForExpression, zodObjectShape, zodType } from "./zod-types.js";
 export type FolderMiddleware = { middleware: MiddlewareMetadata[]; diagnostics: Diagnostic[] };
 
 /**
- * Parses exported middleware declarations from a middleware file: `createMiddleware` contracts
- * and `requireAuth` guards, in export order.
+ * Reads the middleware a folder `middleware.ts` exports, in export order: `createMiddleware`
+ * contracts, authorization guards, and `requireAuth` guards, each written as a call, bound to a
+ * `const`, or re-exported through relative imports.
+ *
+ * Routa runs only the exports it reads. An export it cannot read whose type is a middleware
+ * contract is an error, so no middleware leaves the chain silently; any other export, such as a
+ * schema, a setting, or a factory function, is left alone.
  *
  * Each entry names the middleware file and the name it exports, which the runtime can import
  * even when the declaration is private to another module or exported under an alias.
  *
  * @param cwd - Project root used to resolve `file`.
  * @param file - Path to the middleware file relative to `cwd`.
- * @returns Metadata for each exported middleware declaration found in the file, and diagnostics
- *   for guards it cannot use.
  */
 export function parseMiddlewareFile(
 	cwd: string,
@@ -62,130 +72,292 @@ export function parseMiddlewareFile(
 	const read = middlewareReader(cwd, parser);
 	const middleware: MiddlewareMetadata[] = [];
 	const diagnostics: Diagnostic[] = [];
+	const exports = moduleExports(cwd, file, sourceFile, parser).map((exported) => {
+		const value = exported.value && ts.isExpression(exported.value) ? exported.value : undefined;
+		const alias = !!value && ts.isIdentifier(unwrapExpression(value));
+		const target =
+			value
+			&& (resolveConstant(cwd, exported.file, value, parser)
+				?? mutableMiddleware(cwd, exported.file, value, parser));
+		return {
+			...exported,
+			alias,
+			/** Exported through `let` or `var`, so code can reassign it after Routa reads it. */
+			mutable: !!value && reassignable(value),
+			target,
+			declaration: target && read(target.expression, target.file),
+		};
+	});
+	// Middleware exported directly keeps its place in the chain. An alias of it, or a default export
+	// of it, is a second name for middleware that already runs.
+	const running = new Set(
+		exports.flatMap((item) => (item.declaration && !item.alias ? [item.declaration.contract] : [])),
+	);
+	const isGuard = ({ contract, authorization }: MiddlewareDeclaration, from: string) =>
+		authorization
+		|| principalValue(cwd, from, contract, parser) !== undefined
+		|| mayHidePrincipal(cwd, from, contract, parser);
+	const settled = new Set<string>();
 
-	const readsMiddleware = (expression: ts.Expression, from: string) =>
-		read(expression, from) !== undefined;
+	for (const { exportedName: name, alias, mutable, target, declaration } of exports) {
+		if (!target) continue;
+		const constant = !mutable && !reassignable(target.expression);
+		const guard =
+			constant
+			&& requireAuthMiddleware(target.expression, target.file, authentication, { file, name });
 
-	// Routa reads named folder exports; a default-exported guard would be missing from the chain.
-	for (const statement of sourceFile.statements) {
-		if (!ts.isExportAssignment(statement) || statement.isExportEquals) continue;
-		const target = resolveConstant(cwd, file, statement.expression, parser);
-		const declaration = target && read(target.expression, target.file);
-		const shape = unwrapExpression(statement.expression);
-		const plain = notMiddleware(cwd, file, statement.expression, parser);
-		if (
-			declaration?.authorization
-			|| (declaration
-				&& (principalValue(cwd, target.file, declaration.contract, parser)
-					|| mayHidePrincipal(cwd, target.file, declaration.contract, parser)))
-			|| (!plain
-				&& (referencesGuard(cwd, file, shape, parser, "requiresPrincipal")
-					|| referencesGuard(cwd, file, shape, parser, "createAuthorizationMiddleware")))
-		)
-			diagnostics.push({
-				code: declaration?.authorization
-					? "ROUTA_AUTHORIZATION_UNRESOLVED"
-					: "ROUTA_MIDDLEWARE_UNRESOLVED",
-				severity: "error",
-				file,
-				message:
-					"A folder middleware file exports a principal guard as its default export, which Routa does not read.",
-				suggestion:
-					"Export the guard by name, such as export const mayEdit = createAuthorizationMiddleware({ ... }).",
-			});
+		if (guard) {
+			middleware.push(guard.metadata);
+			diagnostics.push(...guard.diagnostics);
+			settled.add(name);
+			continue;
+		}
+
+		if (!declaration) continue;
+		const ordinary = !isGuard(declaration, target.file);
+
+		if (alias && ordinary && running.has(declaration.contract)) {
+			settled.add(name);
+			continue;
+		}
+
+		// A `let` or `var` written directly as an ordinary middleware call is still read.
+		if (constant || (ordinary && !alias)) {
+			middleware.push(middlewareMetadata(cwd, parser, file, name, declaration, target.file));
+			running.add(declaration.contract);
+			settled.add(name);
+		}
 	}
 
-	for (const exported of moduleExports(cwd, file, sourceFile, parser)) {
-		// The core requireAuth is a guard even when imported under the name createMiddleware.
-		const value = exported.value && ts.isExpression(exported.value) ? exported.value : undefined;
-		// A `let` or `var` export can be reassigned after Routa reads it.
-		const mutable =
-			value
-			&& ts.isVariableDeclaration(value.parent)
-			&& !(value.parent.parent.flags & ts.NodeFlags.Const);
-		const resolved = value ? resolveConstant(cwd, exported.file, value, parser) : undefined;
-		if (resolved && !coreCall(resolved.expression, "requireAuth")) {
-			const found = read(resolved.expression, resolved.file);
-			const guard =
-				found
-				&& (found.authorization || principalValue(cwd, resolved.file, found.contract, parser));
-			// Routa follows aliases of principal guards only. An ordinary middleware alias, such as
-			// `export const legacy = audit`, keeps its earlier meaning: it is not another middleware.
-			// Ordinary middleware keeps V0 folder discovery: identifier aliases and renamed
-			// constructors were never part of the chain, so they do not start running now.
-			const excluded =
-				!guard
-				&& !(found && mayHidePrincipal(cwd, resolved.file, found.contract, parser))
-				&& ((value && ts.isIdentifier(unwrapExpression(value))) || found?.renamed);
-			// An excluded ordinary export is skipped entirely, so a callback that mentions
-			// requiresPrincipal does not turn it into a guard diagnostic.
-			if (found && excluded) continue;
-			const declaration = found;
-			// A mutable guard could run something other than what Routa reads.
-			if (declaration && mutable && guard) {
-				diagnostics.push({
-					code: declaration.authorization
-						? "ROUTA_AUTHORIZATION_UNRESOLVED"
-						: "ROUTA_MIDDLEWARE_UNRESOLVED",
-					severity: "error",
-					file,
-					message: `Middleware ${exported.exportedName} is exported through let or var, so it can be reassigned after Routa reads it.`,
-					suggestion: `Export ${exported.exportedName} with const.`,
-				});
-				continue;
-			}
-			if (declaration) {
-				middleware.push(
-					middlewareMetadata(cwd, parser, file, exported.exportedName, declaration, resolved.file),
-				);
-				continue;
-			}
-		}
+	const defaultExport = sourceFile.statements.find(
+		(statement): statement is ts.ExportAssignment =>
+			ts.isExportAssignment(statement) && !statement.isExportEquals,
+	);
+	const defaultTarget =
+		defaultExport && resolveConstant(cwd, file, defaultExport.expression, parser);
+	const defaultDeclaration = defaultTarget && read(defaultTarget.expression, defaultTarget.file);
 
-		if (
-			exported.value
-			&& ts.isExpression(exported.value)
-			&& !notMiddleware(cwd, exported.file, exported.value, parser)
-			&& referencesGuard(
-				cwd,
-				exported.file,
-				exported.value,
-				parser,
-				"createAuthorizationMiddleware",
-			)
-		) {
-			diagnostics.push({
-				code: "ROUTA_AUTHORIZATION_UNRESOLVED",
-				severity: "error",
-				file,
-				message: `Cannot read the authorization contract for ${exported.exportedName}.`,
-				suggestion: "Pass an object literal directly to createAuthorizationMiddleware.",
-			});
-			continue;
-		}
+	if (
+		defaultDeclaration
+		&& running.has(defaultDeclaration.contract)
+		&& !isGuard(defaultDeclaration, defaultTarget.file)
+	)
+		settled.add("default");
 
-		// A principal guard Routa cannot follow would be missing from the graph and refused at startup.
-		const shape = value && unwrapExpression(value);
+	for (const { name, kind: typeKind } of exportedKinds(cwd, file, sourceFile, parser, settled)) {
+		if (typeKind === "other") continue;
+		const exported = exports.find((item) => item.exportedName === name);
+		const source =
+			name === "default" && defaultExport
+				? { file, node: defaultExport.expression }
+				: exported?.value || exported?.from
+					? { file: exported.file, node: exported.value ?? exported.from }
+					: defaultSource(cwd, exported ?? { file, name }, parser);
+		// Where the type says nothing, the way the value is written still can.
+		const kind =
+			typeKind === "unknown" || typeKind === "unresolved"
+				? ((source.node && writtenKind(cwd, source.file, source.node, parser)) ?? typeKind)
+				: typeKind;
+		if (kind === "other") continue;
+		const builds = (constructor: MiddlewareConstructor | "requiresPrincipal") =>
+			source.node !== undefined
+			&& referencesMiddleware(cwd, source.file, source.node, parser, constructor);
+		const constructor = middlewareConstructors.find(builds);
+		// A list or registry of requireAuth() guards leaves the routes below public.
+		if (kind === "holder" && !builds("requireAuth")) continue;
+		const certain = kind !== "unknown" && kind !== "unresolved";
+		// A type that says nothing leaves the source, which may reach code Routa does not read. `tsc`
+		// reports a value from a package it cannot resolve, whatever the value is.
+		const origin =
+			source.node === undefined || kind === "unresolved"
+				? undefined
+				: certain
+					? ts.isIdentifier(source.node)
+						? packageSource(cwd, source.file, source.node.text, parser)
+						: undefined
+					: referencedPackage(cwd, source.file, source.node, parser);
+		const specifiers =
+			exported?.package !== undefined
+				? [exported.package]
+				: origin !== undefined
+					? [origin]
+					: exported || name === "default"
+						? []
+						: wildcardPackages(sourceFile);
+
+		// A type that says nothing counts as middleware only where the source builds some, or where
+		// Routa does not read the source.
 		if (
-			shape
-			&& !notMiddleware(cwd, exported.file, shape, parser)
-			&& referencesGuard(cwd, exported.file, shape, parser, "requiresPrincipal")
-		) {
-			diagnostics.push({
-				code: "ROUTA_MIDDLEWARE_UNRESOLVED",
-				severity: "error",
-				file,
-				message: `Cannot read the principal guard contract for ${exported.exportedName}.`,
-				suggestion: `Export ${exported.exportedName} with const, set to a createMiddleware call or a const alias of one.`,
-			});
+			!certain
+			&& specifiers.length === 0
+			&& !constructor
+			&& !builds("requiresPrincipal")
+			// An export whose source Routa cannot find could be anything.
+			&& (source.node !== undefined || kind === "unresolved")
+		)
 			continue;
-		}
-		const guard = folderGuard(cwd, file, exported, parser, authentication, readsMiddleware);
-		middleware.push(...(guard.metadata ? [guard.metadata] : []));
-		diagnostics.push(...guard.diagnostics);
+
+		diagnostics.push(
+			unreadExport(file, name, {
+				specifiers,
+				certain,
+				mutable: exported?.mutable ?? false,
+				constructor: constructor ?? "createMiddleware",
+			}),
+		);
 	}
 
 	return { middleware, diagnostics };
+}
+
+/** Guards first, so an export that builds several reports the one that protects its routes. */
+const middlewareConstructors: readonly MiddlewareConstructor[] = [
+	"requireAuth",
+	"createAuthorizationMiddleware",
+	"createMiddleware",
+];
+
+/** Why a folder export that is middleware is not in the chain, and how to export it instead. */
+function unreadExport(
+	file: string,
+	name: string,
+	{
+		specifiers,
+		certain,
+		mutable,
+		constructor: kind,
+	}: {
+		/** The packages or path aliases it may come from. */
+		specifiers: readonly string[];
+		/** Whether its type is a middleware contract, rather than one that does not say. */
+		certain: boolean;
+		mutable: boolean;
+		constructor: MiddlewareConstructor;
+	},
+): Diagnostic {
+	const error = (code: string, message: string, suggestion: string): Diagnostic => ({
+		code,
+		severity: "error",
+		file,
+		message,
+		suggestion,
+	});
+
+	const from = specifiers.map((specifier) => JSON.stringify(specifier)).join(" or ");
+
+	if (!certain && kind === "createMiddleware")
+		return error(
+			"ROUTA_MIDDLEWARE_UNRESOLVED",
+			`Export ${name}${from && ` from ${from}`} may be middleware. Its type does not say, so Routa cannot tell whether it should run.`,
+			"Give the export its real type. If it is middleware, write it as export const guard = createMiddleware({ ... }), with the contract in place. If it is not, you can also export it from another file.",
+		);
+
+	if (from)
+		return error(
+			"ROUTA_MIDDLEWARE_UNRESOLVED",
+			`Export ${name} is middleware from ${from}, a package or path alias. Routa reads middleware contracts only through relative imports, so it would not run.`,
+			"Declare the contract in this project, such as in src/middleware/, and export it through a relative path. Its run can call the package's functions.",
+		);
+
+	const code = {
+		requireAuth: "ROUTA_AUTH_REQUIREMENT_UNRESOLVED",
+		createAuthorizationMiddleware: "ROUTA_AUTHORIZATION_UNRESOLVED",
+		createMiddleware: "ROUTA_MIDDLEWARE_UNRESOLVED",
+	}[kind];
+	const example = {
+		requireAuth: 'requireAuth({ schemes: ["userToken"] }), with scheme names written inline',
+		createAuthorizationMiddleware: "createAuthorizationMiddleware({ ... })",
+		createMiddleware: "createMiddleware({ ... })",
+	}[kind];
+
+	if (name === "default")
+		return error(
+			code,
+			"The default export is middleware. Routa reads only named exports, so it would not run.",
+			`Export it by name, such as export const ${kind === "requireAuth" ? "signedIn" : "guard"} = ${example}.`,
+		);
+
+	if (kind === "requireAuth")
+		return error(
+			code,
+			`${file} exports ${name}, which builds a requireAuth() guard routa check cannot read, so the guard would not run.`,
+			`Export a literal call, such as export const ${name} = ${example}.`,
+		);
+
+	if (mutable)
+		return error(
+			code,
+			`Middleware ${name} is exported through let or var, so it can be reassigned after Routa reads it.`,
+			`Export ${name} with const.`,
+		);
+
+	return error(
+		code,
+		`Export ${name} is middleware Routa cannot read, so it would not run.`,
+		`Write it as export const ${name} = ${example}, with the contract in place, or re-export a const declared that way through a relative import. Do not export it if it is not meant to run.`,
+	);
+}
+
+/** Whether a value initializes a `let` or `var` binding, which code can reassign. */
+function reassignable(value: ts.Node): boolean {
+	return (
+		ts.isVariableDeclaration(value.parent) && (value.parent.parent.flags & ts.NodeFlags.Const) === 0
+	);
+}
+
+/** The value behind an export that another project module declares as its default export. */
+function defaultSource(
+	cwd: string,
+	{ file, name }: { file: string; name: string },
+	parser: ts.SourceFileParser,
+): { file: string; node: ts.Node | undefined } {
+	const source = parseTypeScriptFile(join(cwd, file), parser);
+	const [module, ...others] = defaultExportModules(cwd, file, source, name);
+	// A module that re-exports several defaults does not say which one this is.
+	return module === undefined || others.length > 0
+		? { file, node: undefined }
+		: { file: module, node: defaultExportValue(parseTypeScriptFile(join(cwd, module), parser)) };
+}
+
+/** The packages and path aliases a module's `export *` names, whose exports Routa cannot follow. */
+function wildcardPackages(sourceFile: ts.SourceFile): string[] {
+	return sourceFile.statements.flatMap((statement) =>
+		ts.isExportDeclaration(statement)
+		&& !statement.exportClause
+		&& statement.moduleSpecifier
+		&& ts.isStringLiteral(statement.moduleSpecifier)
+		&& isPackageSpecifier(statement.moduleSpecifier.text)
+			? [statement.moduleSpecifier.text]
+			: [],
+	);
+}
+
+/**
+ * Every value a module exports, default and `export *` included, and what its type says. The names
+ * in `settled` are left out, because reading a type can be slow.
+ */
+function exportedKinds(
+	cwd: string,
+	file: string,
+	sourceFile: ts.SourceFile,
+	parser: ts.SourceFileParser,
+	settled: ReadonlySet<string>,
+): Array<{ name: string; kind: ExportKind }> {
+	return (
+		parser.withChecker(join(cwd, file), (checker) => {
+			const module = checker.getSymbolAtLocation(sourceFile);
+			return (module ? checker.getExportsOfModule(module) : []).flatMap((exported) => {
+				const symbol =
+					exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+				const { name } = exported;
+				if (settled.has(name)) return [];
+				if (checker.isUnknownSymbol(symbol)) return [{ name, kind: "unresolved" as const }];
+				if (!(symbol.flags & ts.SymbolFlags.Value)) return [];
+				const type = checker.getTypeOfSymbol(symbol);
+				return [{ name, kind: type ? exportKind(checker, type) : ("unresolved" as const) }];
+			});
+		}) ?? []
+	);
 }
 
 // These properties feed metadata. A computed callback name such as [run] needs no projection.
@@ -197,6 +369,61 @@ const middlewareFields = new Set([
 	"input",
 	"openapi",
 ]);
+
+/**
+ * What an export's type says about it:
+ *
+ * - `middleware`: a middleware contract
+ * - `unknown`: nothing useful, such as `any`, `object`, or an object a contract could be assigned to
+ * - `unresolved`: TypeScript cannot resolve it, such as a value from a missing package
+ * - `holder`: an object that is not a contract but could hold one, such as a list or a registry
+ * - `other`: a function or a primitive
+ */
+type ExportKind = "middleware" | "unknown" | "unresolved" | "holder" | "other";
+
+const exportKinds: readonly ExportKind[] = [
+	"middleware",
+	"unknown",
+	"unresolved",
+	"holder",
+	"other",
+];
+
+const contractMembers = new Set(["run", "requiresPrincipal", ...middlewareFields]);
+
+/** Reads {@link ExportKind} from a type. A union is the first kind any of its members is. */
+function exportKind(checker: ts.Checker, type: ts.Type): ExportKind {
+	if (type.isErrorType()) return "unresolved";
+	if (type.flags & (ts.TypeFlags.AnyOrUnknown | ts.TypeFlags.NonPrimitive)) return "unknown";
+
+	if (type.isUnionType()) {
+		const members = (type.getTypes() ?? []).map((member) => exportKind(checker, member));
+		return exportKinds.find((kind) => members.includes(kind)) ?? "other";
+	}
+
+	if (!type.isObjectType() && !type.isIntersectionType()) return "other";
+	if (checker.getSignaturesOfType(type, ts.SignatureKind.Call).length > 0) return "other";
+
+	const call = (name: string, owner: ts.Type) => {
+		const property = checker.getPropertyOfType(owner, name);
+		const declared = property && checker.getTypeOfSymbol(property);
+		const value = declared && checker.getNonNullableType(declared);
+		return value ? checker.getSignaturesOfType(value, ts.SignatureKind.Call)[0] : undefined;
+	};
+	const run = call("run", type);
+	const declares = (name: string) => checker.getPropertyOfType(type, name) !== undefined;
+
+	if (run) {
+		const args = run.parameters.length > 0 ? checker.getParameterType(run, 0) : undefined;
+		if (declares("rejects") || declares("requiresPrincipal") || (args && call("next", args)))
+			return "middleware";
+	}
+
+	const required = checker
+		.getPropertiesOfType(type)
+		.filter((property) => !(property.flags & ts.SymbolFlags.Optional));
+	return required.every((property) => contractMembers.has(property.name)) ? "unknown" : "holder";
+}
 
 /**
  * Whether a contract, or a const object it spreads, has a member that could set
@@ -276,31 +503,24 @@ function principalValue(
 }
 
 /**
- * Whether an exported value is plainly not a middleware contract: a settings object or registry,
- * an array, a function, a call taking a function, or a helper factory called with no options.
- * Those exports keep their earlier meaning even when they mention a guard.
+ * The kind of a value that is written as a function, an array, or an object without `run`. A spread
+ * may add `run`, so an object that has one says nothing.
  */
-function notMiddleware(
+function writtenKind(
 	cwd: string,
 	file: string,
-	value: ts.Expression,
+	value: ts.Node,
 	parser: ts.SourceFileParser,
-): boolean {
+): ExportKind | undefined {
+	if (!ts.isExpression(value)) return;
 	const shape = unwrapExpression(resolveConstant(cwd, file, value, parser)?.expression ?? value);
-	return (
-		ts.isObjectLiteralExpression(shape)
-		|| ts.isArrayLiteralExpression(shape)
-		|| ts.isArrowFunction(shape)
-		|| ts.isFunctionExpression(shape)
-		|| (ts.isCallExpression(shape)
-			&& ((shape.arguments.length === 0
-				&& (coreCall(shape, "createAuthorizationMiddleware") !== undefined
-					|| coreCall(shape, "createMiddleware") !== undefined))
-				|| shape.arguments.some((argument) => {
-					const inner = unwrapExpression(argument);
-					return ts.isArrowFunction(inner) || ts.isFunctionExpression(inner);
-				})))
-	);
+	if (ts.isArrowFunction(shape) || ts.isFunctionExpression(shape)) return "other";
+	return ts.isArrayLiteralExpression(shape)
+		|| (ts.isObjectLiteralExpression(shape)
+			&& memberValue(shape, "run") === undefined
+			&& !shape.properties.some(ts.isSpreadAssignment))
+		? "holder"
+		: undefined;
 }
 
 /**
@@ -413,10 +633,14 @@ export function parseRouteFileMiddleware(
 	// that sets it. A getter, or a spread Routa cannot follow after a known list, could change
 	// the chain, so it is reported instead.
 	type MiddlewareList = { list: ts.Expression; from: string };
-	// "unknown": a spread Routa cannot read may set the list; "unreadable": it may replace a
-	// known list, so the effective chain cannot be read.
+	// "unknown": a member Routa cannot read, whose type declares no list, which matters only when
+	// it could replace a known one; "unreadable": the effective chain cannot be read.
 	type Effective = MiddlewareList | "unknown" | "unreadable" | undefined;
 	const summaries = new Map<ts.ObjectLiteralExpression, Effective>();
+	const hides = (kind: "value" | "key", node: ts.Expression, from: string): Effective =>
+		mayHoldConfigMember(cwd, parser, { kind, file: from, node }, "middleware")
+			? "unreadable"
+			: "unknown";
 	const effectiveList = (
 		object: ts.ObjectLiteralExpression,
 		from: string,
@@ -443,7 +667,7 @@ export function parseRouteFileMiddleware(
 					effective = after(effectiveList(inner, spread.file, path));
 					path.delete(inner);
 				} else if (!inner) {
-					effective = after("unknown");
+					effective = after(hides("value", property.expression, from));
 				}
 				continue;
 			}
@@ -451,8 +675,7 @@ export function parseRouteFileMiddleware(
 			if (named === undefined && ts.isComputedPropertyName(property.name)) {
 				const key = resolveConstant(cwd, from, property.name.expression, parser)?.expression;
 				if (!key || !ts.isStringLiteralLike(key)) {
-					// A key Routa cannot read may be middleware.
-					effective = after("unknown");
+					effective = after(hides("key", property.name.expression, from));
 					continue;
 				}
 				named = key.text;
@@ -480,7 +703,6 @@ export function parseRouteFileMiddleware(
 			unresolved.push("middleware");
 			return [];
 		}
-		// A spread Routa cannot read with no known list keeps its earlier meaning: no list.
 		return typeof effective === "object" ? [effective] : [];
 	};
 
@@ -524,24 +746,53 @@ export function parseRouteFileMiddleware(
 }
 
 /**
- * Extracts string literals from an object property's array value.
- *
- * @param source - The object literal to read from
- * @param property - The property name to inspect
- * @returns The string values found in the property's array, or an empty array when the property is missing or not an array of strings
+ * The value an object gives a member: the expression of a property or shorthand, `"unreadable"`
+ * for a getter or method, or `undefined` when the object does not declare it.
  */
-function stringArrayProperty(source: ts.ObjectLiteralExpression, property: string): string[] {
-	const item = objectProperty(source, property);
-	const list = item && unwrapExpression(item.initializer);
+function memberValue(
+	object: ts.ObjectLiteralExpression,
+	name: string,
+): ts.Expression | "unreadable" | undefined {
+	const value = propertyValue(object, name);
+	const declared = object.properties.some(
+		(property) => !ts.isSpreadAssignment(property) && propertyName(property.name) === name,
+	);
+	return value ?? (declared ? "unreadable" : undefined);
+}
 
-	if (!list || !ts.isArrayLiteralExpression(list)) {
-		return [];
+/**
+ * A list of strings written in place or through `const` bindings, empty for `undefined`. Returns
+ * `undefined` for anything else.
+ */
+function constantStrings(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+	// Each list is read once. One still being read is `undefined`, so lists that spread each other end.
+	lists = new Map<ts.Node, string[] | undefined>(),
+): string[] | undefined {
+	const list = resolveConstant(cwd, file, value, parser);
+	if (list && isUndefined(list.expression)) return [];
+	if (!list || !ts.isArrayLiteralExpression(list.expression)) return;
+	if (lists.has(list.expression)) return lists.get(list.expression);
+	lists.set(list.expression, undefined);
+	const items: string[] = [];
+	for (const element of list.expression.elements) {
+		if (ts.isSpreadElement(element)) {
+			const operand = resolveConstant(cwd, list.file, element.expression, parser);
+			if (!operand || isUndefined(operand.expression)) return;
+			const spread = constantStrings(cwd, list.file, element.expression, parser, lists);
+			if (!spread) return;
+			items.push(...spread);
+			continue;
+		}
+		const item = resolveConstant(cwd, list.file, element, parser)?.expression;
+		if (!item || !ts.isStringLiteralLike(item)) return;
+		items.push(item.text);
 	}
-
-	return list.elements.flatMap((element) => {
-		const expression = unwrapExpression(element);
-		return ts.isStringLiteralLike(expression) ? [expression.text] : [];
-	});
+	lists.set(list.expression, items);
+	return items;
 }
 
 /**
@@ -636,21 +887,38 @@ function middlewareMetadata(
 			`Cannot read every contract field of principal guard ${name}: it uses a computed key, an accessor or a spread.`,
 			"Write each field, such as action, requires and denial, as a plain property.",
 		);
-	const requiresValue = propertyValue(contract, "requires");
-	const requiresList = requiresValue && unwrapExpression(requiresValue);
-	if (
-		(principal || declaration.authorization)
-		&& requiresList
-		&& (!ts.isArrayLiteralExpression(requiresList)
-			|| requiresList.elements.some(
-				(element) => !ts.isStringLiteralLike(unwrapExpression(element)),
-			))
-	)
+	const unreadable = (field: string) =>
 		report(
 			"ROUTA_MIDDLEWARE_UNRESOLVED",
-			`The requires of principal guard ${name} must be an array of string literals.`,
-			'Write requires: ["order"] in place, optionally with as const.',
+			`Cannot read ${field} of middleware ${name}.`,
+			`Write ${field} in place with literal values, or name a const that does.`,
 		);
+	for (const [index, property] of contract.properties.entries()) {
+		// Every spread in a principal guard is already an error.
+		if (!ts.isSpreadAssignment(property) || principal || declaration.authorization) continue;
+		const later = contract.properties.slice(index + 1);
+		for (const field of ["requires", "provides", "input", "openapi"]) {
+			if (
+				!later.some((item) => !ts.isSpreadAssignment(item) && propertyName(item.name) === field)
+				&& mayHoldConfigMember(
+					cwd,
+					parser,
+					{ kind: "value", file: declarationFile, node: property.expression },
+					field,
+				)
+			)
+				unreadable(field);
+		}
+	}
+	const requiresValue = memberValue(contract, "requires");
+	const requires =
+		requiresValue === undefined
+			? []
+			: requiresValue === "unreadable"
+				? undefined
+				: constantStrings(cwd, declarationFile, requiresValue, parser);
+	if (!requires) unreadable("requires");
+	const openapi = middlewareOpenApi(cwd, declarationFile, contract, parser, unreadable);
 	const action = declaration.authorization && propertyValue(contract, "action");
 	const literal = action
 		? resolveConstant(cwd, declarationFile, action, parser)?.expression
@@ -676,7 +944,7 @@ function middlewareMetadata(
 		...((principal || declaration.authorization) && { requiresPrincipal: true, declarationFile }),
 		file,
 		name,
-		requires: stringArrayProperty(contract, "requires"),
+		requires: requires ?? [],
 		...(requirement.services && { requiresServices: requirement.services }),
 		provides: provides.keys,
 		providesTypes: Object.fromEntries(
@@ -686,12 +954,8 @@ function middlewareMetadata(
 			]),
 		),
 		rejects: middlewareRejects(cwd, rejects, parser),
-		security: middlewareSecurity(contract),
-		permissions: declaration.authorization
-			? label
-				? [label]
-				: []
-			: middlewarePermissions(contract),
+		security: openapi.security,
+		permissions: declaration.authorization ? (label ? [label] : []) : openapi.permissions,
 	};
 
 	middlewareContracts.set(metadata, {
@@ -817,45 +1081,73 @@ function authorizationDenial(
 	return undefined;
 }
 
+/**
+ * Reads the security and permissions a contract documents, following `const` bindings. A part it
+ * cannot read is reported by name, because OpenAPI would otherwise describe the operation without
+ * it.
+ */
 function middlewareOpenApi(
+	cwd: string,
+	file: string,
 	contract: ts.ObjectLiteralExpression,
-): ts.ObjectLiteralExpression | undefined {
-	const property = objectProperty(contract, "openapi");
-	return property ? objectLiteral(property.initializer) : undefined;
+	parser: ts.SourceFileParser,
+	unreadable: (field: string) => void,
+): { security: Array<Record<string, string[]>>; permissions: string[] } {
+	const none = { security: [], permissions: [] };
+	const value = memberValue(contract, "openapi");
+	if (!value) return none;
+	const found = value === "unreadable" ? undefined : resolveConstant(cwd, file, value, parser);
+	if (found && isUndefined(found.expression)) return none;
+	const openapi = objectLiteral(found?.expression);
+	if (
+		!found
+		|| !openapi
+		|| openapi.properties.some(
+			(property) => ts.isSpreadAssignment(property) || ts.isComputedPropertyName(property.name),
+		)
+	) {
+		unreadable("openapi");
+		return none;
+	}
+	const read = <T>(field: string, list: (value: ts.Expression) => T[] | undefined): T[] => {
+		const member = memberValue(openapi, field);
+		const items = member && member !== "unreadable" ? list(member) : member && undefined;
+		if (member && !items) unreadable(field);
+		return items ?? [];
+	};
+	return {
+		security: read("security", (list) => constantSecurity(cwd, found.file, list, parser)),
+		permissions: read("permissions", (list) => constantStrings(cwd, found.file, list, parser)),
+	};
 }
 
-function middlewarePermissions(contract: ts.ObjectLiteralExpression): string[] {
-	const openapi = middlewareOpenApi(contract);
-	return openapi ? stringArrayProperty(openapi, "permissions") : [];
-}
-
-function middlewareSecurity(contract: ts.ObjectLiteralExpression): Array<Record<string, string[]>> {
-	const openapi = middlewareOpenApi(contract);
-	const property = openapi && objectProperty(openapi, "security");
-	const expression = property && unwrapExpression(property.initializer);
-	if (!expression || !ts.isArrayLiteralExpression(expression)) return [];
-	return expression.elements.flatMap((element) => {
-		const object = objectLiteral(element);
-		if (!object) return [];
-		return [
-			Object.fromEntries(
-				objectProperties(object).flatMap((item) => {
-					const name = propertyName(item.name);
-					const value = unwrapExpression(item.initializer);
-					return name && ts.isArrayLiteralExpression(value)
-						? [
-								[
-									name,
-									value.elements.flatMap((entry) =>
-										ts.isStringLiteralLike(entry) ? [entry.text] : [],
-									),
-								],
-							]
-						: [];
-				}),
-			),
-		];
-	});
+/** OpenAPI security requirements written in place or through `const` bindings, or `undefined`. */
+function constantSecurity(
+	cwd: string,
+	file: string,
+	value: ts.Expression,
+	parser: ts.SourceFileParser,
+): Array<Record<string, string[]>> | undefined {
+	const list = resolveConstant(cwd, file, value, parser);
+	if (list && isUndefined(list.expression)) return [];
+	if (!list || !ts.isArrayLiteralExpression(list.expression)) return;
+	const requirements: Array<Record<string, string[]>> = [];
+	for (const element of list.expression.elements) {
+		const found = resolveConstant(cwd, list.file, element, parser);
+		const requirement = objectLiteral(found?.expression);
+		if (!found || !requirement) return;
+		const schemes: Record<string, string[]> = {};
+		for (const property of requirement.properties) {
+			const name = ts.isSpreadAssignment(property) ? undefined : propertyName(property.name);
+			const member = name === undefined ? undefined : memberValue(requirement, name);
+			const scopes =
+				member && member !== "unreadable" && constantStrings(cwd, found.file, member, parser);
+			if (name === undefined || !scopes) return;
+			schemes[name] = scopes;
+		}
+		requirements.push(schemes);
+	}
+	return requirements;
 }
 
 function middlewareRejects(
@@ -1065,8 +1357,6 @@ function middlewareInputTypes(contract: ts.ObjectLiteralExpression): Map<string,
 /** A middleware declaration: its contract object, and the requirement interface it was given. */
 type MiddlewareDeclaration = {
 	authorization?: boolean;
-	/** Read through a renamed core import, such as `createMiddleware as define`, which V0 ignored in folder files. */
-	renamed?: boolean;
 	contract: ts.ObjectLiteralExpression;
 	/** The `Requirements` type argument of `createMiddleware<Requirements>()`, and its module. */
 	requirement?: { file: string; type: ts.TypeNode } | undefined;
@@ -1093,9 +1383,7 @@ function middlewareReader(
 		if (callsCoreFactory(cwd, parser, file, unwrapped, "createAuthorizationMiddleware"))
 			return { contract, authorization: true };
 		if (coreCall(unwrapped, "createMiddleware")) {
-			return callName(unwrapped) === "createMiddleware"
-				? { contract }
-				: { contract, renamed: true };
+			return { contract };
 		}
 
 		// A bound helper is identified before the textual createMiddleware fallback, so a local

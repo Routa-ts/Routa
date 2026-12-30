@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import {
 	callName,
+	coreCall,
 	coreExportName,
 	objectLiteral,
 	propertyName,
@@ -643,11 +644,9 @@ function helperContract(
 		!ts.isCallExpression(node)
 		|| node.arguments.length > 0
 		|| node.typeArguments?.length !== 1
-		// Only guards resolve through a renamed import. V0 matches the other factories by name, and
-		// recognizing more of them would start running folder middleware it leaves out.
 		|| (factory === "createAuthorizationMiddleware"
 			? !callsCoreFactory(cwd, parser, file, node, factory)
-			: callName(node) !== factory)
+			: callName(node) !== factory && !(factory === "createMiddleware" && coreCall(node, factory)))
 	) {
 		return;
 	}

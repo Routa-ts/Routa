@@ -154,6 +154,27 @@ middleware contracts from it; the export order is the execution order.
 export { withLocale, withSession } from "../middleware/context.js";
 ```
 
+Routa runs only the exports `routa check` reads. It reads middleware written with the contract in
+place, as a `createMiddleware({ ... })` call or a call of a [typed helper](#service-requirements),
+a `const` alias of it, and a re-export of either through relative imports.
+
+A `const` alias of ordinary middleware beside the original, such as
+`export const legacy = withLocale`, does not run it a second time. Every other name is its own
+entry in the chain: a second name in an export list, and an alias of a guard, both run again.
+
+`routa check` refuses any other export whose type is a middleware contract, so a folder never
+loses middleware silently. That covers a default export, the result of any other function call, a
+destructured or `let` alias, and middleware from a package or path alias:
+
+```text
+ROUTA_MIDDLEWARE_UNRESOLVED: src/routes/middleware.ts: Export withLocale is middleware Routa cannot read, so it would not run.
+```
+
+A `middleware.ts` file can also export schemas, settings, and functions that build middleware.
+Routa ignores them, and an object or array that holds middleware too, because none of them is a
+middleware contract. A list or object that holds a `requireAuth()` guard is an error instead,
+since the routes below would stay public.
+
 Context accumulates as routing gets more specific, which is why a group folder is a useful
 place to attach a chain:
 
@@ -243,14 +264,14 @@ Routa runs only the folder exports `routa check` reads. It reads a guard written
 - a re-export of either form: `export { member as signedIn } from "../../guards.js"`
 
 A guard built any other way, through a factory call at any depth, a conditional, a
-destructuring, or a `let` or `var` binding, fails with `ROUTA_AUTH_REQUIREMENT_UNRESOLVED`.
-`routa check` follows your project's functions, named imports, and re-exports to find it, but
-not package code. Exporting a factory function itself is fine, since a function is not a guard.
+destructuring, or a `let` or `var` binding, fails with `ROUTA_AUTH_REQUIREMENT_UNRESOLVED`. A
+guard a package exports fails with `ROUTA_MIDDLEWARE_UNRESOLVED`. Exporting a factory function
+itself is fine, since a function is not a guard.
 
 Startup is the backstop. For every route, Routa loads each folder `middleware.ts` above it and
 refuses to start when one exports a `requireAuth` guard the generated metadata does not list,
-such as one a package builds, even with its own copy of `@routa-ts/core`, or one added after the
-last `routa generate`. In production, `routa start` reports `projectMismatch` with the middleware
+such as one added after the last `routa generate`, or one typed `any` that `routa check` could
+not recognize. In production, `routa start` reports `projectMismatch` with the middleware
 file when available. Run `routa dev` locally to identify the guard. Both
 `routa dev` and `createTestApp` give the detailed error:
 
@@ -281,6 +302,10 @@ createMiddleware({
 	// Application-owned credential and permission logic in run.
 });
 ```
+
+Write `security` and `permissions` in place, or name `const` lists declared locally or imported.
+`routa check` reports `ROUTA_MIDDLEWARE_UNRESOLVED` for a value it cannot read, such as a
+function call.
 
 Routa emits `security` and `x-routa-authz` on every operation the middleware covers, and
 `routa openapi breaking` reports when a previously public operation becomes authenticated.

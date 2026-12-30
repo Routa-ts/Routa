@@ -11,6 +11,7 @@ import {
 } from "./declarations.js";
 import type { RouteDeprecationMetadata, RouteMethodInputMetadata } from "./project.js";
 import { readRouteFile } from "./route-file.js";
+import { mayHoldConfigMember } from "./services.js";
 import * as ts from "./typescript.js";
 
 /**
@@ -70,10 +71,16 @@ export function parseRouteContract(
 		};
 	}
 
+	const hidden = routeFile.unreadMembers.flatMap(({ kind, node, methods }) =>
+		methods.filter((method) =>
+			mayHoldConfigMember(cwd, parser, { kind, file: relative(cwd, file), node }, method),
+		),
+	);
+
 	return {
 		configFound: true,
 		explicitOptions: routeFile.explicitOptions,
-		unresolvedMethods: routeFile.unresolvedMethods,
+		unresolvedMethods: [...new Set([...routeFile.unresolvedMethods, ...hidden])],
 		contract,
 	};
 }

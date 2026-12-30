@@ -2202,7 +2202,7 @@ export default createRouteRoot("/orders/:id")({
 		expect(released).toEqual(["fake"]);
 	}, 30_000);
 
-	it("keeps ordinary middleware from a renamed typed helper out of the folder chain, as before", () => {
+	it("runs folder middleware from a renamed typed helper, with its requirement", () => {
 		const result = validateProject(
 			project(
 				authzFiles({
@@ -2221,10 +2221,12 @@ export const legacy = helper({ requiresServices: ["clock"], run: ({ next }) => n
 			),
 			{ write: false },
 		);
-		expect(result.diagnostics).toEqual([]);
+		expect(result.diagnostics.map((d) => d.code)).toEqual(["ROUTA_SERVICES_UNAVAILABLE"]);
 		expect(
-			result.routes.flatMap((route) => (route.methodMiddleware.get ?? []).map((m) => m.name)),
-		).not.toContain("legacy");
+			result.routes
+				.flatMap((route) => route.methodMiddleware.get ?? [])
+				.find((m) => m.name === "legacy")?.requiresServices?.names,
+		).toEqual(["clock"]);
 	});
 
 	it("checks a service-bound guard imported through a relative barrel", () => {

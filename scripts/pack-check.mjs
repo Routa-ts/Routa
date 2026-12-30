@@ -281,6 +281,26 @@ checkAuthenticatedOpenApi(authenticatedDir);
 await whileServing(authenticatedDir, {}, checkAuthentication);
 process.stdout.write("Packed authenticated consumer passed.\n");
 
+// Folder middleware through the packed packages: an alias of imported middleware runs, OpenAPI
+// lists its const permissions, and routa check refuses an export it cannot read.
+const middlewareDir = scaffoldConsumer("app-middleware", []);
+copyFixture("middleware", middlewareDir);
+run("vp", ["exec", "routa", "check"], middlewareDir);
+run("vp", ["exec", "routa", "build"], middlewareDir);
+checkMiddlewareOpenApi(middlewareDir);
+await whileServing(middlewareDir, {}, checkMiddleware);
+const folderFile = join(middlewareDir, "src/routes/(audited)/middleware.ts");
+const folderSource = readFileSync(folderFile, "utf8");
+writeFileSync(folderFile, folderSource.replace("= audit;", "= [audit][0];"));
+const refused = await runGroup(process.execPath, [cliBin(middlewareDir), "check"], {
+	cwd: middlewareDir,
+	ms: 30_000,
+});
+writeFileSync(folderFile, folderSource);
+if (refused.status !== 1 || !refused.stderr.includes("ROUTA_MIDDLEWARE_UNRESOLVED"))
+	throw new Error(`routa check let middleware disappear.\n${refused.stdout}${refused.stderr}`);
+process.stdout.write("Packed middleware consumer passed.\n");
+
 // Request identity through the packed packages: identity-bound redacted sink events in a
 // consumer test, then routa start with the default JSON console logger and with logger: false.
 // Its src/routa.ts uses the default JSON console logger, or `logger: false` when SMOKE_LOGGER is
@@ -847,6 +867,29 @@ async function checkIdentity({ port, signal, output, stop }, logging) {
  * Generates the authenticated consumer's OpenAPI through the packed CLI and checks its security
  * schemes and each operation's security alternatives, then that `routa openapi check` agrees.
  */
+function checkMiddlewareOpenApi(cwd) {
+	run("vp", ["exec", "routa", "openapi", "breaking", "--update-baseline"], cwd);
+	const { get } = readJson(join(cwd, ".routa/openapi-baseline.json")).paths["/audits"];
+
+	if (JSON.stringify(get["x-routa-authz"]) !== '["audits.read"]' || !get.responses["410"])
+		throw new Error(`Folder middleware is missing from OpenAPI: ${JSON.stringify(get)}`);
+}
+
+async function checkMiddleware({ port, signal }) {
+	for (const [audit, status] of [
+		["open", 200],
+		["closed", 410],
+	]) {
+		const response = await fetch(`http://127.0.0.1:${port}/audits`, {
+			headers: { "x-audit": audit },
+			signal,
+		});
+
+		if (response.status !== status)
+			throw new Error(`Expected ${status} for ${audit} audits, but got ${response.status}.`);
+	}
+}
+
 function checkAuthenticatedOpenApi(cwd) {
 	run("vp", ["exec", "routa", "openapi", "breaking", "--update-baseline"], cwd);
 	const document = readJson(join(cwd, ".routa/openapi-baseline.json"));
