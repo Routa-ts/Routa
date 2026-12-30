@@ -87,6 +87,18 @@ export function propertyValue(
 	}
 }
 
+/** Whether an expression has a type assertion, such as `schema as z.ZodType<User>`. */
+export function isAsserted(expression: ts.Expression): boolean {
+	let current = expression;
+
+	while (current !== unwrapExpression(current)) {
+		if (ts.isAsExpression(current) || ts.isTypeAssertionExpression(current)) return true;
+		current = (current as ts.ParenthesizedExpression).expression;
+	}
+
+	return false;
+}
+
 /** Whether an expression is written as `undefined`, which leaves an optional member out. */
 export function isUndefined(expression: ts.Expression): boolean {
 	const node = unwrapExpression(expression);

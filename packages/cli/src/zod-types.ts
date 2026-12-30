@@ -1,5 +1,6 @@
 import {
 	callName,
+	isAsserted,
 	objectLiteral,
 	objectProperties,
 	propertyName,
@@ -23,41 +24,53 @@ export function zodObjectShape(expression: ts.Expression): ts.ObjectLiteralExpre
 	return objectLiteral(unwrapped.arguments[0]);
 }
 
+/** Gives the type of a schema expression that is not a Zod call this module reads. */
+export type SchemaTypeReader = (expression: ts.Expression) => string | undefined;
+
 /**
  * Infers a TypeScript type string from a Zod expression.
  *
- * @returns The inferred type string, or `"unknown"` when the expression is not recognized.
+ * @param other - Types the parts this function does not recognize, such as a named schema
+ * @returns The inferred type string, or `"unknown"` for a part neither recognizes.
  */
-export function zodType(expression: ts.Expression): string {
+export function zodType(
+	expression: ts.Expression,
+	other: SchemaTypeReader = () => undefined,
+): string {
 	const unwrapped = unwrapExpression(expression);
+	const asserted = isAsserted(expression) ? other(expression) : undefined;
+
+	if (asserted !== undefined) {
+		return asserted;
+	}
 
 	if (!ts.isCallExpression(unwrapped)) {
-		return "unknown";
+		return other(unwrapped) ?? "unknown";
 	}
 
 	const call = callName(unwrapped);
 	const callee = unwrapExpression(unwrapped.expression);
 
-	if (call === "optional" && ts.isPropertyAccessExpression(callee)) {
-		return `${zodType(callee.expression)} | undefined`;
-	}
-
-	if (call === "exactOptional" && ts.isPropertyAccessExpression(callee)) {
-		return zodType(callee.expression);
+	if ((call === "optional" || call === "exactOptional") && ts.isPropertyAccessExpression(callee)) {
+		// `z.optional(schema)` or `schema.optional()`.
+		const type = zodType(unwrapped.arguments[0] ?? callee.expression, other);
+		// Without parentheses, `undefined` would join a function type's result.
+		return call === "optional" ? `${type.includes("=>") ? `(${type})` : type} | undefined` : type;
 	}
 
 	if (call === "object") {
 		const shape = objectLiteral(unwrapped.arguments[0]);
 
-		if (!shape) {
-			return "Record<string, unknown>";
+		if (!shape || !shape.properties.every(isPlainProperty)) {
+			const type = other(unwrapped);
+			if (type !== undefined || !shape) return type ?? "Record<string, unknown>";
 		}
 
-		return zodObjectType(shape);
+		return zodObjectType(shape, other);
 	}
 
-	if (call === "array") {
-		return `Array<${unwrapped.arguments[0] ? zodType(unwrapped.arguments[0]) : "unknown"}>`;
+	if (call === "array" && unwrapped.arguments[0] !== undefined) {
+		return `Array<${zodType(unwrapped.arguments[0], other)}>`;
 	}
 
 	if (
@@ -85,7 +98,11 @@ export function zodType(expression: ts.Expression): string {
 		return "boolean";
 	}
 
-	return "unknown";
+	return other(unwrapped) ?? "unknown";
+}
+
+function isPlainProperty(property: ts.ObjectLiteralElementLike): boolean {
+	return ts.isPropertyAssignment(property) && propertyName(property.name) !== undefined;
 }
 
 /**
@@ -94,7 +111,7 @@ export function zodType(expression: ts.Expression): string {
  * @param shape - The object literal that defines the Zod shape
  * @returns A TypeScript-like object type for the shape
  */
-function zodObjectType(shape: ts.ObjectLiteralExpression): string {
+function zodObjectType(shape: ts.ObjectLiteralExpression, other: SchemaTypeReader): string {
 	const properties = objectProperties(shape).flatMap((property) => {
 		const name = propertyName(property.name);
 
@@ -104,7 +121,7 @@ function zodObjectType(shape: ts.ObjectLiteralExpression): string {
 
 		const optional = isZodOptional(property.initializer);
 		return [
-			`\treadonly ${JSON.stringify(name)}${optional ? "?" : ""}: ${zodType(property.initializer)};`,
+			`\treadonly ${JSON.stringify(name)}${optional ? "?" : ""}: ${zodType(property.initializer, other)};`,
 		];
 	});
 

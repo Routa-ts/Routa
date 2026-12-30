@@ -3,8 +3,14 @@ import type { Node, SourceFile } from "typescript/unstable/ast";
 import { API, type Checker } from "typescript/unstable/sync";
 
 export * from "typescript/unstable/ast";
-export type { Checker, Type } from "typescript/unstable/sync";
-export { SignatureKind, SymbolFlags, TypeFlags } from "typescript/unstable/sync";
+export type { Checker, Type, TypeReference } from "typescript/unstable/sync";
+export {
+	NodeBuilderFlags,
+	ObjectFlags,
+	SignatureKind,
+	SymbolFlags,
+	TypeFlags,
+} from "typescript/unstable/sync";
 export {
 	isStringLiteralLikeNode as isStringLiteralLike,
 	isTypeAssertion as isTypeAssertionExpression,

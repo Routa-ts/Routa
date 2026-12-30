@@ -50,6 +50,42 @@ outputs and never a partial update. Undeclared top-level keys are omitted. A nor
 must be rejected. This validation runs in both `routa dev` and `routa start`, independent
 of the response-validation policy.
 
+Handlers, later middleware, and policies read each key with its schema's output type. Write the
+schema in place, or name one to share it with a response:
+
+```ts title="src/schemas/report.ts"
+import { z } from "zod";
+
+export const Report = z.object({ id: z.string(), owner: z.string() });
+```
+
+```ts title="src/middleware/report.ts"
+import { createMiddleware } from "@routa-ts/core";
+import { Report } from "../schemas/report.js";
+
+export const withReport = createMiddleware({
+	provides: { report: Report }, // ctx.report is z.output<typeof Report>
+	run: ({ next }) => next({ report: { id: "r1", owner: "u1" } }),
+});
+```
+
+| `provides` value                                           | Generated type of the context key                        |
+| ---------------------------------------------------------- | -------------------------------------------------------- |
+| An inline schema                                           | The schema's output, written out                         |
+| A schema imported from a module, a package, or a namespace | A reference to the schema's output                       |
+| A `const` the file exports                                 | A reference to the schema's output                       |
+| A `const` private to the file                              | The schema's output, written out as TypeScript infers it |
+
+When middleware in different folders provide one key with different named schemas, middleware that
+requires the key sees a union of their types, because it may run after either. Handlers see the type
+their own chain provides.
+
+A private `const` whose output Routa cannot write out, such as `z.custom<Hidden>()` with an
+unexported interface, a type from a package, or a schema that refers to itself or is too large,
+fails `routa check` with
+[`ROUTA_MIDDLEWARE_PROVIDES_UNRESOLVED`](/docs/reference/diagnostics/#routa_middleware_provides_unresolved).
+Export the schema to fix it.
+
 In a generic middleware factory, a constraint such as `T extends { tenant: string }`
 does not rule out a reserved key on `T`. If TypeScript rejects `next(await load())`,
 pass the declared fields explicitly. This keeps the application record private

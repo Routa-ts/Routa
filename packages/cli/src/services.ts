@@ -4,6 +4,7 @@ import {
 	callName,
 	coreCall,
 	coreExportName,
+	isAsserted,
 	objectLiteral,
 	propertyName,
 	resolveImportFile,
@@ -13,7 +14,6 @@ import { compareText } from "./compare-text.js";
 import {
 	boundDeclaration,
 	moduleExports,
-	namedImports,
 	isPackageSpecifier,
 	namedImportMap,
 	parseTypeScriptFile,
@@ -952,13 +952,68 @@ export function contractTypeReference(
 	return `import(${JSON.stringify(generatedSpecifier(services.file))}).${services.name}`;
 }
 
-function generatedSpecifier(file: string): string {
-	return "../" + file.split(sep).join("/").replace(/\.ts$/, ".js");
+/** How `.routa/` imports a project source file. */
+export function generatedSpecifier(file: string): string {
+	return `../${file.split(sep).join("/").replace(/\.ts$/, ".js")}`;
 }
 
-/** Loader exports can be string literals that aren't valid property identifiers. */
-function loaderReference(specifier: string, name: string): string {
-	return `typeof import(${JSON.stringify(specifier)})[${JSON.stringify(name)}]`;
+/**
+ * The `typeof` query through which `.routa/` reads a value a module binds to `name`: the export
+ * an import names, a whole module for a namespace import, or the module's own export of it.
+ * Returns `undefined` for a binding private to its module.
+ *
+ * @param file - The module that uses the name, relative to `cwd`
+ */
+export function exportedReference(
+	cwd: string,
+	file: string,
+	name: string,
+	parser: ts.SourceFileParser,
+): string | undefined {
+	const source = parseTypeScriptFile(join(cwd, file), parser);
+	// Export names can be string literals that aren't valid property identifiers.
+	const member = (specifier: string, exported: string) =>
+		`typeof import(${JSON.stringify(specifier)})[${JSON.stringify(exported)}]`;
+
+	for (const statement of source.statements) {
+		if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier))
+			continue;
+		const { text } = statement.moduleSpecifier;
+		const target = resolveImportFile(cwd, file, text);
+		const specifier = target
+			? generatedSpecifier(target)
+			: isPackageSpecifier(text)
+				? text
+				: undefined;
+		const clause = statement.importClause;
+		const bindings = clause?.namedBindings;
+		// A value the module declares can share its name with a type it imports.
+		if (!specifier || !clause || clause.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
+		if (clause.name?.text === name) return member(specifier, "default");
+		if (!bindings) continue;
+		if (ts.isNamespaceImport(bindings)) {
+			if (bindings.name.text === name) return `typeof import(${JSON.stringify(specifier)})`;
+			continue;
+		}
+		const element = bindings.elements.find((item) => item.name.text === name && !item.isTypeOnly);
+		if (element) return member(specifier, element.propertyName?.text ?? name);
+	}
+
+	// Without a declaration, it is a re-export of another module's value that only shares the name.
+	const own = moduleExports(cwd, file, source, parser).find(
+		(item) => item.file === file && item.name === name && (item.value ?? item.from),
+	);
+	const exported = own?.exportedName ?? (exportsByDefault(source, name) ? "default" : undefined);
+	return exported && member(generatedSpecifier(file), exported);
+}
+
+/** Whether a module has `export default name`. */
+function exportsByDefault(source: ts.SourceFile, name: string): boolean {
+	return source.statements.some((statement) => {
+		if (!ts.isExportAssignment(statement) || statement.isExportEquals) return false;
+		const value = unwrapExpression(statement.expression);
+		return ts.isIdentifier(value) && value.text === name && !isAsserted(statement.expression);
+	});
 }
 
 /** One middleware that requires services, where it runs in a route's chains. */
@@ -1197,20 +1252,8 @@ function namedEnvironmentLoader(
 ): string | undefined {
 	const { file, node } = declaration;
 	const value = ts.isExpression(node) ? unwrapExpression(node) : node;
-	if (ts.isIdentifier(value)) {
-		const source = parseTypeScriptFile(join(cwd, file), parser);
-		const imported = namedImportMap(cwd, file, source).get(value.text);
-		if (imported && imported.name !== "default")
-			return loaderReference(generatedSpecifier(imported.file), imported.name);
-		const binding = namedImports(source).find((item) => item.local === value.text);
-		if (binding && binding.imported !== "default" && isPackageSpecifier(binding.specifier)) {
-			return loaderReference(binding.specifier, binding.imported);
-		}
-		const local = moduleExports(cwd, file, source, parser).find(
-			(item) => item.file === file && item.name === value.text,
-		);
-		if (local) return loaderReference(generatedSpecifier(file), local.exportedName);
-	}
+	const reference = ts.isIdentifier(value) && exportedReference(cwd, file, value.text, parser);
+	if (reference && !reference.endsWith('["default"]')) return reference;
 	diagnostics.push({
 		code: "ROUTA_ENV_LOADER_REQUIRED",
 		severity: "error",
