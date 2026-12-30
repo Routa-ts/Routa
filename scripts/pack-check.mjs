@@ -282,7 +282,7 @@ await whileServing(authenticatedDir, {}, checkAuthentication);
 process.stdout.write("Packed authenticated consumer passed.\n");
 
 // Folder middleware through the packed packages: an alias of imported middleware runs, OpenAPI
-// lists its const permissions, and routa check refuses an export it cannot read.
+// lists its const permissions and its input combined with the route's, and routa check refuses an export it cannot read.
 const middlewareDir = scaffoldConsumer("app-middleware", []);
 copyFixture("middleware", middlewareDir);
 run("vp", ["exec", "routa", "check"], middlewareDir);
@@ -871,16 +871,24 @@ function checkMiddlewareOpenApi(cwd) {
 	run("vp", ["exec", "routa", "openapi", "breaking", "--update-baseline"], cwd);
 	const { get } = readJson(join(cwd, ".routa/openapi-baseline.json")).paths["/audits"];
 
-	if (JSON.stringify(get["x-routa-authz"]) !== '["audits.read"]' || !get.responses["410"])
+	const parameters = get.parameters?.map((item) => `${item.in} ${item.name} ${item.required}`);
+
+	if (
+		JSON.stringify(get["x-routa-authz"]) !== '["audits.read"]'
+		|| !get.responses["410"]
+		|| JSON.stringify(parameters) !== '["query page true","header x-audit false"]'
+	)
 		throw new Error(`Folder middleware is missing from OpenAPI: ${JSON.stringify(get)}`);
 }
 
 async function checkMiddleware({ port, signal }) {
-	for (const [audit, status] of [
-		["open", 200],
-		["closed", 410],
+	for (const [audit, status, query] of [
+		["open", 200, "?page=1"],
+		["closed", 410, "?page=1"],
+		// The folder requires page and the route does not.
+		["open", 400, ""],
 	]) {
-		const response = await fetch(`http://127.0.0.1:${port}/audits`, {
+		const response = await fetch(`http://127.0.0.1:${port}/audits${query}`, {
 			headers: { "x-audit": audit },
 			signal,
 		});

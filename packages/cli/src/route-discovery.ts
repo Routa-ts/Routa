@@ -4,12 +4,22 @@ import { authenticationOutcomes } from "@routa-ts/contract-rules";
 import { type AuthenticationMetadata, operationOutcomes } from "./authentication.js";
 import {
 	type FolderMiddleware,
+	middlewareContract,
 	parseMiddlewareFile,
 	parseRouteFileMiddleware,
 } from "./middleware-contracts.js";
 import { packageSource } from "./declarations.js";
-import type { Diagnostic, MiddlewareMetadata, RouteMetadata } from "./project.js";
-import { parseRouteContract, type ResponseOutcomeDeclaration } from "./route-contracts.js";
+import type {
+	Diagnostic,
+	MiddlewareMetadata,
+	RouteMetadata,
+	RouteMethodInputMetadata,
+} from "./project.js";
+import {
+	declaredInputs,
+	parseRouteContract,
+	type ResponseOutcomeDeclaration,
+} from "./route-contracts.js";
 import { routeServices } from "./services.js";
 import type * as ts from "./typescript.js";
 
@@ -165,7 +175,10 @@ export function discoverRoutes(
 					]),
 				),
 				inputs: Object.fromEntries(
-					Object.entries(contract).map(([method, metadata]) => [method, metadata.inputs]),
+					Object.entries(contract).map(([method, metadata]) => [
+						method,
+						effectiveInputs(cwd, metadata.inputs, methodMiddleware[method] ?? middleware, parser),
+					]),
 				),
 				...(Object.values(contract).some((metadata) => metadata.deprecation)
 					? {
@@ -228,6 +241,29 @@ export function routePathForFile(routesDir: string, file: string): string {
 		.map((segment) => (segment.startsWith("$") ? `:${segment.slice(1)}` : segment));
 
 	return `/${segments.join("/")}`.replace(/\/$/, "") || "/";
+}
+
+/** The input locations an operation reads: the route's own and those its middleware declare. */
+function effectiveInputs(
+	cwd: string,
+	route: RouteMethodInputMetadata,
+	middleware: readonly MiddlewareMetadata[],
+	parser: ts.SourceFileParser,
+): RouteMethodInputMetadata {
+	const declared = middleware.flatMap((item) => {
+		const source = middlewareContract(item);
+		return source ? [declaredInputs(cwd, source.file, source.contract, parser)] : [];
+	});
+	const reads = (location: keyof RouteMethodInputMetadata) =>
+		[route, ...declared].some((inputs) => inputs[location]);
+
+	return {
+		params: reads("params"),
+		query: reads("query"),
+		headers: reads("headers"),
+		cookies: reads("cookies"),
+		body: reads("body"),
+	};
 }
 
 function methodResponseStatuses(

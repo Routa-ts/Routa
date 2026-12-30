@@ -1010,7 +1010,7 @@ export default`,
 			[
 				"ROUTA_SCHEMA_UNSUPPORTED",
 				"src/routes/spread/route.ts",
-				"Unsupported schema for OpenAPI (route input needs static params, query, headers, cookies, or body properties): ...shared",
+				"Unsupported schema for OpenAPI (input needs static params, query, headers, cookies, or body properties): ...shared",
 			],
 			[
 				"ROUTA_SCHEMA_UNSUPPORTED",

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
@@ -9,6 +10,7 @@ import {
 } from "@routa-ts/contract-rules";
 import {
 	coreExportName,
+	isUndefined,
 	objectLiteral,
 	propertyName,
 	propertyValue,
@@ -24,7 +26,9 @@ import {
 	type OutcomeEntry,
 	outcomeEntries,
 	packageSource,
+	resolveConstant,
 } from "./declarations.js";
+import { combineBodies, combineParameters, type SchemaReferences } from "./input-composition.js";
 import { cookieDeclaration, importedSchemaDeclaration } from "./route-contracts.js";
 import { readRouteFile } from "./route-file.js";
 import * as ts from "./typescript.js";
@@ -37,7 +41,12 @@ const packageSchemaSuggestion =
  */
 export type JsonSchema = Record<string, unknown>;
 
-type InputField = "params" | "query" | "headers" | "cookies" | "body";
+const inputFields = ["params", "query", "headers", "cookies", "body"] as const;
+
+type InputField = (typeof inputFields)[number];
+
+/** The input one middleware, or the route, declares on an operation. */
+type OwnedInput = { owner: string; input: ProjectedOperation["input"] };
 
 /**
  * The schema-backed parts of one route method, projected for OpenAPI.
@@ -181,7 +190,13 @@ export function projectContractSchemas(
 					)
 				: [];
 			methods[method] = {
-				input: contract?.input ?? {},
+				input: projector.combineInputs(
+					[
+						...projector.middlewareInputs(chain),
+						...(contract ? [{ owner: "the route", input: contract.input }] : []),
+					],
+					site,
+				),
 				responses: projector.compose(
 					[...(contract?.outcomes ?? []), ...rejects, ...authentication],
 					site,
@@ -343,11 +358,19 @@ type ComponentIdentity = {
  * keywords, kept apart so clones can inherit metadata the way Zod's registry
  * does. `component` is set when the schema owns a `components.schemas` key.
  */
+/**
+ * `anything`: `.catch()` replaces an invalid value, or a function changes the value first.
+ * `coercible`: `z.coerce` converts values of other JSON types.
+ */
+type UndocumentedInput = "anything" | "coercible";
+
 type SchemaNode = {
 	schema: JsonSchema;
 	meta: JsonSchema;
 	optional: boolean;
 	opaque?: boolean;
+	/** Input the schema accepts beyond what it documents. */
+	accepts?: UndocumentedInput;
 	component?: ComponentIdentity;
 	/** The component node a wrapper refers to, registered only when placed. */
 	via?: SchemaNode;
@@ -615,6 +638,9 @@ class SchemaProjector {
 	private readonly components = new Map<string, ComponentIdentity & { content: JsonSchema }>();
 	private readonly scannedRegistries = new Set<string>();
 	private readonly cookieHandles = new Map<string, DeclaredCookie | null>();
+	private readonly digests = new WeakMap<object, string>();
+	/** Placed schemas that accept input they do not document. */
+	private readonly accepts = new WeakMap<JsonSchema, UndocumentedInput>();
 
 	constructor(
 		private readonly cwd: string,
@@ -658,6 +684,78 @@ class SchemaProjector {
 		}
 
 		return contracts;
+	}
+
+	/** Projects the input every middleware in an operation's chain declares, in chain order. */
+	middlewareInputs(middleware: readonly MiddlewareMetadata[]): OwnedInput[] {
+		return middleware.flatMap((item) => {
+			const declaration = middlewareContract(item);
+			return declaration
+				? [
+						{
+							owner: `middleware ${item.name}`,
+							input: this.inputSchemas(declaration.contract, this.source(declaration.file)),
+						},
+					]
+				: [];
+		});
+	}
+
+	/**
+	 * Combines what an operation's middleware and route declare for each input location. Every
+	 * declaration parses the same request, so the result accepts what all of them accept. It
+	 * reports declarations no request can satisfy together, and ones OpenAPI cannot describe.
+	 */
+	combineInputs(
+		declarations: readonly OwnedInput[],
+		site: OperationSite,
+	): ProjectedOperation["input"] {
+		const input: ProjectedOperation["input"] = {};
+		const references: SchemaReferences = {
+			resolve: (schema) => this.resolved(schema),
+			identity: (schema) => this.contentDigest(schema),
+			acceptsAnything: (schema) => this.accepts.get(schema) === "anything",
+			coerces: (schema) => this.accepts.get(schema) === "coercible",
+		};
+
+		for (const field of inputFields) {
+			const declared = declarations.flatMap(({ owner, input: own }) =>
+				own[field] ? [{ owner, schema: own[field] }] : [],
+			);
+
+			if (declared.length === 0) {
+				continue;
+			}
+
+			const { schema, problems } =
+				field === "body"
+					? combineBodies(declared, references)
+					: combineParameters(declared, references);
+			input[field] = schema;
+
+			for (const { kind, name, owners } of problems) {
+				const at = `${site.method.toUpperCase()} ${site.routePath} input ${field}${name === undefined ? "" : ` ${JSON.stringify(name)}`}`;
+				const by = [owners.slice(0, -1).join(", "), owners.at(-1)].filter(Boolean).join(" and ");
+				this.operationProblem(
+					site,
+					kind === "conflict"
+						? {
+								code: "ROUTA_INPUT_CONFLICT",
+								message: `${at}: ${by} accept no value in common`,
+								suggestion:
+									"Each of them parses the same request. Declare schemas that share a value, or use a different name for one of them.",
+							}
+						: {
+								code: "ROUTA_SCHEMA_UNSUPPORTED",
+								message: `${at}: ${by} declare different types, which one OpenAPI schema cannot describe`,
+								suggestion:
+									"Declare the value with the same type in each of them. Where its type does not matter, declare a parameter as z.string() and leave the field out of a body schema that accepts other fields.",
+							},
+				);
+			}
+		}
+
+		return input;
 	}
 
 	/**
@@ -1107,14 +1205,27 @@ class SchemaProjector {
 
 	private inputSchemas(
 		contract: ts.ObjectLiteralExpression,
-		source: SchemaSource,
+		declared: SchemaSource,
 	): ProjectedOperation["input"] {
 		const value = propertyValue(contract, "input");
-		const input = objectLiteral(value);
-		const result: ProjectedOperation["input"] = {};
 
-		if (value && !input) {
-			this.unreadableInput(value, source);
+		const found = value && resolveConstant(this.cwd, declared.file, value, this.parser);
+
+		if (found && isUndefined(found.expression)) {
+			return {};
+		}
+
+		const input = objectLiteral(found?.expression);
+		const source = found && found.file !== declared.file ? this.source(found.file) : declared;
+		const result: ProjectedOperation["input"] = {};
+		const unreadable =
+			value
+			?? contract.properties.find(
+				(property) => !ts.isSpreadAssignment(property) && propertyName(property.name) === "input",
+			);
+
+		if (unreadable && !input) {
+			this.unreadableInput(unreadable, declared);
 		}
 
 		for (const property of input?.properties ?? []) {
@@ -1135,10 +1246,15 @@ class SchemaProjector {
 			}
 
 			const node = this.node(expression, { source, io: "input", parameter: name !== "body" });
-			result[name] =
+			const schema =
 				name === "body"
 					? this.materialize(node)
 					: this.parameterContainer(node, name, expression, source);
+			result[name] = schema;
+
+			if (node.accepts) {
+				this.accepts.set(schema, node.accepts);
+			}
 		}
 
 		return result;
@@ -1148,7 +1264,7 @@ class SchemaProjector {
 		this.unsupported(
 			node,
 			{ source, io: "input" },
-			"route input needs static params, query, headers, cookies, or body properties",
+			"input needs static params, query, headers, cookies, or body properties",
 		);
 	}
 
@@ -1952,6 +2068,45 @@ class SchemaProjector {
 	}
 
 	/**
+	 * Text that is equal for schemas that document and accept the same, whether written in place or
+	 * through a component. Each part of a schema is read once, however many references lead to it, so schemas
+	 * that share components stay cheap to compare.
+	 */
+	private contentDigest(value: unknown, seen: ReadonlySet<string> = new Set()): string {
+		if (typeof value !== "object" || value === null) {
+			return JSON.stringify(value) ?? "undefined";
+		}
+
+		const known = this.digests.get(value);
+
+		if (known !== undefined) {
+			return known;
+		}
+
+		const accepts = this.accepts.get(value as JsonSchema);
+		const { $ref, ...siblings } = value as JsonSchema;
+		const key = typeof $ref === "string" ? $ref.replace(componentPrefix, "") : undefined;
+		const target = key === undefined || seen.has(key) ? undefined : this.components.get(key);
+		const within = key !== undefined && target ? new Set(seen).add(key) : seen;
+		const digest =
+			target && !accepts && Object.keys(siblings).length === 0
+				? this.contentDigest(target.content, within)
+				: createHash("sha256")
+						.update(
+							JSON.stringify([
+								Array.isArray(value),
+								accepts,
+								Object.entries(target ? { ...target.content, ...siblings } : value)
+									.sort(([left], [right]) => compareText(left, right))
+									.map(([name, item]) => [name, this.contentDigest(item, within)]),
+							]),
+						)
+						.digest("base64");
+		this.digests.set(value, digest);
+		return digest;
+	}
+
+	/**
 	 * A schema with every component reference, at any depth, replaced by what it stands for, so
 	 * equal content compares equal however it is spelled. References resolve like `resolved`.
 	 */
@@ -2375,12 +2530,10 @@ class SchemaProjector {
 			case "coerce.string":
 			case "coerce.number":
 			case "coerce.boolean":
-				return this.mutation(
-					call,
-					context,
-					`z.${name}()`,
-					plainNode({ type: name.replace("coerce.", "") }),
-				);
+				return this.mutation(call, context, `z.${name}()`, {
+					...plainNode({ type: name.replace("coerce.", "") }),
+					accepts: "coercible",
+				});
 			case "preprocess":
 				return this.opaqueInput(call, context, "z.preprocess()", second);
 			case "transform":
@@ -2474,7 +2627,13 @@ class SchemaProjector {
 				call,
 				context,
 				`.${name}()`,
-				context.io === "input" ? { ...node, optional: true } : { ...node, optional: false },
+				context.io === "input"
+					? {
+							...node,
+							optional: true,
+							...(name === "catch" ? { accepts: "anything" as const } : {}),
+						}
+					: { ...node, optional: false },
 			);
 		}
 
@@ -2723,6 +2882,7 @@ class SchemaProjector {
 			schema: { anyOf: [this.materialize(inner), { type: "null" }] },
 			meta: {},
 			optional: name === "nullish" || inner.optional,
+			...(inner.accepts ? { accepts: inner.accepts } : {}),
 		};
 	}
 
@@ -2857,7 +3017,7 @@ class SchemaProjector {
 		}
 
 		const node = target ? this.node(target, context) : plainNode({});
-		return { ...node, opaque: target === undefined };
+		return { ...node, opaque: target === undefined, accepts: "anything" };
 	}
 
 	private mutation(
@@ -2999,6 +3159,7 @@ class SchemaProjector {
 			meta: { ...receiver.meta, ...meta },
 			optional: receiver.optional,
 			...(receiver.opaque ? { opaque: true } : {}),
+			...(receiver.accepts ? { accepts: receiver.accepts } : {}),
 			...(receiver.via ? { via: receiver.via } : {}),
 		};
 	}
@@ -3013,6 +3174,7 @@ class SchemaProjector {
 					schema: { $ref: `#/components/schemas/${inner.component.key}` },
 					meta: {},
 					optional: inner.optional,
+					...(inner.accepts ? { accepts: inner.accepts } : {}),
 					via: inner,
 				}
 			: { ...inner };
@@ -3055,12 +3217,19 @@ class SchemaProjector {
 			this.materialize(node.via);
 		}
 
-		if (!node.component) {
-			return this.content(node);
+		const schema = this.content(node);
+
+		if (node.component) {
+			this.registerComponent(node.component, schema);
 		}
 
-		this.registerComponent(node.component, this.content(node));
-		return { $ref: `#/components/schemas/${node.component.key}` };
+		const placed = node.component ? { $ref: `#/components/schemas/${node.component.key}` } : schema;
+
+		if (node.accepts) {
+			this.accepts.set(placed, node.accepts);
+		}
+
+		return placed;
 	}
 
 	private registerComponent(component: ComponentIdentity, content: JsonSchema): void {

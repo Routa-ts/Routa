@@ -3,7 +3,8 @@ import { z } from "zod";
 
 export default createRouteRoot("/audits")({
 	get: createRoute({
+		input: { query: z.object({ page: z.coerce.number().default(1) }) },
 		responses: { ok: { status: 200, schema: z.object({ count: z.number() }) } },
-		run: () => ({ type: "ok", data: { count: 2 } }),
+		run: ({ input }) => ({ type: "ok", data: { count: input.query.page * 2 } }),
 	}),
 });

@@ -330,6 +330,30 @@ browsers keep them apart, but clients and readers often confuse them.
 
 **Fix:** rename a cookie unless the different scopes are intended.
 
+### `ROUTA_INPUT_CONFLICT`
+
+A route and its middleware, or several middleware, declare the same `input`, and no value
+satisfies all of their schemas. Each one parses the same request, so every request would fail.
+
+```txt
+ROUTA_INPUT_CONFLICT: src/routes/reports/route.ts: GET /reports input query "mode": middleware withMode and the route accept no value in common
+```
+
+Routa compares JSON types, literal and enum values, and the keys objects require or refuse. A
+required field conflicts with a `z.strictObject()` that does not declare it. Checks such as
+`.min()` are not compared. A schema that ends in `.catch()` accepts any value, so it never
+conflicts. Routa does not detect a conflict with a check that follows `.catch()`, or with
+`z.preprocess()`, because it cannot read what they accept.
+
+**Fix:** declare schemas that share a value, or use a different field name in one of them. When a
+`z.strictObject()` refuses a field the other schema requires, declare the field in it, or use
+`z.object()`.
+
+Schemas of different types can still read the same value: `z.enum(["1", "2"])` and
+`z.coerce.number()` in a parameter, or `z.string()` and `z.coerce.number()` in a body. One OpenAPI
+schema cannot describe that, so it reports [`ROUTA_SCHEMA_UNSUPPORTED`](/docs/concepts/schemas/). A
+plain `z.string()` combines with any parameter type.
+
 ### `ROUTA_DUPLICATE_SCHEMA_NAME`
 
 A `schemas.ts` file exports two schemas with the same name. Exported schema names become
@@ -933,8 +957,9 @@ These codes name the schemas it cannot read faithfully. See
 
 A schema uses a construct Routa cannot describe in OpenAPI, such as `z.tuple()`,
 `.extend()`, `z.date()`, a schema built by calling your own function, or a value that is
-not a Zod schema. Route `input` also needs static `params`, `query`, `headers`, `cookies`,
-or `body` properties, not a spread or a shared variable, and each outcome in `responses`
+not a Zod schema. Route and middleware `input` also needs static `params`, `query`,
+`headers`, `cookies`, or `body` properties, written in place or in a `const` object it names, not in
+a spread, and each outcome in `responses`
 or a middleware's `rejects` needs an identifier or string-literal name, a literal `status`,
 and a `schema` written in place, not spread in. A `createMiddleware` config cannot spread
 in properties after its `rejects`, or anywhere when it has no `rejects`, because the spread
@@ -948,6 +973,17 @@ path alias, reports which outcome:
 ROUTA_SCHEMA_UNSUPPORTED: src/routes/todos/route.ts: Unsupported schema for OpenAPI (route outcome "notFound" is imported from "@acme/outcomes", a package or path alias. Routa follows only relative imports to this project's source): notFound
 ```
 
+Schemas of a route and its middleware that read one value as different types report this code when
+a request can still satisfy both. For a body field, that is `z.string()` beside
+`z.coerce.number()`: both accept the text `"1"`, but one OpenAPI schema cannot describe that. A
+plain `z.number()` beside `z.string()` shares no value, so it reports
+[`ROUTA_INPUT_CONFLICT`](#routa_input_conflict) instead. A parameter declared as plain `z.string()`
+combines with any type without a diagnostic.
+
+```txt
+ROUTA_SCHEMA_UNSUPPORTED: src/routes/refunds/route.ts: POST /refunds input body: middleware withReason and the route declare different types, which one OpenAPI schema cannot describe
+```
+
 In response schemas, Routa also reports a `.check()` argument it cannot classify, such as
 a check built by your own function, and URL options whose `normalize` value it cannot read.
 
@@ -957,7 +993,10 @@ a check built by your own function, and URL options whose `normalize` value it c
 and write URL options as an object literal. For an outcome Routa cannot read, write it in
 place, or declare it as an `export const` object with `as const` in a project file and
 import it by name, such as `import { notFound } from "../../errors.js"`, through a relative
-path. A default import or a package import reports this code.
+path. A default import or a package import reports this code. For a value read as different
+types, use the same type in each schema. Where the type does not matter, declare a parameter as
+`z.string()`, or leave a body field out of the schema that does not need it. Keep the field in a
+`z.strictObject()`, which refuses fields it does not declare.
 
 ### `ROUTA_SCHEMA_UNRESOLVED`
 
